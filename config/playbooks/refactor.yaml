@@ -1,0 +1,6 @@
+kind: refactor
+description: Internal change with no intended change in behavior.
+default_chain: architect scopes → developer → tester runs regressions → reviewer
+requires: [architect, tester, reviewer]
+order_rules: [tester_after_developers, reviewer_last]
+approval: required

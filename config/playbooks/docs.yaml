@@ -1,0 +1,6 @@
+kind: docs
+description: Documentation only.
+default_chain: analyst writes → reviewer
+requires: [analyst, reviewer]
+order_rules: [reviewer_last]
+approval: required

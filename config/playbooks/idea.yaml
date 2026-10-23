@@ -1,0 +1,5 @@
+kind: idea
+description: An early concept that needs shaping into a spec before building.
+default_chain: analyst writes a spec and slices → supervisor files each slice as a new feature issue linked to the parent
+requires: [analyst]
+approval: required

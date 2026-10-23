@@ -1,0 +1,5 @@
+kind: question
+description: Asks for information; no change needed.
+default_chain: analyst answers in a comment
+requires: [analyst]
+approval: none

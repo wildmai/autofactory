@@ -1,0 +1,243 @@
+// Section 11.1 plan validation (code) and section 7.4 due dates.
+import type { Plan } from '@factory/contracts';
+import type { Playbook } from '@factory/registry';
+
+export type PlanTask = Plan['tasks'][number];
+
+export type PlanValidationContext = {
+  /** Roles with a published version, with whether they write files. */
+  roles: Map<string, { writes: boolean }>;
+  installedHarnesses: Set<'claude_code' | 'codex'>;
+  playbook: Playbook | null;
+  readiness: number | null;
+  /** Minutes the work item may take; estimates may use at most 80% of it. */
+  budgetMinutes: number;
+};
+
+const DEVELOPER_ROLES = new Set(['backend', 'frontend', 'deployer']);
+
+/** Returns a topological order, or null when the graph has a cycle. */
+export function topoOrder(tasks: Pick<PlanTask, 'key' | 'depends_on'>[]): string[] | null {
+  const keys = new Set(tasks.map((t) => t.key));
+  const indeg = new Map(tasks.map((t) => [t.key, t.depends_on.filter((d) => keys.has(d)).length]));
+  const order: string[] = [];
+  const queue = tasks.filter((t) => indeg.get(t.key) === 0).map((t) => t.key);
+  while (queue.length) {
+    const k = queue.shift()!;
+    order.push(k);
+    for (const t of tasks) {
+      if (t.depends_on.includes(k)) {
+        indeg.set(t.key, indeg.get(t.key)! - 1);
+        if (indeg.get(t.key) === 0) queue.push(t.key);
+      }
+    }
+  }
+  return order.length === tasks.length ? order : null;
+}
+
+/** Every key reachable through depends_on from `key` (its ancestors). */
+export function ancestors(tasks: Pick<PlanTask, 'key' | 'depends_on'>[], key: string): Set<string> {
+  const byKey = new Map(tasks.map((t) => [t.key, t]));
+  const out = new Set<string>();
+  const stack = [...(byKey.get(key)?.depends_on ?? [])];
+  while (stack.length) {
+    const k = stack.pop()!;
+    if (out.has(k)) continue;
+    out.add(k);
+    stack.push(...(byKey.get(k)?.depends_on ?? []));
+  }
+  return out;
+}
+
+/** The literal directory prefix of a glob, as path segments ('src/api/**' → ['src', 'api']). */
+export function globPrefix(glob: string): string[] {
+  const segs = glob.split('/').filter(Boolean);
+  const out: string[] = [];
+  for (const s of segs) {
+    if (/[*?[\]{}!]/.test(s)) break;
+    out.push(s);
+  }
+  return out;
+}
+
+/** Conservative overlap test: two globs overlap when one literal prefix contains the other. */
+export function globsOverlap(a: string, b: string): boolean {
+  const pa = globPrefix(a);
+  const pb = globPrefix(b);
+  const n = Math.min(pa.length, pb.length);
+  for (let i = 0; i < n; i++) if (pa[i] !== pb[i]) return false;
+  return true;
+}
+
+function hasRole(tasks: PlanTask[], roles: string[]): PlanTask[] {
+  return tasks.filter((t) => roles.includes(t.role));
+}
+
+export function validatePlan(plan: Plan, ctx: PlanValidationContext): string[] {
+  const errors: string[] = [];
+  const tasks = plan.tasks;
+  if (tasks.length === 0) errors.push('The plan has no tasks.');
+
+  const seen = new Set<string>();
+  for (const t of tasks) {
+    if (seen.has(t.key)) errors.push(`Task key "${t.key}" repeats.`);
+    seen.add(t.key);
+  }
+  for (const t of tasks) {
+    for (const d of t.depends_on)
+      if (!seen.has(d)) errors.push(`Task "${t.key}" depends on unknown task "${d}".`);
+    if (t.depends_on.includes(t.key)) errors.push(`Task "${t.key}" depends on itself.`);
+  }
+  if (tasks.length && seen.size === tasks.length && !topoOrder(tasks))
+    errors.push('The task graph has a cycle.');
+
+  for (const t of tasks) {
+    const role = ctx.roles.get(t.role);
+    if (!role)
+      errors.push(`Task "${t.key}" uses role "${t.role}", which is unknown or has no published version.`);
+    if (t.harness && !ctx.installedHarnesses.has(t.harness))
+      errors.push(`Task "${t.key}" asks for harness ${t.harness}, which is not installed.`);
+    if (t.acceptance.length === 0) errors.push(`Task "${t.key}" has no acceptance criteria.`);
+    if (role?.writes && t.allowed_paths.length === 0)
+      errors.push(`Task "${t.key}" uses writing role "${t.role}" but has no allowed_paths.`);
+    if (t.estimate_minutes <= 0) errors.push(`Task "${t.key}" needs a positive estimate_minutes.`);
+  }
+
+  // Two tasks that can run at the same time must not share paths.
+  for (let i = 0; i < tasks.length; i++) {
+    for (let j = i + 1; j < tasks.length; j++) {
+      const a = tasks[i]!;
+      const b = tasks[j]!;
+      if (ancestors(tasks, a.key).has(b.key) || ancestors(tasks, b.key).has(a.key)) continue;
+      const clash = a.allowed_paths.flatMap((pa) =>
+        b.allowed_paths.filter((pb) => globsOverlap(pa, pb)).map((pb) => `${pa} / ${pb}`),
+      );
+      if (clash.length)
+        errors.push(
+          `Tasks "${a.key}" and "${b.key}" can run at the same time but share paths: ${clash.slice(0, 3).join(', ')}.`,
+        );
+    }
+  }
+
+  if (ctx.playbook) errors.push(...playbookViolations(plan, ctx.playbook, ctx.readiness));
+
+  const total = tasks.reduce((n, t) => n + Math.max(0, t.estimate_minutes), 0);
+  if (total > ctx.budgetMinutes * 0.8) {
+    errors.push(
+      `Estimates add up to ${total} minutes, more than 80% of the ${ctx.budgetMinutes}-minute budget.`,
+    );
+  }
+  return errors;
+}
+
+function playbookViolations(plan: Plan, pb: Playbook, readiness: number | null): string[] {
+  const errors: string[] = [];
+  const tasks = plan.tasks;
+  const missing = pb.requires.filter((r) => !tasks.some((t) => t.role === r));
+  if (missing.length) errors.push(`The ${pb.kind} playbook requires role(s): ${missing.join(', ')}.`);
+  const dependsOnAll = (t: PlanTask, others: PlanTask[]) => {
+    const anc = ancestors(tasks, t.key);
+    return others.every((o) => o.key === t.key || anc.has(o.key));
+  };
+  for (const rule of pb.order_rules) {
+    if (rule === 'contract_before_parallel') {
+      const fe = hasRole(tasks, ['frontend']);
+      const be = hasRole(tasks, ['backend']);
+      if (fe.length && be.length) {
+        const contract = hasRole(tasks, ['architect']);
+        const ok =
+          contract.length > 0 &&
+          [...fe, ...be].every((t) => contract.some((c) => ancestors(tasks, t.key).has(c.key)));
+        if (!ok)
+          errors.push(
+            'Frontend and backend tasks must both depend on an architect contract task (contract_before_parallel).',
+          );
+      }
+    }
+    if (
+      rule === 'spec_first' &&
+      pb.spec_when_readiness_below !== null &&
+      readiness !== null &&
+      readiness < pb.spec_when_readiness_below
+    ) {
+      const spec = hasRole(tasks, ['analyst']);
+      const rest = tasks.filter((t) => t.role !== 'analyst');
+      if (!spec.length || !rest.every((t) => spec.some((s) => ancestors(tasks, t.key).has(s.key)))) {
+        errors.push(
+          `Readiness ${readiness} is below ${pb.spec_when_readiness_below}: an analyst spec task must come first (spec_first).`,
+        );
+      }
+    }
+    if (rule === 'reproduce_first') {
+      const devs = tasks.filter((t) => DEVELOPER_ROLES.has(t.role));
+      const testers = hasRole(tasks, ['tester']);
+      if (devs.length && !devs.every((d) => testers.some((t) => ancestors(tasks, d.key).has(t.key)))) {
+        errors.push('A tester task must reproduce the bug before any developer task (reproduce_first).');
+      }
+    }
+    if (rule === 'tester_after_developers') {
+      const devs = tasks.filter((t) => DEVELOPER_ROLES.has(t.role) && t.role !== 'deployer');
+      const testers = hasRole(tasks, ['tester']);
+      if (devs.length && testers.length && !testers.some((t) => dependsOnAll(t, devs))) {
+        errors.push('A tester task must depend on every developer task (tester_after_developers).');
+      }
+    }
+    if (rule === 'reviewer_last') {
+      const reviewers = hasRole(tasks, ['reviewer']);
+      const others = tasks.filter((t) => !['reviewer', 'deployer'].includes(t.role));
+      if (reviewers.length && !reviewers.some((r) => dependsOnAll(r, others))) {
+        errors.push('The reviewer task must depend on every task except the deployer (reviewer_last).');
+      }
+    }
+  }
+  return errors;
+}
+
+/** Length in minutes of the longest dependency chain. */
+export function criticalPathMinutes(
+  tasks: Pick<PlanTask, 'key' | 'depends_on' | 'estimate_minutes'>[],
+): number {
+  const order = topoOrder(tasks) ?? tasks.map((t) => t.key);
+  const byKey = new Map(tasks.map((t) => [t.key, t]));
+  const finish = new Map<string, number>();
+  for (const k of order) {
+    const t = byKey.get(k)!;
+    const start = Math.max(0, ...t.depends_on.map((d) => finish.get(d) ?? 0));
+    finish.set(k, start + Math.max(0, t.estimate_minutes));
+  }
+  return Math.max(0, ...finish.values());
+}
+
+function localDate(d: Date, timeZone: string): { y: number; m: number; day: number; weekday: number } {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)!.value;
+  const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday'));
+  return { y: Number(get('year')), m: Number(get('month')), day: Number(get('day')), weekday };
+}
+
+/**
+ * Section 7.4: now + critical path × 1.5, rounded up to the next working day (Mon–Fri) in the
+ * project timezone. Returns YYYY-MM-DD.
+ */
+export function dueDate(
+  tasks: Pick<PlanTask, 'key' | 'depends_on' | 'estimate_minutes'>[],
+  now: Date,
+  timeZone: string,
+): string {
+  const end = new Date(now.getTime() + criticalPathMinutes(tasks) * 1.5 * 60_000);
+  let { y, m, day, weekday } = localDate(end, timeZone);
+  let cursor = Date.UTC(y, m - 1, day);
+  while (weekday === 0 || weekday === 6) {
+    cursor += 86_400_000;
+    weekday = (weekday + 1) % 7;
+  }
+  const d = new Date(cursor);
+  ({ y, m, day } = { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, day: d.getUTCDate() });
+  return `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}

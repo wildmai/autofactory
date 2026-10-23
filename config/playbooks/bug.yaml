@@ -1,0 +1,6 @@
+kind: bug
+description: Existing behavior is broken.
+default_chain: tester reproduces with a failing test → developer fixes (role by triage area) → tester verifies → reviewer → deployer preview
+requires: [tester, reviewer]
+order_rules: [reproduce_first, reviewer_last]
+approval: required

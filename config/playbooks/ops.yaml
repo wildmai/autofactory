@@ -1,0 +1,6 @@
+kind: ops
+description: Infrastructure, dependencies, CI or deployment.
+default_chain: developer or deployer by area → tester → reviewer
+requires: [tester, reviewer]
+order_rules: [tester_after_developers, reviewer_last]
+approval: required

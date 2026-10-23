@@ -1,0 +1,158 @@
+import { join } from 'node:path';
+import type { Plan } from '@factory/contracts';
+import { loadPlaybooks } from '@factory/registry';
+import { describe, expect, it } from 'vitest';
+import {
+  type PlanValidationContext,
+  criticalPathMinutes,
+  dueDate,
+  globsOverlap,
+  validatePlan,
+} from '../src/plan';
+
+const playbooks = loadPlaybooks(join(__dirname, '../../../config'));
+type T = Plan['tasks'][number];
+const task = (key: string, role: string, over: Partial<T> = {}): T => ({
+  key,
+  title: key,
+  role,
+  harness: null,
+  goal: 'g',
+  depends_on: [],
+  allowed_paths: [`${key}/**`],
+  acceptance: [{ id: 'AC1', text: 't', verify: 'test' }],
+  estimate_minutes: 30,
+  ...over,
+});
+const plan = (tasks: T[]): Plan => ({
+  summary: 's',
+  assumptions: [],
+  tasks,
+  risks: [],
+  needs_human_approval: false,
+});
+const ctx = (over: Partial<PlanValidationContext> = {}): PlanValidationContext => ({
+  roles: new Map(
+    ['analyst', 'architect', 'backend', 'frontend', 'tester', 'reviewer', 'deployer'].map((r) => [
+      r,
+      { writes: r !== 'reviewer' },
+    ]),
+  ),
+  installedHarnesses: new Set(['claude_code']),
+  playbook: null,
+  readiness: 5,
+  budgetMinutes: 480,
+  ...over,
+});
+const featurePlan = () =>
+  plan([
+    task('api', 'architect', { allowed_paths: ['docs/contracts/**'] }),
+    task('be', 'backend', { depends_on: ['api'], allowed_paths: ['src/server/**'] }),
+    task('fe', 'frontend', { depends_on: ['api'], allowed_paths: ['src/ui/**'] }),
+    task('qa', 'tester', { depends_on: ['be', 'fe'], allowed_paths: ['tests/**'] }),
+    task('rv', 'reviewer', { depends_on: ['qa'], allowed_paths: [] }),
+  ]);
+
+describe('validatePlan (section 11.1)', () => {
+  it('accepts a well-formed feature plan', () => {
+    expect(validatePlan(featurePlan(), ctx({ playbook: playbooks.get('feature')! }))).toEqual([]);
+  });
+
+  it('rejects repeated keys, unknown dependencies and cycles', () => {
+    const errors = validatePlan(
+      plan([task('a', 'backend'), task('a', 'backend', { depends_on: ['zz'] })]),
+      ctx(),
+    );
+    expect(errors.join('\n')).toMatch(/"a" repeats/);
+    expect(errors.join('\n')).toMatch(/unknown task "zz"/);
+    const cyclic = validatePlan(
+      plan([task('a', 'backend', { depends_on: ['b'] }), task('b', 'tester', { depends_on: ['a'] })]),
+      ctx(),
+    );
+    expect(cyclic.join('\n')).toMatch(/cycle/);
+  });
+
+  it('rejects unknown roles, missing harnesses, empty criteria and writers without paths', () => {
+    const errors = validatePlan(
+      plan([
+        task('a', 'wizard'),
+        task('b', 'backend', { harness: 'codex', acceptance: [], allowed_paths: [] }),
+      ]),
+      ctx(),
+    ).join('\n');
+    expect(errors).toMatch(/role "wizard"/);
+    expect(errors).toMatch(/harness codex/);
+    expect(errors).toMatch(/no acceptance criteria/);
+    expect(errors).toMatch(/no allowed_paths/);
+  });
+
+  it('rejects overlapping paths only for tasks that can run at the same time', () => {
+    const parallel = plan([
+      task('a', 'backend', { allowed_paths: ['src/**'] }),
+      task('b', 'frontend', { allowed_paths: ['src/ui/**'] }),
+    ]);
+    expect(validatePlan(parallel, ctx()).join()).toMatch(/share paths/);
+    const serial = plan([
+      task('a', 'backend', { allowed_paths: ['src/**'] }),
+      task('b', 'frontend', { depends_on: ['a'], allowed_paths: ['src/ui/**'] }),
+    ]);
+    expect(validatePlan(serial, ctx())).toEqual([]);
+  });
+
+  it('enforces playbook requirements and order rules', () => {
+    const noContract = plan([
+      task('be', 'backend', { allowed_paths: ['src/server/**'] }),
+      task('fe', 'frontend', { allowed_paths: ['src/ui/**'] }),
+      task('rv', 'reviewer', { depends_on: ['be', 'fe'], allowed_paths: [] }),
+    ]);
+    const errors = validatePlan(noContract, ctx({ playbook: playbooks.get('feature')! })).join('\n');
+    expect(errors).toMatch(/requires role\(s\): tester/);
+    expect(errors).toMatch(/contract_before_parallel/);
+    const lowReadiness = validatePlan(
+      featurePlan(),
+      ctx({ playbook: playbooks.get('feature')!, readiness: 3 }),
+    ).join('\n');
+    expect(lowReadiness).toMatch(/spec_first/);
+  });
+
+  it('bug plans reproduce first', () => {
+    const p = plan([
+      task('fix', 'backend', { allowed_paths: ['src/**'] }),
+      task('repro', 'tester', { depends_on: ['fix'], allowed_paths: ['tests/**'] }),
+      task('rv', 'reviewer', { depends_on: ['fix', 'repro'], allowed_paths: [] }),
+    ]);
+    expect(validatePlan(p, ctx({ playbook: playbooks.get('bug')! })).join()).toMatch(/reproduce_first/);
+  });
+
+  it('rejects estimates over 80% of the budget', () => {
+    expect(validatePlan(plan([task('a', 'backend', { estimate_minutes: 400 })]), ctx()).join()).toMatch(
+      /80%/,
+    );
+  });
+});
+
+describe('globs, critical path and due dates', () => {
+  it('detects overlapping globs', () => {
+    expect(globsOverlap('src/**', 'src/ui/**')).toBe(true);
+    expect(globsOverlap('src/ui/**', 'src/server/**')).toBe(false);
+    expect(globsOverlap('src/a.ts', 'src/b.ts')).toBe(false);
+    expect(globsOverlap('**/*.ts', 'docs/**')).toBe(true);
+  });
+
+  it('computes the critical path', () => {
+    expect(criticalPathMinutes(featurePlan().tasks)).toBe(120);
+  });
+
+  it('rounds the due date up to the next working day in the project timezone', () => {
+    // Friday 2026-10-23 22:00 UTC is Saturday 07:00 in Tokyo → Monday.
+    expect(
+      dueDate(
+        [{ key: 'a', depends_on: [], estimate_minutes: 20 }],
+        new Date('2026-10-23T22:00:00Z'),
+        'Asia/Tokyo',
+      ),
+    ).toBe('2026-10-26');
+    // 120 min × 1.5 = 3 h after Thursday 10:00 UTC → Thursday.
+    expect(dueDate(featurePlan().tasks, new Date('2026-10-22T10:00:00Z'), 'UTC')).toBe('2026-10-22');
+  });
+});

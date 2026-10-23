@@ -1,0 +1,6 @@
+kind: deps-update
+description: Scheduled dependency check and update.
+default_chain: backend updates dependencies → tester runs the suite → reviewer
+requires: [tester, reviewer]
+order_rules: [tester_after_developers, reviewer_last]
+approval: required

@@ -1,0 +1,407 @@
+// Section 5 of the spec is normative: names, types and constraints here must match it exactly.
+import { sql } from 'drizzle-orm';
+import {
+  type AnyPgColumn,
+  bigserial,
+  boolean,
+  customType,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
+const money = (name: string) => numeric(name, { precision: 10, scale: 4 });
+
+export const provider = pgEnum('provider', ['github', 'linear']);
+export const bindingStatus = pgEnum('binding_status', ['pending', 'verified', 'failed']);
+export const workKind = pgEnum('work_kind', [
+  'idea',
+  'feature',
+  'bug',
+  'refactor',
+  'docs',
+  'ops',
+  'question',
+  'out_of_scope',
+  'scheduled',
+  'internal',
+]);
+export const workState = pgEnum('work_state', [
+  'received',
+  'triaging',
+  'needs_info',
+  'awaiting_human',
+  'planning',
+  'in_progress',
+  'replanning',
+  'accepting',
+  'awaiting_approval',
+  'done',
+  'rejected',
+  'escalated',
+  'paused',
+  'cancelled',
+  'failed',
+]);
+export const taskState = pgEnum('task_state', [
+  'pending',
+  'ready',
+  'running',
+  'checking',
+  'deciding',
+  'accepted',
+  'rework',
+  'escalated',
+  'failed',
+  'cancelled',
+  'superseded',
+]);
+export const harnessKind = pgEnum('harness_kind', ['claude_code', 'codex']);
+export const runKind = pgEnum('run_kind', ['worker', 'supervisor', 'reviewer', 'jev_fallback', 'test_run']);
+export const runStatus = pgEnum('run_status', [
+  'queued',
+  'running',
+  'succeeded',
+  'failed',
+  'timeout',
+  'cancelled',
+  'invalid_output',
+]);
+export const actAction = pgEnum('act_action', ['accept', 'rework', 'replan', 'escalate', 'abort', 'retry']);
+export const decidedBy = pgEnum('decided_by', ['rule', 'supervisor', 'human']);
+export const judgeRoute = pgEnum('judge_route', ['auto', 'supervisor', 'human']);
+export const judgeSource = pgEnum('judge_source', ['jev', 'llm_fallback', 'cache']);
+export const outboxStatus = pgEnum('outbox_status', ['pending', 'sent', 'failed', 'dead']);
+
+export const projects = pgTable('projects', {
+  id: uuid('id').primaryKey(),
+  slug: text('slug').notNull().unique(),
+  name: text('name').notNull(),
+  config: jsonb('config').notNull(),
+  createdAt: tstz('created_at').notNull().defaultNow(),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+});
+
+export const secrets = pgTable('secrets', {
+  id: uuid('id').primaryKey(),
+  name: text('name').notNull().unique(),
+  ciphertext: bytea('ciphertext').notNull(),
+  createdAt: tstz('created_at').notNull().defaultNow(),
+  rotatedAt: tstz('rotated_at'),
+});
+
+export const bindings = pgTable(
+  'bindings',
+  {
+    id: uuid('id').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    provider: provider('provider').notNull(),
+    externalRef: jsonb('external_ref').notNull(),
+    status: bindingStatus('status').notNull().default('pending'),
+    verification: jsonb('verification').notNull().default([]),
+    verifiedAt: tstz('verified_at'),
+    secretId: uuid('secret_id').references(() => secrets.id),
+    webhookSecretId: uuid('webhook_secret_id').references(() => secrets.id),
+    isStatusSource: boolean('is_status_source').notNull().default(false),
+  },
+  (t) => [unique().on(t.projectId, t.provider)],
+);
+
+export const workItems = pgTable(
+  'work_items',
+  {
+    id: uuid('id').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    provider: provider('provider').notNull(),
+    externalId: text('external_id').notNull(),
+    externalKey: text('external_key').notNull(),
+    url: text('url').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    author: text('author').notNull(),
+    labels: text('labels').array().notNull().default(sql`'{}'`),
+    kind: workKind('kind'),
+    state: workState('state').notNull().default('received'),
+    riskFlags: text('risk_flags').array().notNull().default(sql`'{}'`),
+    size: text('size'),
+    parentWorkItemId: uuid('parent_work_item_id').references((): AnyPgColumn => workItems.id),
+    triage: jsonb('triage'),
+    budgetUsd: money('budget_usd').notNull(),
+    spentUsd: money('spent_usd').notNull().default('0'),
+    pausedFrom: workState('paused_from'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    unique().on(t.projectId, t.provider, t.externalId),
+    index('work_items_project_id_state_idx').on(t.projectId, t.state),
+  ],
+);
+
+export const plans = pgTable(
+  'plans',
+  {
+    id: uuid('id').primaryKey(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id),
+    version: integer('version').notNull(),
+    body: jsonb('body').notNull(),
+    runId: uuid('run_id'),
+    active: boolean('active').notNull().default(true),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [unique().on(t.workItemId, t.version)],
+);
+
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: uuid('id').primaryKey(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id),
+    planId: uuid('plan_id')
+      .notNull()
+      .references(() => plans.id),
+    key: text('key').notNull(),
+    title: text('title').notNull(),
+    roleId: text('role_id').notNull(),
+    roleVersion: integer('role_version').notNull(),
+    harness: harnessKind('harness').notNull(),
+    dependsOn: text('depends_on').array().notNull().default(sql`'{}'`),
+    acceptance: jsonb('acceptance').notNull(),
+    allowedPaths: text('allowed_paths').array().notNull().default(sql`'{}'`),
+    state: taskState('state').notNull().default('pending'),
+    cycle: integer('cycle').notNull().default(1),
+    maxCycles: integer('max_cycles').notNull(),
+    sessionId: text('session_id'),
+    branch: text('branch'),
+    worktreePath: text('worktree_path'),
+    lastFailureClass: text('last_failure_class'),
+    sameFailureStreak: integer('same_failure_streak').notNull().default(0),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [unique().on(t.planId, t.key), index('tasks_work_item_id_state_idx').on(t.workItemId, t.state)],
+);
+
+export const runs = pgTable(
+  'runs',
+  {
+    id: uuid('id').primaryKey(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id),
+    taskId: uuid('task_id').references(() => tasks.id),
+    kind: runKind('kind').notNull(),
+    roleId: text('role_id').notNull(),
+    roleVersion: integer('role_version').notNull(),
+    harness: harnessKind('harness').notNull(),
+    harnessVersion: text('harness_version').notNull(),
+    cycle: integer('cycle'),
+    argv: text('argv').array().notNull(),
+    status: runStatus('status').notNull().default('queued'),
+    exitCode: integer('exit_code'),
+    sessionId: text('session_id'),
+    startedAt: tstz('started_at'),
+    endedAt: tstz('ended_at'),
+    usage: jsonb('usage'),
+    transcriptPath: text('transcript_path'),
+    output: jsonb('output'),
+    outputValid: boolean('output_valid'),
+    error: text('error'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('runs_task_id_created_at_idx').on(t.taskId, t.createdAt.desc())],
+);
+
+export const checks = pgTable('checks', {
+  id: uuid('id').primaryKey(),
+  taskId: uuid('task_id')
+    .notNull()
+    .references(() => tasks.id),
+  cycle: integer('cycle').notNull(),
+  name: text('name').notNull(),
+  ok: boolean('ok').notNull(),
+  summary: text('summary').notNull(),
+  detail: jsonb('detail'),
+  logPath: text('log_path'),
+  createdAt: tstz('created_at').notNull().defaultNow(),
+});
+
+export const judgments = pgTable(
+  'judgments',
+  {
+    id: uuid('id').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    workItemId: uuid('work_item_id').references(() => workItems.id),
+    taskId: uuid('task_id').references(() => tasks.id),
+    checkpoint: text('checkpoint').notNull(),
+    catalogVersion: integer('catalog_version').notNull(),
+    modelRequested: text('model_requested').notNull(),
+    modelResolved: text('model_resolved'),
+    stateHash: text('state_hash').notNull(),
+    request: jsonb('request').notNull(),
+    answers: jsonb('answers').notNull(),
+    route: judgeRoute('route').notNull(),
+    source: judgeSource('source').notNull(),
+    latencyMs: integer('latency_ms'),
+    inputTokens: integer('input_tokens'),
+    costUsd: money('cost_usd'),
+    outcome: jsonb('outcome'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('judgments_checkpoint_created_at_idx').on(t.checkpoint, t.createdAt.desc()),
+    uniqueIndex('judgments_cache')
+      .on(t.checkpoint, t.catalogVersion, t.modelRequested, t.stateHash)
+      .where(sql`source = 'jev'`),
+  ],
+);
+
+export const decisions = pgTable('decisions', {
+  id: uuid('id').primaryKey(),
+  workItemId: uuid('work_item_id')
+    .notNull()
+    .references(() => workItems.id),
+  taskId: uuid('task_id').references(() => tasks.id),
+  cycle: integer('cycle'),
+  action: actAction('action').notNull(),
+  ruleId: text('rule_id'),
+  reason: text('reason').notNull(),
+  judgmentId: uuid('judgment_id').references(() => judgments.id),
+  runId: uuid('run_id').references(() => runs.id),
+  decidedBy: decidedBy('decided_by').notNull(),
+  actor: text('actor'),
+  createdAt: tstz('created_at').notNull().defaultNow(),
+});
+
+export const roleVersions = pgTable(
+  'role_versions',
+  {
+    roleId: text('role_id').notNull(),
+    version: integer('version').notNull(),
+    projectId: uuid('project_id').references(() => projects.id),
+    spec: jsonb('spec').notNull(),
+    prompt: text('prompt').notNull(),
+    note: text('note').notNull(),
+    createdBy: text('created_by').notNull(),
+    published: boolean('published').notNull().default(false),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.roleId, t.version] })],
+);
+
+export const roles = pgTable('roles', {
+  id: text('id').primaryKey(),
+  currentVersion: integer('current_version').notNull(),
+  archived: boolean('archived').notNull().default(false),
+});
+
+export const trackerLinks = pgTable(
+  'tracker_links',
+  {
+    id: uuid('id').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    provider: provider('provider').notNull(),
+    entityType: text('entity_type').notNull(),
+    entityId: uuid('entity_id').notNull(),
+    externalId: text('external_id').notNull(),
+    externalNumber: text('external_number'),
+    url: text('url'),
+    lastSyncedHash: text('last_synced_hash'),
+    lastSyncedAt: tstz('last_synced_at'),
+  },
+  (t) => [unique().on(t.provider, t.entityType, t.entityId)],
+);
+
+export const outbox = pgTable('outbox', {
+  id: uuid('id').primaryKey(),
+  projectId: uuid('project_id')
+    .notNull()
+    .references(() => projects.id),
+  provider: provider('provider').notNull(),
+  op: text('op').notNull(),
+  payload: jsonb('payload').notNull(),
+  idempotencyKey: text('idempotency_key').notNull().unique(),
+  status: outboxStatus('status').notNull().default('pending'),
+  attempts: integer('attempts').notNull().default(0),
+  nextAttemptAt: tstz('next_attempt_at').notNull().defaultNow(),
+  lastError: text('last_error'),
+  createdAt: tstz('created_at').notNull().defaultNow(),
+});
+
+export const inboundEvents = pgTable('inbound_events', {
+  id: uuid('id').primaryKey(),
+  provider: provider('provider').notNull(),
+  deliveryId: text('delivery_id').notNull().unique(),
+  eventType: text('event_type').notNull(),
+  payload: jsonb('payload').notNull(),
+  receivedAt: tstz('received_at').notNull().defaultNow(),
+  processedAt: tstz('processed_at'),
+  error: text('error'),
+});
+
+export const commands = pgTable('commands', {
+  id: uuid('id').primaryKey(),
+  workItemId: uuid('work_item_id')
+    .notNull()
+    .references(() => workItems.id),
+  sourceCommentId: text('source_comment_id').notNull().unique(),
+  actor: text('actor').notNull(),
+  command: text('command').notNull(),
+  args: text('args').array().notNull().default(sql`'{}'`),
+  accepted: boolean('accepted').notNull(),
+  reason: text('reason'),
+  createdAt: tstz('created_at').notNull().defaultNow(),
+});
+
+export const schedules = pgTable('schedules', {
+  id: uuid('id').primaryKey(),
+  projectId: uuid('project_id')
+    .notNull()
+    .references(() => projects.id),
+  name: text('name').notNull(),
+  cron: text('cron').notNull(),
+  timezone: text('timezone').notNull(),
+  playbook: text('playbook').notNull(),
+  issueTemplate: jsonb('issue_template').notNull(),
+  enabled: boolean('enabled').notNull().default(true),
+  nextRunAt: tstz('next_run_at'),
+  lastRunAt: tstz('last_run_at'),
+});
+
+export const events = pgTable(
+  'events',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    projectId: uuid('project_id').notNull(),
+    workItemId: uuid('work_item_id'),
+    taskId: uuid('task_id'),
+    runId: uuid('run_id'),
+    type: text('type').notNull(),
+    data: jsonb('data').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('events_project_id_id_idx').on(t.projectId, t.id)],
+);

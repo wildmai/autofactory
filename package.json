@@ -1,0 +1,31 @@
+{
+  "name": "software-factory",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=1 run gen && tsc -p tsconfig.json && pnpm -r --if-present --workspace-concurrency=1 run build",
+    "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present run typecheck",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test": "vitest run --project unit",
+    "test:live": "FACTORY_LIVE_TESTS=1 vitest run --project live",
+    "db:migrate": "tsx packages/db/src/migrate-cli.ts",
+    "db:generate": "drizzle-kit generate --config packages/db/drizzle.config.ts",
+    "dev": "tsx watch apps/orchestrator/src/main.ts --mode=all",
+    "start": "tsx apps/orchestrator/src/main.ts --mode=all",
+    "e2e:fake": "vitest run --project e2e",
+    "e2e:live": "FACTORY_LIVE_TESTS=1 vitest run --project e2e-live"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "1.9.4",
+    "@types/node": "22",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.15",
+    "typescript": "5",
+    "vitest": "3"
+  }
+}

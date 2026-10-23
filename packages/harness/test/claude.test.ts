@@ -1,0 +1,229 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fakeBin } from '@factory/fake-harness';
+import { describe, expect, it } from 'vitest';
+import { ClaudeCodeAdapter, buildClaudeArgv, parseClaudeLine, runPaths, throttleEvents } from '../src/index';
+import type { HarnessEvent } from '../src/types';
+import { gitRepo, request, role, scenario, tmp, validReport } from './helpers';
+
+const paths = runPaths('/fh', 'r1');
+
+describe('buildClaudeArgv', () => {
+  it('builds the section 8.1 command line for a worker', () => {
+    const argv = buildClaudeArgv(request('/w'), paths, null);
+    expect(argv.slice(0, 4)).toEqual(['-p', '--output-format', 'stream-json', '--verbose']);
+    const at = (f: string) => argv[argv.indexOf(f) + 1];
+    expect(JSON.parse(at('--json-schema')!).title).toBe('WorkReport');
+    expect(JSON.parse(at('--json-schema')!).$schema).toBeUndefined();
+    expect(at('--permission-mode')).toBe('acceptEdits');
+    expect(at('--allowedTools')).toBe('Read,Edit,Bash(npm test:*)');
+    expect(at('--disallowedTools')).toBe('Bash(git push:*),WebFetch');
+    expect(at('--mcp-config')).toBe('/fh/runs/r1/mcp.json');
+    expect(argv).toContain('--strict-mcp-config');
+    expect(at('--settings')).toBe('/fh/runs/r1/settings.json');
+    expect(at('--max-turns')).toBe('10');
+    expect(argv).not.toContain('--resume');
+    expect(argv).not.toContain('--model');
+  });
+
+  it('forces plan mode and read-only tools for control roles', () => {
+    const argv = buildClaudeArgv(
+      request('/w', { role: role({ group: 'control', tools: { allow: ['Edit'], deny: [] } }) }),
+      paths,
+      null,
+    );
+    expect(argv[argv.indexOf('--permission-mode') + 1]).toBe('plan');
+    expect(argv[argv.indexOf('--allowedTools') + 1]).toBe('Read,Grep,Glob');
+  });
+
+  it('adds --model and --resume when given', () => {
+    const argv = buildClaudeArgv(request('/w', { role: role({ model: 'opus' }) }), paths, 'sess-1');
+    expect(argv[argv.indexOf('--model') + 1]).toBe('opus');
+    expect(argv[argv.indexOf('--resume') + 1]).toBe('sess-1');
+  });
+});
+
+describe('parseClaudeLine against a real 2.1.309 stream', () => {
+  const lines = readFileSync(join(__dirname, 'fixtures/claude-2.1.309-stream.jsonl'), 'utf8')
+    .trim()
+    .split('\n');
+  const infos = lines.map(parseClaudeLine);
+
+  it('takes the session id from the first event', () => {
+    expect(infos[0]!.sessionId).toBe('932137fc-5ca9-4c99-916c-b67033879b36');
+  });
+
+  it('reads structured_output, cost and usage from the result event', () => {
+    const final = infos.find((i) => i.final)!;
+    expect(final.final!.output).toEqual({ ok: true, word: 'pong' });
+    expect(final.final!.isError).toBe(false);
+    expect(final.usage!.costUsd).toBeCloseTo(0.080884);
+    expect(final.usage!.outputTokens).toBe(74);
+  });
+
+  it('maps tool use to a tool event', () => {
+    expect(
+      infos.flatMap((i) => i.events).some((e) => e.kind === 'tool' && e.text.startsWith('StructuredOutput')),
+    ).toBe(true);
+  });
+});
+
+describe('ClaudeCodeAdapter with the fake harness', () => {
+  const adapter = () =>
+    new ClaudeCodeAdapter({ bin: fakeBin('claude'), factoryHome: tmp(), killGraceMs: 200 });
+
+  it('reports its version', async () => {
+    expect(await adapter().version()).toBe('2.1.309');
+  });
+
+  it('runs, streams events, writes files and returns a valid report', async () => {
+    const cwd = gitRepo();
+    const sc = scenario({
+      turns: [
+        {
+          events: [
+            { type: 'text', text: 'working' },
+            { type: 'tool', name: 'Edit', input: { file_path: 'src/a.ts' } },
+          ],
+          files: { 'src/a.ts': 'export const a = 1;\n' },
+          report: validReport,
+          cost_usd: 0.25,
+        },
+      ],
+    });
+    const events: HarnessEvent[] = [];
+    const r = await adapter().run(
+      request(cwd, { env: { FAKE_SCENARIO: sc } }),
+      (e) => events.push(e),
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('succeeded');
+    expect(r.output).toEqual(validReport);
+    expect(r.sessionId).toMatch(/[0-9a-f-]{36}/);
+    expect(r.usage).toMatchObject({ costUsd: 0.25, costSource: 'reported' });
+    expect(readFileSync(join(cwd, 'src/a.ts'), 'utf8')).toContain('a = 1');
+    expect(events.map((e) => e.kind)).toEqual(['message', 'message', 'tool', 'usage', 'result']);
+    expect(readFileSync(r.transcriptPath, 'utf8').trim().split('\n')).toHaveLength(4);
+    expect(r.argv[0]).toBe(fakeBin('claude'));
+  });
+
+  it('repairs invalid output once in the same session', async () => {
+    const sc = scenario({
+      turns: [{ report: { status: 'done' } }, { when: { resume: true }, report: validReport }],
+    });
+    const r = await adapter().run(
+      request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('succeeded');
+    expect(r.argv).toContain('&&');
+    expect(r.argv.slice(r.argv.indexOf('&&'))).toContain('--resume');
+    expect(r.usage.costUsd).toBeCloseTo(0.02);
+  });
+
+  it('returns invalid_output when the repair turn is still invalid', async () => {
+    const sc = scenario({ turns: [{ report: { status: 'done' }, times: 5 }] });
+    const r = await adapter().run(
+      request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('invalid_output');
+    expect(r.validationErrors.join()).toContain('summary');
+  });
+
+  it('falls back to JSON in the result text when there is no structured output', async () => {
+    const sc = scenario({
+      turns: [{ report_raw: `Here you go:\n\`\`\`json\n${JSON.stringify(validReport)}\n\`\`\`` }],
+    });
+    const r = await adapter().run(
+      request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('succeeded');
+    expect(r.output).toEqual(validReport);
+  });
+
+  it('kills the process group on timeout', async () => {
+    const sc = scenario({ turns: [{ sleep_ms: 10_000, report: validReport }] });
+    const started = Date.now();
+    const r = await adapter().run(
+      request(gitRepo(), { env: { FAKE_SCENARIO: sc }, timeoutMs: 500 }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('timeout');
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it('reports a crash as failed', async () => {
+    const sc = scenario({ turns: [{ exit_code: 1, is_error: true }] });
+    const r = await adapter().run(
+      request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('failed');
+    expect(r.exitCode).toBe(1);
+  });
+
+  it('stops when aborted', async () => {
+    const sc = scenario({ turns: [{ sleep_ms: 10_000, report: validReport }] });
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 300);
+    const r = await adapter().run(request(gitRepo(), { env: { FAKE_SCENARIO: sc } }), () => {}, ac.signal);
+    expect(r.status).toBe('failed');
+    expect(r.error).toBe('cancelled');
+  });
+
+  it('resumes a stored session', async () => {
+    const sc = scenario({ turns: [{ report: validReport }] });
+    const r = await adapter().run(
+      request(gitRepo(), { env: { FAKE_SCENARIO: sc }, resumeSessionId: 'abc-session' }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.sessionId).toBe('abc-session');
+  });
+
+  it('deletes the per-run MCP config after the run', async () => {
+    const home = tmp();
+    const a = new ClaudeCodeAdapter({
+      bin: fakeBin('claude'),
+      factoryHome: home,
+      resolveSecret: async () => 'pg-password',
+    });
+    const sc = scenario({ turns: [{ report: validReport }] });
+    const req = request(gitRepo(), {
+      env: { FAKE_SCENARIO: sc },
+      role: role({
+        mcpServers: [{ name: 'pg', command: 'pg-mcp', args: [], env: { PGPASSWORD: 'secret:pg' } }],
+      }),
+    });
+    const r = await a.run(req, () => {}, new AbortController().signal);
+    expect(r.status).toBe('succeeded');
+    expect(existsSync(runPaths(home, req.runId).mcpPath)).toBe(false);
+  });
+});
+
+describe('throttleEvents', () => {
+  it('passes at most 2 per second but always passes results and errors', () => {
+    let t = 0;
+    const got: string[] = [];
+    const send = throttleEvents(
+      (e) => got.push(e.text),
+      2,
+      () => t,
+    );
+    const ev = (kind: HarnessEvent['kind'], text: string) => send({ ts: '', kind, text });
+    ev('message', 'a');
+    ev('message', 'b');
+    ev('message', 'c');
+    ev('result', 'r');
+    t = 1000;
+    ev('tool', 'd');
+    expect(got).toEqual(['a', 'b', 'r', 'd']);
+  });
+});

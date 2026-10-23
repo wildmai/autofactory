@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "assumptions", "tasks", "risks", "needs_human_approval"],
+  "properties": {
+    "summary": { "type": "string" },
+    "assumptions": { "type": "array", "items": { "type": "string" } },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "title",
+          "role",
+          "harness",
+          "goal",
+          "depends_on",
+          "allowed_paths",
+          "acceptance",
+          "estimate_minutes"
+        ],
+        "properties": {
+          "key": { "type": "string" },
+          "title": { "type": "string" },
+          "role": { "type": "string" },
+          "harness": { "type": ["string", "null"], "enum": ["claude_code", "codex", null] },
+          "goal": { "type": "string" },
+          "depends_on": { "type": "array", "items": { "type": "string" } },
+          "allowed_paths": { "type": "array", "items": { "type": "string" } },
+          "acceptance": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "text", "verify"],
+              "properties": {
+                "id": { "type": "string" },
+                "text": { "type": "string" },
+                "verify": { "type": "string", "enum": ["test", "command", "review", "manual"] }
+              }
+            }
+          },
+          "estimate_minutes": { "type": "integer" }
+        }
+      }
+    },
+    "risks": { "type": "array", "items": { "type": "string" } },
+    "needs_human_approval": { "type": "boolean" }
+  }
+}

@@ -1,0 +1,233 @@
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { validateAgainst } from '@factory/contracts';
+import { type RunPaths, type SecretResolver, cleanupRunSecrets, runPaths } from './materialize';
+import { capture, spawnStreaming } from './process';
+import { redactArgv, secretValues } from './redact';
+import {
+  type HarnessAdapter,
+  type HarnessEvent,
+  type HarnessKind,
+  type RunRequest,
+  type RunResult,
+  type Usage,
+  emptyUsage,
+} from './types';
+
+/** What one stream line contributed. */
+export type LineInfo = {
+  sessionId?: string;
+  events: HarnessEvent[];
+  usage?: Partial<Usage>;
+  final?: { isError: boolean; output: unknown | null; text: string | null; reason?: string };
+};
+
+export type TurnState = { sessionId: string | null; usage: Usage; final: LineInfo['final'] | null };
+
+export type CliAdapterOptions = {
+  /** Path to the CLI binary (the real one, or tools/fake-harness/<name>). */
+  bin: string;
+  factoryHome: string;
+  resolveSecret?: SecretResolver;
+  /** Base env passed to every run; PATH and HOME are needed for the CLIs to work. */
+  baseEnv?: Record<string, string>;
+  killGraceMs?: number;
+};
+
+export const REPAIR_PROMPT_HEADER =
+  'Your last answer did not match the required JSON schema. Fix these errors and answer again with only the corrected object:';
+
+/** Shared run loop for CLI harnesses: materialize, spawn, stream, validate, one repair turn, clean up. */
+export abstract class CliAdapter implements HarnessAdapter {
+  abstract readonly kind: HarnessKind;
+  protected abstract readonly costSource: Usage['costSource'];
+
+  constructor(protected readonly opts: CliAdapterOptions) {}
+
+  protected abstract materialize(req: RunRequest, paths: RunPaths, resolve: SecretResolver): Promise<void>;
+  protected abstract buildArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[];
+  protected abstract childEnv(req: RunRequest, paths: RunPaths): Record<string, string>;
+  protected abstract parseLine(line: string): LineInfo;
+  /** Turns final token counts into a usage record (Codex estimates cost from pricing). */
+  protected abstract finishUsage(u: Usage): Usage;
+  protected readOutput(_paths: RunPaths, turn: TurnState): unknown | null {
+    return turn.final?.output ?? null;
+  }
+
+  async version(): Promise<string> {
+    const out = await capture(this.opts.bin, ['--version'], this.baseEnv());
+    return parseVersion(out);
+  }
+
+  protected baseEnv(): Record<string, string> {
+    const env: Record<string, string> = {};
+    for (const k of ['PATH', 'HOME', 'LANG', 'TMPDIR', 'USER']) {
+      const v = process.env[k];
+      if (v !== undefined) env[k] = v;
+    }
+    return { ...env, ...this.opts.baseEnv };
+  }
+
+  async run(req: RunRequest, onEvent: (e: HarnessEvent) => void, signal: AbortSignal): Promise<RunResult> {
+    const paths = runPaths(this.opts.factoryHome, req.runId);
+    const resolve: SecretResolver =
+      this.opts.resolveSecret ??
+      (async (name) => {
+        throw new Error(`no secret resolver configured for secret:${name}`);
+      });
+    const env = this.childEnv(req, paths);
+    const argvLog: string[] = [];
+    const usage = emptyUsage(this.costSource);
+    const deadline = Date.now() + req.timeoutMs;
+    let sessionId: string | null = req.resumeSessionId ?? null;
+    let exitCode: number | null = null;
+
+    const fail = (status: RunResult['status'], error: string): RunResult => ({
+      status,
+      exitCode,
+      sessionId,
+      output: null,
+      validationErrors: [],
+      usage: this.finishUsage(usage),
+      transcriptPath: paths.transcriptPath,
+      argv: argvLog,
+      error,
+    });
+
+    try {
+      mkdirSync(paths.runDir, { recursive: true });
+      await this.materialize(req, paths, resolve);
+      mkdirSync(dirname(paths.transcriptPath), { recursive: true });
+
+      let turn = await this.turn(req, paths, env, sessionId, deadline, onEvent, signal, argvLog);
+      exitCode = turn.exitCode;
+      sessionId = turn.state.sessionId ?? sessionId;
+      addUsage(usage, turn.state.usage);
+      if (turn.aborted) return fail('failed', 'cancelled');
+      if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
+
+      let output = this.readOutput(paths, turn.state);
+      if (output === null && (turn.exitCode !== 0 || turn.state.final?.isError || !turn.state.final)) {
+        const why =
+          turn.state.final?.reason ?? (turn.stderr.trim().split('\n').slice(-3).join(' ') || 'no result');
+        return fail('failed', `exit ${turn.exitCode}: ${why}`);
+      }
+
+      let check = validateAgainst(req.outputSchema, output);
+      if (!check.ok && sessionId) {
+        const errors = output === null ? ['/ no structured output was returned'] : check.errors;
+        writeFileSync(
+          paths.promptPath,
+          `${REPAIR_PROMPT_HEADER}\n\n${errors.map((e) => `- ${e}`).join('\n')}\n`,
+        );
+        onEvent({
+          ts: new Date().toISOString(),
+          kind: 'error',
+          text: `output invalid, repair turn: ${errors.join('; ')}`,
+        });
+        turn = await this.turn(req, paths, env, sessionId, deadline, onEvent, signal, argvLog);
+        exitCode = turn.exitCode;
+        addUsage(usage, turn.state.usage);
+        if (turn.aborted) return fail('failed', 'cancelled');
+        if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
+        output = this.readOutput(paths, turn.state);
+        check = validateAgainst(req.outputSchema, output);
+      }
+      if (!check.ok) {
+        return {
+          ...fail('invalid_output', 'output did not match the schema after one repair turn'),
+          output,
+          validationErrors: output === null ? ['no structured output'] : check.errors,
+        };
+      }
+      return {
+        status: 'succeeded',
+        exitCode,
+        sessionId,
+        output,
+        validationErrors: [],
+        usage: this.finishUsage(usage),
+        transcriptPath: paths.transcriptPath,
+        argv: argvLog,
+        error: null,
+      };
+    } catch (err) {
+      return fail('failed', err instanceof Error ? err.message : String(err));
+    } finally {
+      cleanupRunSecrets(paths);
+    }
+  }
+
+  private async turn(
+    req: RunRequest,
+    paths: RunPaths,
+    env: Record<string, string>,
+    resumeSessionId: string | null,
+    deadline: number,
+    onEvent: (e: HarnessEvent) => void,
+    signal: AbortSignal,
+    argvLog: string[],
+  ) {
+    const argv = this.buildArgv(req, paths, resumeSessionId);
+    // runs.argv holds every turn; a literal '&&' separates the repair turn from the first.
+    if (argvLog.length > 0) argvLog.push('&&');
+    argvLog.push(...redactArgv([this.opts.bin, ...argv], secretValues(env)));
+    const state: TurnState = { sessionId: null, usage: emptyUsage(this.costSource), final: null };
+    const res = await spawnStreaming(this.opts.bin, argv, {
+      cwd: req.cwd,
+      env,
+      stdinFile: paths.promptPath,
+      timeoutMs: Math.max(1, deadline - Date.now()),
+      killGraceMs: this.opts.killGraceMs,
+      signal,
+      onLine: (line) => {
+        appendFileSync(paths.transcriptPath, `${line}\n`);
+        let info: LineInfo;
+        try {
+          info = this.parseLine(line);
+        } catch {
+          info = { events: [{ ts: new Date().toISOString(), kind: 'message', text: line.slice(0, 500) }] };
+        }
+        if (info.sessionId && !state.sessionId) state.sessionId = info.sessionId;
+        if (info.usage) addUsage(state.usage, info.usage);
+        if (info.final) state.final = info.final;
+        for (const e of info.events) onEvent(e);
+      },
+    });
+    return { ...res, state };
+  }
+}
+
+function addUsage(target: Usage, add: Partial<Usage>): void {
+  target.inputTokens += add.inputTokens ?? 0;
+  target.outputTokens += add.outputTokens ?? 0;
+  target.costUsd += add.costUsd ?? 0;
+}
+
+export function parseVersion(out: string): string {
+  const m = out.match(/\d+\.\d+\.\d+(?:[-+.][\w.]+)?/);
+  return m ? m[0] : out.trim();
+}
+
+/** Last resort when no structured output field exists: parse JSON from the final text (section 8.1). */
+export function jsonFromText(text: string | null | undefined): unknown | null {
+  if (!text) return null;
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidate = (fenced?.[1] ?? text).trim();
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(candidate.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
+export function readJsonFile(path: string): unknown | null {
+  try {
+    return jsonFromText(readFileSync(path, 'utf8'));
+  } catch {
+    return null;
+  }
+}

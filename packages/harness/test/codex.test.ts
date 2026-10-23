@@ -1,0 +1,149 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fakeBin } from '@factory/fake-harness';
+import { describe, expect, it } from 'vitest';
+import {
+  CodexAdapter,
+  buildCodexArgv,
+  codexConfigToml,
+  codexPromptHeader,
+  estimateCost,
+  parseCodexLine,
+  runPaths,
+} from '../src/index';
+import { gitRepo, request, role, scenario, tmp, validReport } from './helpers';
+
+const paths = runPaths('/fh', 'r1');
+
+describe('buildCodexArgv', () => {
+  it('builds a fresh run with stdin prompt', () => {
+    expect(buildCodexArgv(request('/w', { role: role({ harness: 'codex' }) }), paths, null)).toEqual([
+      'exec',
+      '--json',
+      '--output-schema',
+      '/fh/runs/r1/schema.json',
+      '-o',
+      '/fh/runs/r1/last-message.json',
+      '--sandbox',
+      'workspace-write',
+      '-C',
+      '/w',
+      '-',
+    ]);
+  });
+
+  it('puts resume and the session id before the stdin marker', () => {
+    expect(buildCodexArgv(request('/w'), paths, 'th-1').slice(-3)).toEqual(['resume', 'th-1', '-']);
+  });
+
+  it('uses a read-only sandbox for reviewers', () => {
+    const argv = buildCodexArgv(request('/w', { role: role({ outputSchema: 'review' }) }), paths, null);
+    expect(argv[argv.indexOf('--sandbox') + 1]).toBe('read-only');
+  });
+});
+
+describe('codex config and prompt', () => {
+  it('keeps network off and writes MCP servers as TOML tables', () => {
+    const toml = codexConfigToml(
+      role(),
+      [{ name: 'docs', command: 'docs-mcp', args: ['--x'], env: { K: 'v' } }],
+      'gpt-x',
+    );
+    expect(toml).toContain('[sandbox_workspace_write]\nnetwork_access = false');
+    expect(toml).toContain('[mcp_servers."docs"]');
+    expect(toml).toContain('args = ["--x"]');
+    expect(toml).toContain('env = { "K" = "v" }');
+    expect(toml).toContain('model = "gpt-x"');
+  });
+
+  it('caps inlined skills at 20,000 characters', () => {
+    const big = 'x'.repeat(15_000);
+    const header = codexPromptHeader(
+      role({
+        skills: [1, 2].map((n) => ({
+          name: `s${n}`,
+          sha256: '',
+          files: [{ path: 'SKILL.md', content: big }],
+        })),
+      }),
+    );
+    expect(header.match(/x/g)!.length).toBe(20_000);
+  });
+});
+
+describe('parseCodexLine', () => {
+  it('maps thread, items and usage', () => {
+    expect(parseCodexLine('{"type":"thread.started","thread_id":"t1"}').sessionId).toBe('t1');
+    expect(
+      parseCodexLine(
+        '{"type":"item.completed","item":{"type":"command_execution","command":"npm test","exit_code":0}}',
+      ).events[0]!.text,
+    ).toBe('Bash: npm test (exit 0)');
+    const done = parseCodexLine(
+      '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":5,"output_tokens":3}}',
+    );
+    expect(done.usage).toEqual({ inputTokens: 15, outputTokens: 3 });
+    expect(parseCodexLine('{"type":"turn.failed","error":{"message":"boom"}}').final).toMatchObject({
+      isError: true,
+      reason: 'boom',
+    });
+  });
+
+  it('estimates cost from per-million pricing', () => {
+    expect(estimateCost({ inputTokens: 1_000_000, outputTokens: 500_000 }, { input: 1.25, output: 10 })).toBe(
+      6.25,
+    );
+    expect(estimateCost({ inputTokens: 5, outputTokens: 5 })).toBe(0);
+  });
+});
+
+describe('CodexAdapter with the fake harness', () => {
+  it('runs with a per-run CODEX_HOME and reads -o output', async () => {
+    const home = tmp();
+    const adapter = new CodexAdapter({
+      bin: fakeBin('codex'),
+      factoryHome: home,
+      pricing: { input: 1, output: 2 },
+    });
+    expect(await adapter.version()).toBe('0.50.0');
+    const cwd = gitRepo();
+    const sc = scenario({
+      turns: [
+        {
+          files: { 'web/x.ts': 'x' },
+          report: validReport,
+          input_tokens: 1_000_000,
+          output_tokens: 1_000_000,
+        },
+      ],
+    });
+    const req = request(cwd, { env: { FAKE_SCENARIO: sc }, role: role({ harness: 'codex' }) });
+    const r = await adapter.run(req, () => {}, new AbortController().signal);
+    expect(r.status).toBe('succeeded');
+    expect(r.output).toEqual(validReport);
+    expect(r.usage).toEqual({
+      inputTokens: 1_000_000,
+      outputTokens: 1_000_000,
+      costUsd: 3,
+      costSource: 'estimated',
+    });
+    expect(readFileSync(join(cwd, 'web/x.ts'), 'utf8')).toBe('x');
+    expect(readFileSync(runPaths(home, req.runId).promptPath, 'utf8')).toContain(
+      'You are the backend developer.',
+    );
+  });
+
+  it('repairs through resume', async () => {
+    const adapter = new CodexAdapter({ bin: fakeBin('codex'), factoryHome: tmp() });
+    const sc = scenario({
+      turns: [{ report: { nope: 1 } }, { when: { resume: true }, report: validReport }],
+    });
+    const r = await adapter.run(
+      request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('succeeded');
+    expect(r.argv.slice(r.argv.indexOf('&&'))).toContain('resume');
+  });
+});

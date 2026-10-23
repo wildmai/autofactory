@@ -1,0 +1,76 @@
+project:
+  slug: storefront
+  name: storefront
+  timezone: Asia/Tokyo
+  default_branch: main
+
+bindings:
+  github: { owner: your-org, repo: storefront, project_number: 7 }   # project_number optional
+  linear: { team_key: STO }
+  status_source: github                # github | linear, when both are bound
+  internal: github                     # where factory:internal issues go
+
+triggers:
+  label: factory
+  allow_bot_assignment: true
+  require_write_access: true
+  ignore_bots: true
+
+status_mapping:                        # factory state -> provider state
+  github: { triaging: Triage, needs_info: Needs info, planning: Todo, in_progress: In progress,
+            accepting: In review, escalated: Blocked, done: Done }
+  linear: { triaging: Triage, needs_info: Backlog, planning: Todo, in_progress: In Progress,
+            accepting: In Review, escalated: In Progress, done: Done }
+
+sync:
+  subissues_for_tasks: true
+  mirror_status: true
+  phase_comments: true
+  schedules_to_milestones: true
+  scheduled_jobs_as_issues: true
+  internal_work_as_issues: true
+  comment_commands: true
+
+harnesses:
+  claude_code: { pinned_version: "2.1.128", slots: 4, model: null }
+  codex:       { pinned_version: null, slots: 4, model: null }
+  allow_unpinned: false
+
+jev:
+  base_url: https://api.typesafe.ai
+  model: jev-1.13.0
+  thresholds: { auto: 0.80, supervisor: 0.50 }
+  fallback_to_supervisor: true
+
+policies:
+  max_cycles_per_task: 3
+  max_parallel_tasks: 3
+  escalate_on_repeated_failure: true
+  preview_deploy: true
+  merge_on_approve: false
+  allowed_paths_default: ["src/**", "tests/**", "docs/**"]
+  forbidden_paths: [".github/workflows/**", "infra/prod/**", "**/.env*"]
+
+budgets:
+  daily_usd: 60
+  per_work_item_usd: 15
+  task_wall_clock_minutes: 30
+
+checks:                                # commands run in the worktree; empty = skipped
+  build: "pnpm build"
+  test: "pnpm test"
+  lint: "pnpm lint"
+  typecheck: "pnpm typecheck"
+  max_diff_lines: 800
+  custom: []                           # [{ id, command, required }]
+
+pricing:                               # USD per million tokens, for estimated costs
+  codex: { input: null, output: null } # fill from your plan
+  jev: { input: null }
+
+schedules:
+  - { name: Nightly dependency check, cron: "0 2 * * *", playbook: deps-update }
+
+notifications:
+  email_on_escalation: true
+  notify_on_approval_waiting: true

@@ -1,0 +1,24 @@
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** Directory holding the fake `claude` and `codex` executables (FACTORY_FAKE_HARNESS). */
+export const FAKE_HARNESS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
+export const fakeBin = (name: 'claude' | 'codex'): string => join(FAKE_HARNESS_DIR, name);
+
+export type FakeTurn = {
+  when?: { prompt_includes?: string; resume?: boolean; role_includes?: string };
+  times?: number;
+  events?: Array<
+    { type: 'text'; text: string } | { type: 'tool'; name: string; input?: Record<string, unknown> }
+  >;
+  files?: Record<string, string>;
+  report?: unknown;
+  report_raw?: string;
+  exit_code?: number;
+  sleep_ms?: number;
+  is_error?: boolean;
+  cost_usd?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+};
+export type FakeScenario = { turns: FakeTurn[] };

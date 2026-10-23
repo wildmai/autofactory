@@ -1,0 +1,21 @@
+import decision from '../schemas/decision.schema.json' with { type: 'json' };
+import plan from '../schemas/plan.schema.json' with { type: 'json' };
+import review from '../schemas/review.schema.json' with { type: 'json' };
+import triage from '../schemas/triage.schema.json' with { type: 'json' };
+import workReport from '../schemas/work_report.schema.json' with { type: 'json' };
+import type { SchemaName } from './names';
+
+export type JsonSchema = Record<string, unknown>;
+
+export const schemas: Record<SchemaName, JsonSchema> = {
+  plan,
+  work_report: workReport,
+  review,
+  decision,
+  triage,
+};
+
+/** Returns a deep copy so callers can never mutate the shared schema objects. */
+export function getSchema(name: SchemaName): JsonSchema {
+  return structuredClone(schemas[name]);
+}

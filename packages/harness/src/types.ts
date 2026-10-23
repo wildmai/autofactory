@@ -1,0 +1,78 @@
+import type { SchemaName } from '@factory/contracts';
+
+export type HarnessKind = 'claude_code' | 'codex';
+
+export type SkillBundle = { name: string; sha256: string; files: Array<{ path: string; content: string }> };
+export type McpServerSpec = { name: string; command: string; args: string[]; env: Record<string, string> };
+
+/** A role version with its prompt, skills and MCP servers loaded, ready to materialize for one run. */
+export type ResolvedRole = {
+  id: string;
+  version: number;
+  name: string;
+  group: 'control' | 'worker';
+  harness: HarnessKind;
+  model: string | null;
+  prompt: string;
+  workspace: 'worktree' | 'readonly_checkout' | 'container';
+  permissions: {
+    claude: { permission_mode: 'acceptEdits' | 'plan' | 'default' | 'bypassPermissions' };
+    codex: { sandbox: 'read-only' | 'workspace-write' };
+  };
+  tools: { allow: string[]; deny: string[] };
+  skills: SkillBundle[];
+  mcpServers: McpServerSpec[];
+  budget: { max_minutes: number; max_cycles: number; max_cost_usd: number; max_turns: number };
+  outputSchema: SchemaName;
+};
+
+export type RunRequest = {
+  runId: string;
+  cwd: string;
+  role: ResolvedRole;
+  prompt: string;
+  outputSchema: object;
+  resumeSessionId?: string;
+  timeoutMs: number;
+  maxTurns: number;
+  env: Record<string, string>;
+};
+
+export type Usage = {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  costSource: 'reported' | 'estimated';
+};
+
+export type RunResult = {
+  status: 'succeeded' | 'failed' | 'timeout' | 'invalid_output';
+  exitCode: number | null;
+  sessionId: string | null;
+  output: unknown | null;
+  validationErrors: string[];
+  usage: Usage;
+  transcriptPath: string;
+  /** argv of every process the run started, with secrets redacted, for runs.argv. */
+  argv: string[];
+  error: string | null;
+};
+
+export type HarnessEvent = {
+  ts: string;
+  kind: 'tool' | 'message' | 'error' | 'usage' | 'result';
+  text: string;
+};
+
+export interface HarnessAdapter {
+  kind: HarnessKind;
+  version(): Promise<string>;
+  run(req: RunRequest, onEvent: (e: HarnessEvent) => void, signal: AbortSignal): Promise<RunResult>;
+}
+
+export const emptyUsage = (costSource: Usage['costSource']): Usage => ({
+  inputTokens: 0,
+  outputTokens: 0,
+  costUsd: 0,
+  costSource,
+});

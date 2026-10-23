@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Triage",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "readiness", "size", "high_risk", "areas", "duplicate_of", "rationale"],
+  "properties": {
+    "kind": { "$ref": "#/$defs/choice" },
+    "size": { "$ref": "#/$defs/choice" },
+    "readiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "level"],
+      "properties": { "value": { "type": "integer" }, "level": { "$ref": "#/$defs/level" } }
+    },
+    "high_risk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "level"],
+      "properties": { "value": { "type": "boolean" }, "level": { "$ref": "#/$defs/level" } }
+    },
+    "areas": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["frontend", "backend", "data", "infra"] }
+    },
+    "duplicate_of": { "type": ["string", "null"] },
+    "rationale": { "type": "string" }
+  },
+  "$defs": {
+    "level": { "type": "string", "enum": ["high", "medium", "low"] },
+    "choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "level"],
+      "properties": { "value": { "type": "string" }, "level": { "$ref": "#/$defs/level" } }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@factory/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "dependencies": {
+    "@factory/contracts": "workspace:^",
+    "drizzle-orm": "^0.45.4",
+    "libsodium-wrappers": "^0.8.4",
+    "pg": "^8.23.1",
+    "uuidv7": "^1.2.1"
+  },
+  "devDependencies": {
+    "@types/libsodium-wrappers": "^0.8.2",
+    "@types/pg": "^8.23.1"
+  }
+}

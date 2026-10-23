@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Factory settings</title>
+<script src="aed3a522-4e96-44ca-9cef-a045e9d20106"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+a{color:#2F55D4}a:hover{color:#1F3FA8}
+:focus-visible{outline:2px solid #2F55D4;outline-offset:2px}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #F6F7F9; color: #14171C; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; line-height: 1.45;">
+
+<header style="background: #FFFFFF; border-bottom: 1px solid #E3E6EB;">
+<div style="max-width: 1440px; margin: 0 auto; padding: 8px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px;">
+<a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; min-height: 44px; text-decoration: none; color: #14171C; font-weight: 600; font-size: 16px;">
+<svg width="24" height="24" sc-camel-view-box="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="#14171C"></rect><path d="M7 16V8.5l5 3.2 5-3.2V16" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"></path></svg>
+Factory
+</a>
+<nav aria-label="Primary" style="display: flex; flex-wrap: wrap; gap: 4px;">
+<a href="Main.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-size: 14px; color: #4B5260;">Monitor</a>
+<a href="RunDetail.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-size: 14px; color: #4B5260;">Runs</a>
+<a href="Agents.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-size: 14px; color: #4B5260;">Agents</a>
+<a href="Settings.dc.html" aria-current="page" style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-size: 14px; font-weight: 500; color: #14171C; background: #EEF0F3;">Settings</a>
+</nav>
+<div style="margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px;">
+<label style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #5F6673;">Project
+<sc-raw-select style="min-height: 44px; padding: 0 10px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 14px; color: #14171C;"><option>storefront</option><option>admin-portal</option><option>mobile-api</option></sc-raw-select>
+</label>
+<span style="display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: #E6F4EC; color: #1E6B3F; font-size: 13px; font-weight: 500;"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #2E9D5B;"></span>Orchestrator healthy</span>
+</div>
+</div>
+</header>
+
+<main style="max-width: 1440px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 20px;">
+
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px;">
+<div style="display: flex; flex-direction: column; gap: 4px;">
+<h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.01em;">Settings</h1>
+<p style="margin: 0; color: #5F6673;">Changes apply to new runs. Running tasks keep the settings they started with.</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px;">
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Discard</button>
+<button type="button" style="min-height: 44px; padding: 0 16px; border: 0; border-radius: 6px; background: #2F55D4; font: inherit; font-size: 13px; font-weight: 500; color: #FFFFFF; cursor: pointer;">Save changes</button>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start;">
+
+<nav aria-label="Settings sections" style="flex: 1 1 220px; display: flex; flex-direction: column; gap: 2px;">
+<a href="#bindings" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 6px; text-decoration: none; color: #14171C; background: #FFFFFF; border: 1px solid #E3E6EB; font-weight: 500;">Project and bindings</a>
+<a href="#pm-sync" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 6px; text-decoration: none; color: #4B5260;">Project management sync</a>
+<a href="#harnesses" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 6px; text-decoration: none; color: #4B5260;">Harnesses</a>
+<a href="#jev" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 6px; text-decoration: none; color: #4B5260;">Jev judgments</a>
+<a href="#policies" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 6px; text-decoration: none; color: #4B5260;">Policies and budgets</a>
+</nav>
+
+<div style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 20px;">
+
+<section id="bindings" aria-labelledby="bind-h" style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 16px;">
+<h2 id="bind-h" style="margin: 0; font-size: 18px; font-weight: 600;">Project and bindings</h2>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; max-width: 360px;">Project name
+<input type="text" sc-camel-default-value="storefront" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;">
+</label>
+<div style="display: flex; flex-wrap: wrap; gap: 16px;">
+<div style="flex: 1 1 320px; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 10px;">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+<span style="font-weight: 600;">GitHub</span>
+<span style="font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #E6F4EC; color: #1E6B3F;">Verified 10:31</span>
+</div>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px;">your-org/storefront</span>
+<ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #4B5260;">
+<li>Pass · push access as the factory bot (GitHub App)</li>
+<li>Pass · 9 factory labels created</li>
+<li>Pass · webhook delivery tested</li>
+<li>Pass · project board linked: Storefront delivery</li>
+</ul>
+<div style="display: flex; gap: 8px; flex-wrap: wrap;">
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Re-verify</button>
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #E9B4AE; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #9F1F14; cursor: pointer;">Disconnect</button>
+</div>
+</div>
+<div style="flex: 1 1 320px; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 10px;">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+<span style="font-weight: 600;">Linear</span>
+<span style="font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #E6F4EC; color: #1E6B3F;">Verified 10:31</span>
+</div>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px;">Team: Storefront (STO)</span>
+<ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #4B5260;">
+<li>Pass · OAuth app authorized for the team</li>
+<li>Pass · webhook registered and tested</li>
+<li>Pass · 7 of 7 workflow states mapped</li>
+<li>Pass · cycles enabled for schedule sync</li>
+</ul>
+<div style="display: flex; gap: 8px; flex-wrap: wrap;">
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Re-verify</button>
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #E9B4AE; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #9F1F14; cursor: pointer;">Disconnect</button>
+</div>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px;">
+<h3 style="margin: 0; font-size: 14px; font-weight: 600;">Status mapping</h3>
+<div style="overflow-x: auto; border: 1px solid #E3E6EB; border-radius: 8px;">
+<sc-raw-table style="width: 100%; min-width: 560px; border-collapse: collapse; font-size: 13px;">
+<sc-raw-thead><sc-raw-tr style="background: #F6F7F9; text-align: left;"><sc-raw-th scope="col" style="padding: 10px 12px; font-weight: 600;">Factory state</sc-raw-th><sc-raw-th scope="col" style="padding: 10px 12px; font-weight: 600;">GitHub project status</sc-raw-th><sc-raw-th scope="col" style="padding: 10px 12px; font-weight: 600;">Linear state</sc-raw-th></sc-raw-tr></sc-raw-thead>
+<sc-raw-tbody>
+<sc-for list="{{mapping}}" as="m" hint-placeholder-count="7">
+<sc-raw-tr style="border-top: 1px solid #EEF0F3;"><sc-raw-td style="padding: 10px 12px; font-weight: 500;">{{m.f}}</sc-raw-td><sc-raw-td style="padding: 10px 12px; color: #4B5260;">{{m.g}}</sc-raw-td><sc-raw-td style="padding: 10px 12px; color: #4B5260;">{{m.l}}</sc-raw-td></sc-raw-tr>
+</sc-for>
+</sc-raw-tbody>
+</sc-raw-table>
+</div>
+</div>
+
+<fieldset style="margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 8px;">
+<legend style="font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 8px;">Source of truth for status when both are bound</legend>
+<div style="display: flex; gap: 8px; flex-wrap: wrap;">
+<label style="display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; cursor: pointer;"><input type="radio" name="truth" sc-camel-default-checked="{{ true }}">GitHub (Linear mirrors)</label>
+<label style="display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; cursor: pointer;"><input type="radio" name="truth">Linear (GitHub mirrors)</label>
+</div>
+</fieldset>
+</section>
+
+<section id="pm-sync" aria-labelledby="pm-h" style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 14px;">
+<div style="display: flex; flex-direction: column; gap: 4px;">
+<h2 id="pm-h" style="margin: 0; font-size: 18px; font-weight: 600;">Project management sync</h2>
+<p style="margin: 0; color: #4B5260;">Everything the factory plans, schedules or does for itself appears in the tracker, so people manage it where they already work.</p>
+</div>
+<sc-for list="{{syncRules}}" as="r" hint-placeholder-count="7">
+<div style="display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-top: 1px solid #EEF0F3;">
+<input type="checkbox" id="{{r.id}}" sc-camel-default-checked="{{r.on}}" style="width: 18px; height: 18px; margin: 2px 0 0; accent-color: #2F55D4;">
+<label for="{{r.id}}" style="flex: 1; display: flex; flex-direction: column; gap: 2px; cursor: pointer;">
+<span style="font-weight: 500;">{{r.title}}</span>
+<span style="font-size: 13px; color: #4B5260;">{{r.desc}}</span>
+</label>
+</div>
+</sc-for>
+<div style="display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid #EEF0F3;">
+<span style="font-size: 14px; font-weight: 600;">Labels the factory manages</span>
+<div style="display: flex; flex-wrap: wrap; gap: 6px;">
+<sc-for list="{{labels}}" as="lb" hint-placeholder-count="8">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; padding: 4px 8px; border-radius: 4px; background: #EEF0F3; color: #14171C;">{{lb}}</span>
+</sc-for>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 8px; background: #EAF0FF; color: #1F3FA8;">
+<span style="font-size: 13px; font-weight: 600;">Conflict rule</span>
+<span style="font-size: 13px;">People own title, description, assignee and priority. The factory owns status, task structure and factory labels. A conflicting edit to a factory-owned field is reverted with a comment explaining why.</span>
+</div>
+</section>
+
+<section id="harnesses" aria-labelledby="h-h" style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 14px;">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;">
+<h2 id="h-h" style="margin: 0; font-size: 18px; font-weight: 600;">Harnesses</h2>
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Run health check</button>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px;">
+<div style="flex: 1 1 320px; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px;">
+<div style="display: flex; justify-content: space-between; align-items: center;"><span style="font-weight: 600;">Claude Code</span><span style="font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #E6F4EC; color: #1E6B3F;">Signed in</span></div>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Pinned version
+<input type="text" sc-camel-default-value="2.1.128" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #14171C;">
+</label>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Concurrent slots
+<input type="number" min="1" sc-camel-default-value="4" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;">
+</label>
+<span style="font-size: 12px; color: #5F6673;">Ping at 10:30 returned schema-valid JSON.</span>
+</div>
+<div style="flex: 1 1 320px; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px;">
+<div style="display: flex; justify-content: space-between; align-items: center;"><span style="font-weight: 600;">Codex CLI</span><span style="font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #E6F4EC; color: #1E6B3F;">Signed in</span></div>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Pinned version
+<input type="text" placeholder="Set a version to pin" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #14171C;">
+</label>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Concurrent slots
+<input type="number" min="1" sc-camel-default-value="4" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;">
+</label>
+<span style="font-size: 12px; color: #5F6673;">Ping at 10:30 returned schema-valid JSON.</span>
+</div>
+</div>
+</section>
+
+<section id="jev" aria-labelledby="jev-h" style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 16px;">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;">
+<h2 id="jev-h" style="margin: 0; font-size: 18px; font-weight: 600;">Jev judgments</h2>
+<span style="font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #E6F4EC; color: #1E6B3F;">Connected · test call 0.37 s</span>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px;">
+<label style="flex: 1 1 240px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Model
+<sc-raw-select style="min-height: 44px; padding: 0 10px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #14171C;"><option>jev-1.13.0 (pinned)</option><option>jev-latest (thresholds may drift)</option></sc-raw-select>
+</label>
+<div style="flex: 1 1 320px; display: flex; flex-direction: column; gap: 6px;">
+<span style="font-size: 13px; font-weight: 500;">API key</span>
+<div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+<span style="font-size: 13px; color: #4B5260; flex: 1 1 200px;">Held by the orchestrator only. Never passed to agent containers.</span>
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Rotate key</button>
+</div>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 12px; padding-top: 12px; border-top: 1px solid #EEF0F3;">
+<span style="font-size: 14px; font-weight: 600;">Routing thresholds</span>
+<div style="display: flex; flex-wrap: wrap; gap: 20px;">
+<label style="flex: 1 1 260px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">
+<span style="display: flex; justify-content: space-between;"><span>Route automatically at or above</span><span style="font-family: 'IBM Plex Mono', monospace;">{{autoLabel}}</span></span>
+<input type="range" min="55" max="99" value="{{auto}}" sc-camel-on-change="{{onAuto}}" style="width: 100%; accent-color: #2F55D4;">
+</label>
+<label style="flex: 1 1 260px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">
+<span style="display: flex; justify-content: space-between;"><span>Supervisor reviews at or above</span><span style="font-family: 'IBM Plex Mono', monospace;">{{supLabel}}</span></span>
+<input type="range" min="10" max="90" value="{{sup}}" sc-camel-on-change="{{onSup}}" style="width: 100%; accent-color: #2F55D4;">
+</label>
+</div>
+<div aria-hidden="true" style="display: flex; height: 28px; border-radius: 6px; overflow: hidden; font-size: 12px; font-weight: 600;">
+<div style="width: {{humanW}}%; background: #FFF3DC; color: #7A4A00; display: flex; align-items: center; padding-left: 8px; white-space: nowrap; overflow: hidden;">Ask a human</div>
+<div style="width: {{supW}}%; background: #EAF0FF; color: #1F3FA8; display: flex; align-items: center; padding-left: 8px; white-space: nowrap; overflow: hidden;">Supervisor</div>
+<div style="width: {{autoW}}%; background: #E6F4EC; color: #1E6B3F; display: flex; align-items: center; padding-left: 8px; white-space: nowrap; overflow: hidden;">Auto</div>
+</div>
+<span style="font-size: 13px; color: #4B5260;">{{bandText}}</span>
+<div style="display: flex; align-items: flex-start; gap: 12px;">
+<input type="checkbox" id="jev-fallback" sc-camel-default-checked="{{ true }}" style="width: 18px; height: 18px; margin: 2px 0 0; accent-color: #2F55D4;">
+<label for="jev-fallback" style="display: flex; flex-direction: column; gap: 2px; cursor: pointer;"><span style="font-weight: 500;">Fall back to the supervisor agent if Jev is unavailable</span><span style="font-size: 13px; color: #4B5260;">Same questions, answered with a JSON schema. Marked as a fallback in the ledger.</span></label>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid #EEF0F3;">
+<span style="font-size: 14px; font-weight: 600;">Judgment catalog</span>
+<div style="overflow-x: auto; border: 1px solid #E3E6EB; border-radius: 8px;">
+<sc-raw-table style="width: 100%; min-width: 600px; border-collapse: collapse; font-size: 13px;">
+<sc-raw-thead><sc-raw-tr style="background: #F6F7F9; text-align: left;"><sc-raw-th scope="col" style="padding: 10px 12px; font-weight: 600;">Checkpoint</sc-raw-th><sc-raw-th scope="col" style="padding: 10px 12px; font-weight: 600;">Questions</sc-raw-th><sc-raw-th scope="col" style="padding: 10px 12px; font-weight: 600;">Last 7 days</sc-raw-th><sc-raw-th scope="col" style="padding: 10px 12px; font-weight: 600;">Human overrides</sc-raw-th></sc-raw-tr></sc-raw-thead>
+<sc-raw-tbody>
+<sc-for list="{{catalog}}" as="c" hint-placeholder-count="4">
+<sc-raw-tr style="border-top: 1px solid #EEF0F3;"><sc-raw-td style="padding: 10px 12px; font-family: 'IBM Plex Mono', monospace;">{{c.id}}</sc-raw-td><sc-raw-td style="padding: 10px 12px; color: #4B5260;">{{c.q}}</sc-raw-td><sc-raw-td style="padding: 10px 12px; color: #4B5260;">{{c.n}}</sc-raw-td><sc-raw-td style="padding: 10px 12px; color: #4B5260;">{{c.o}}</sc-raw-td></sc-raw-tr>
+</sc-for>
+</sc-raw-tbody>
+</sc-raw-table>
+</div>
+</div>
+</section>
+
+<section id="policies" aria-labelledby="pol-h" style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 16px;">
+<h2 id="pol-h" style="margin: 0; font-size: 18px; font-weight: 600;">Policies and budgets</h2>
+
+<div style="display: flex; flex-direction: column; gap: 10px;">
+<span style="font-size: 14px; font-weight: 600;">Triggers</span>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; max-width: 360px;">Trigger label
+<input type="text" sc-camel-default-value="factory" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #14171C;">
+</label>
+<label style="display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer;"><input type="checkbox" sc-camel-default-checked="{{ true }}" style="width: 18px; height: 18px; accent-color: #2F55D4;">Only act on issues from people with write access</label>
+<label style="display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer;"><input type="checkbox" sc-camel-default-checked="{{ true }}" style="width: 18px; height: 18px; accent-color: #2F55D4;">Ignore issues opened by bots</label>
+<label style="display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer;"><input type="checkbox" sc-camel-default-checked="{{ true }}" style="width: 18px; height: 18px; accent-color: #2F55D4;">Also start when the factory bot is assigned</label>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid #EEF0F3;">
+<span style="font-size: 14px; font-weight: 600;">PDCA limits</span>
+<div style="display: flex; flex-wrap: wrap; gap: 16px;">
+<label style="flex: 1 1 180px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Max cycles per task
+<input type="number" min="1" sc-camel-default-value="3" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;">
+</label>
+<label style="flex: 1 1 180px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Max parallel tasks per issue
+<input type="number" min="1" sc-camel-default-value="3" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;">
+</label>
+</div>
+<label style="display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer;"><input type="checkbox" sc-camel-default-checked="{{ true }}" style="width: 18px; height: 18px; accent-color: #2F55D4;">Escalate when the same failure class repeats twice</label>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid #EEF0F3;">
+<span style="font-size: 14px; font-weight: 600;">Deploys</span>
+<label style="display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer;"><input type="checkbox" sc-camel-default-checked="{{ true }}" style="width: 18px; height: 18px; accent-color: #2F55D4;">Deploy to preview automatically after review passes</label>
+<label style="display: flex; align-items: center; gap: 10px; min-height: 36px;"><input type="checkbox" sc-camel-default-checked="{{ true }}" disabled="{{ true }}" style="width: 18px; height: 18px; accent-color: #2F55D4;">Production deploys need human approval (locked)</label>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid #EEF0F3;">
+<span style="font-size: 14px; font-weight: 600;">Budgets</span>
+<div style="display: flex; flex-wrap: wrap; gap: 16px;">
+<label style="flex: 1 1 180px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Daily spend cap (USD)
+<input type="number" min="0" sc-camel-default-value="60" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;">
+</label>
+<label style="flex: 1 1 180px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Per-issue cap (USD)
+<input type="number" min="0" sc-camel-default-value="15" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;">
+</label>
+<label style="flex: 1 1 180px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Task wall clock (minutes)
+<input type="number" min="1" sc-camel-default-value="30" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;">
+</label>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid #EEF0F3;">
+<span style="font-size: 14px; font-weight: 600;">Notifications</span>
+<label style="display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer;"><input type="checkbox" sc-camel-default-checked="{{ true }}" style="width: 18px; height: 18px; accent-color: #2F55D4;">Email me when a run escalates</label>
+<label style="display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer;"><input type="checkbox" sc-camel-default-checked="{{ true }}" style="width: 18px; height: 18px; accent-color: #2F55D4;">Notify me when an approval is waiting</label>
+</div>
+</section>
+
+</div>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:2100}}">
+class Component extends DCLogic {
+  renderVals() {
+    const st = this.state || {};
+    const auto = st.auto !== undefined ? st.auto : 80;
+    const sup = st.sup !== undefined ? st.sup : 50;
+    const fmt = (n) => (n / 100).toFixed(2);
+    const mapping = [
+      { f: 'Triage', g: 'Triage', l: 'Triage' },
+      { f: 'Needs info', g: 'Needs info', l: 'Backlog + label factory:needs-info' },
+      { f: 'Planned', g: 'Todo', l: 'Todo' },
+      { f: 'Do', g: 'In progress', l: 'In Progress' },
+      { f: 'Check', g: 'In review', l: 'In Review' },
+      { f: 'Escalated', g: 'Blocked', l: 'In Progress + label factory:blocked' },
+      { f: 'Accepted', g: 'Done', l: 'Done' }
+    ];
+    const syncRules = [
+      { id: 'sync-tasks', on: true, title: 'Create a sub-issue for every planned task', desc: 'Each task links to its parent issue and carries labels for role, harness and cycle. Replans close obsolete sub-issues with a note.' },
+      { id: 'sync-status', on: true, title: 'Mirror PDCA phase to board status', desc: 'Uses the status mapping above for the parent issue and every sub-issue.' },
+      { id: 'sync-comments', on: true, title: 'Post each phase as a comment', desc: 'Plan, check results with Jev scores, and the Act decision, one comment per phase.' },
+      { id: 'sync-schedule', on: true, title: 'Map plan schedules to milestones and cycles', desc: 'Estimated dates become GitHub milestones and Linear cycle assignments.' },
+      { id: 'sync-recurring', on: true, title: 'Open an issue for every scheduled job before it runs', desc: 'Nightly dependency checks, weekly retros and Jev calibration runs are tracked like any other work.' },
+      { id: 'sync-internal', on: true, title: 'Track factory-internal work as issues', desc: 'Prompt and skill change proposals, incidents and budget alerts, labeled factory:internal.' },
+      { id: 'sync-commands', on: true, title: 'Accept commands in comments', desc: 'approve, replan, pause and stop, prefixed with /factory, only from people with write access.' }
+    ];
+    const labels = ['factory', 'factory:task', 'factory:role/backend', 'factory:harness/codex', 'factory:cycle/2', 'factory:needs-info', 'factory:blocked', 'factory:internal', 'factory:scheduled'];
+    const catalog = [
+      { id: 'intake.triage', q: '6 · type, readiness, size, risk, areas, duplicate', n: '214', o: '3%' },
+      { id: 'check.acceptance', q: '1 per acceptance criterion', n: '486', o: '2%' },
+      { id: 'act.failure_class', q: '1 · five classes', n: '61', o: '5%' },
+      { id: 'plan.risk', q: '2 · touches risky areas, needs approval', n: '88', o: '1%' }
+    ];
+    return {
+      mapping, syncRules, labels, catalog,
+      auto: String(auto),
+      sup: String(sup),
+      autoLabel: fmt(auto),
+      supLabel: fmt(sup),
+      humanW: String(sup),
+      supW: String(auto - sup),
+      autoW: String(100 - auto),
+      bandText: 'At or above ' + fmt(auto) + ' the orchestrator routes on its own. From ' + fmt(sup) + ' to ' + fmt(auto) + ' the supervisor agent decides. Below ' + fmt(sup) + ' the item waits for you.',
+      onAuto: (e) => {
+        const v = parseInt(e.target.value, 10);
+        const s = (this.state && this.state.sup !== undefined) ? this.state.sup : 50;
+        this.setState({ auto: Math.max(v, s + 5) });
+      },
+      onSup: (e) => {
+        const v = parseInt(e.target.value, 10);
+        const a = (this.state && this.state.auto !== undefined) ? this.state.auto : 80;
+        this.setState({ sup: Math.min(v, a - 5) });
+      }
+    };
+  }
+}
+</script>
+
+
+</body></html>

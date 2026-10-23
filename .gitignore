@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.turbo/
+*.tsbuildinfo
+.env
+.factory/
+coverage/
+test-results/
+playwright-report/

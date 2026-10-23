@@ -1,0 +1,18 @@
+{
+  "name": "@factory/orchestrator",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/main.ts"
+  },
+  "dependencies": {
+    "@factory/contracts": "workspace:^",
+    "@factory/harness": "workspace:^",
+    "fastify": "5",
+    "pg-boss": "^12.38.0",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7",
+    "@factory/db": "workspace:^"
+  }
+}

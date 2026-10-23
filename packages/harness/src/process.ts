@@ -1,0 +1,98 @@
+import { spawn } from 'node:child_process';
+import { closeSync, openSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { execa } from 'execa';
+
+export type SpawnOptions = {
+  cwd: string;
+  env: Record<string, string>;
+  stdinFile?: string;
+  timeoutMs: number;
+  /** Time between SIGTERM and SIGKILL; section 8.4 says 10 s. */
+  killGraceMs?: number;
+  signal: AbortSignal;
+  onLine: (line: string) => void;
+};
+
+export type SpawnResult = { exitCode: number | null; timedOut: boolean; aborted: boolean; stderr: string };
+
+const STDERR_LIMIT = 64_000;
+
+/**
+ * Spawns a CLI in its own process group, streams stdout line by line, and on timeout or abort sends
+ * SIGTERM to the whole group, then SIGKILL after the grace period. Uses node:child_process directly
+ * because the group kill needs the raw pid and exit events (docs/decisions/0002).
+ */
+export function spawnStreaming(bin: string, argv: string[], opts: SpawnOptions): Promise<SpawnResult> {
+  return new Promise((resolve, reject) => {
+    const stdinFd = opts.stdinFile ? openSync(opts.stdinFile, 'r') : null;
+    const child = spawn(bin, argv, {
+      cwd: opts.cwd,
+      env: opts.env,
+      detached: true,
+      stdio: [stdinFd ?? 'ignore', 'pipe', 'pipe'],
+    });
+    if (stdinFd !== null) closeSync(stdinFd);
+
+    let exited = false;
+    let timedOut = false;
+    let aborted = false;
+    let stderr = '';
+    let killTimer: NodeJS.Timeout | undefined;
+
+    const killGroup = () => {
+      if (child.pid === undefined || exited) return;
+      signalGroup(child.pid, 'SIGTERM');
+      killTimer = setTimeout(() => {
+        if (child.pid !== undefined) signalGroup(child.pid, 'SIGKILL');
+      }, opts.killGraceMs ?? 10_000);
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killGroup();
+    }, opts.timeoutMs);
+    const onAbort = () => {
+      aborted = true;
+      killGroup();
+    };
+    if (opts.signal.aborted) onAbort();
+    else opts.signal.addEventListener('abort', onAbort, { once: true });
+
+    const rl = createInterface({ input: child.stdout!, crlfDelay: Number.POSITIVE_INFINITY });
+    rl.on('line', (line) => {
+      if (line.trim()) opts.onLine(line);
+    });
+    child.stderr!.on('data', (chunk: Buffer) => {
+      if (stderr.length < STDERR_LIMIT) stderr += chunk.toString('utf8');
+    });
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('exit', () => {
+      exited = true;
+    });
+    // 'close' fires after stdout is drained, so every line has been delivered.
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      opts.signal.removeEventListener('abort', onAbort);
+      resolve({ exitCode: code, timedOut, aborted, stderr });
+    });
+  });
+}
+
+function signalGroup(pid: number, sig: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, sig);
+  } catch {
+    // group already gone
+  }
+}
+
+/** Runs a short command and returns trimmed stdout; used for --version probes. */
+export async function capture(bin: string, argv: string[], env?: Record<string, string>): Promise<string> {
+  const r = await execa(bin, argv, { env, timeout: 30_000 });
+  return String(r.stdout).trim();
+}

@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "include": [
+    "apps/orchestrator/src",
+    "packages/*/src",
+    "packages/*/test",
+    "packages/*/scripts",
+    "apps/orchestrator/test",
+    "tools/*/src",
+    "tools/*/test",
+    "e2e",
+    "vitest.config.ts"
+  ]
+}

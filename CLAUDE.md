@@ -1,0 +1,32 @@
+# Software Factory
+
+The spec is plan.md (repo root); the console designs are docs/design/*.html (unpacked from design.html).
+Sections 5 (schema), 6 (state machines and Act rules) and 12 (JSON contracts) of the spec are normative:
+match names and rules exactly.
+
+## Commands
+- pnpm install / pnpm build / pnpm lint / pnpm typecheck / pnpm test
+- docker compose up -d   (Postgres on 5432; or a local Postgres 16, see docs/decisions/0002)
+- pnpm dev               (orchestrator :7300, console :7310)
+- pnpm e2e:fake          (no network)
+- FACTORY_LIVE_TESTS=1 pnpm test:live   (real CLIs, needs secrets)
+
+## Rules
+- Never import an LLM SDK or call an LLM HTTP API. Agents run only via the
+  claude and codex CLIs in packages/harness. Jev is the only model over HTTP,
+  in packages/jev.
+- State changes only through engine.transition(), in one transaction with an
+  events row and any outbox rows.
+- Every external side effect is a job or an outbox row, never inline in a route.
+- Untrusted issue text is fenced with a nonce in every prompt and Jev state.
+- Write tests with the code. Do not skip or delete failing tests.
+- When the spec is wrong, write docs/decisions/NNNN-title.md and follow it.
+- After each milestone: update docs/progress.md, commit, and stop only if a
+  test is red that you cannot fix.
+
+## Layout notes
+- Workspace packages export TypeScript source (`exports: ./src/index.ts`); tsx runs it, one root
+  `tsc -p tsconfig.json` typechecks everything (no per-package builds).
+- Tests: `vitest --project unit|live|e2e|e2e-live`. DB tests use TEST_DATABASE_URL
+  (default postgres://factory:factory@127.0.0.1:5432/factory_test) and reset it.
+- tools/fake-harness/{claude,codex} replay JSON scenarios named by FAKE_SCENARIO.

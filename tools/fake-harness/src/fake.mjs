@@ -1,0 +1,166 @@
+// Scripted stand-in for the `claude` and `codex` CLIs (spec section 18).
+// FAKE_SCENARIO names a JSON file: { "turns": [Turn, ...] }. Each invocation consumes the first turn whose
+// `when` matches and that has uses left (`times`, default 1); when none is left, the last matching turn repeats.
+// Turn: { when?: { prompt_includes?, resume?, role_includes? }, times?, events?: [{type:'text'|'tool', ...}],
+//         files?: {path: content}, report?: object, report_raw?: string, exit_code?, sleep_ms?, is_error?,
+//         cost_usd?, input_tokens?, output_tokens? }
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+
+const [, , flavor, ...args] = process.argv;
+
+function flag(name) {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+
+if (args.includes('--version')) {
+  const v =
+    flavor === 'claude'
+      ? (process.env.FAKE_CLAUDE_VERSION ?? '2.1.309')
+      : (process.env.FAKE_CODEX_VERSION ?? '0.50.0');
+  process.stdout.write(flavor === 'claude' ? `${v} (Claude Code)\n` : `codex-cli ${v}\n`);
+  process.exit(0);
+}
+
+function readStdin() {
+  try {
+    return readFileSync(0, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+function loadScenario() {
+  const path = process.env.FAKE_SCENARIO;
+  if (!path || !existsSync(path)) {
+    process.stderr.write(`fake-harness: FAKE_SCENARIO not set or missing (${path})\n`);
+    process.exit(2);
+  }
+  return { path, scenario: JSON.parse(readFileSync(path, 'utf8')) };
+}
+
+function pickTurn(path, scenario, ctx) {
+  const statePath = `${path}.state.json`;
+  const used = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
+  const turns = scenario.turns ?? [];
+  const matches = (t) => {
+    const w = t.when ?? {};
+    if (w.prompt_includes && !ctx.prompt.includes(w.prompt_includes)) return false;
+    if (w.role_includes && !ctx.role.includes(w.role_includes)) return false;
+    if (w.resume !== undefined && w.resume !== Boolean(ctx.resume)) return false;
+    return true;
+  };
+  let index = turns.findIndex((t, i) => matches(t) && (used[i] ?? 0) < (t.times ?? 1));
+  if (index < 0) {
+    for (let i = turns.length - 1; i >= 0; i--)
+      if (matches(turns[i])) {
+        index = i;
+        break;
+      }
+  }
+  if (index < 0) {
+    process.stderr.write('fake-harness: no turn matches\n');
+    process.exit(3);
+  }
+  used[index] = (used[index] ?? 0) + 1;
+  writeFileSync(statePath, JSON.stringify(used));
+  return turns[index];
+}
+
+function writeFiles(cwd, files) {
+  for (const [rel, content] of Object.entries(files ?? {})) {
+    const p = resolve(cwd, rel);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, content);
+  }
+}
+
+const out = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function runClaude() {
+  const prompt = readStdin();
+  const resume = flag('--resume');
+  const role = flag('--append-system-prompt') ?? '';
+  const { path, scenario } = loadScenario();
+  const turn = pickTurn(path, scenario, { prompt, resume, role });
+  const sessionId = resume ?? randomUUID();
+  out({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model', cwd: process.cwd() });
+  for (const e of turn.events ?? []) {
+    const block =
+      e.type === 'tool'
+        ? { type: 'tool_use', id: randomUUID(), name: e.name, input: e.input ?? {} }
+        : { type: 'text', text: e.text };
+    out({ type: 'assistant', session_id: sessionId, message: { role: 'assistant', content: [block] } });
+  }
+  writeFiles(process.cwd(), turn.files);
+  if (turn.sleep_ms) await sleep(turn.sleep_ms);
+  const report = turn.report_raw !== undefined ? undefined : turn.report;
+  const result = {
+    type: 'result',
+    subtype: turn.is_error ? 'error_during_execution' : 'success',
+    is_error: Boolean(turn.is_error),
+    session_id: sessionId,
+    num_turns: 1,
+    total_cost_usd: turn.cost_usd ?? 0.01,
+    usage: { input_tokens: turn.input_tokens ?? 1000, output_tokens: turn.output_tokens ?? 200 },
+    result: turn.report_raw ?? JSON.stringify(report ?? null),
+  };
+  if (report !== undefined) result.structured_output = report;
+  out(result);
+  process.exit(turn.exit_code ?? 0);
+}
+
+async function runCodex() {
+  const prompt = readStdin();
+  const resumeAt = args.indexOf('resume');
+  const resume = resumeAt >= 0 ? args[resumeAt + 1] : undefined;
+  const cwd = flag('-C') ?? process.cwd();
+  const lastMessage = flag('-o');
+  const { path, scenario } = loadScenario();
+  const turn = pickTurn(path, scenario, { prompt, resume, role: prompt.slice(0, 4000) });
+  const threadId = resume ?? randomUUID();
+  out({ type: 'thread.started', thread_id: threadId });
+  out({ type: 'turn.started' });
+  for (const e of turn.events ?? []) {
+    if (e.type === 'tool') {
+      out({
+        type: 'item.completed',
+        item: {
+          id: randomUUID(),
+          type: 'command_execution',
+          command: e.name,
+          exit_code: 0,
+          status: 'completed',
+        },
+      });
+    } else out({ type: 'item.completed', item: { id: randomUUID(), type: 'agent_message', text: e.text } });
+  }
+  writeFiles(cwd, turn.files);
+  if (turn.sleep_ms) await sleep(turn.sleep_ms);
+  const text = turn.report_raw ?? JSON.stringify(turn.report ?? null);
+  if (lastMessage) {
+    mkdirSync(dirname(lastMessage), { recursive: true });
+    writeFileSync(lastMessage, text);
+  }
+  if (turn.is_error) out({ type: 'turn.failed', error: { message: 'scripted failure' } });
+  else {
+    out({ type: 'item.completed', item: { id: randomUUID(), type: 'agent_message', text } });
+    out({
+      type: 'turn.completed',
+      usage: {
+        input_tokens: turn.input_tokens ?? 1000,
+        cached_input_tokens: 0,
+        output_tokens: turn.output_tokens ?? 200,
+      },
+    });
+  }
+  process.exit(turn.exit_code ?? 0);
+}
+
+(flavor === 'claude' ? runClaude() : runCodex()).catch((err) => {
+  process.stderr.write(String(err?.stack ?? err));
+  process.exit(1);
+});

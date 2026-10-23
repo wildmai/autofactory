@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Factory monitor</title>
+<script src="0aed920b-cf7e-4994-beb5-c351501da3e8"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+a{color:#2F55D4}a:hover{color:#1F3FA8}
+:focus-visible{outline:2px solid #2F55D4;outline-offset:2px}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #F6F7F9; color: #14171C; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; line-height: 1.45;">
+
+<header style="background: #FFFFFF; border-bottom: 1px solid #E3E6EB;">
+<div style="max-width: 1440px; margin: 0 auto; padding: 8px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px;">
+<a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; min-height: 44px; text-decoration: none; color: #14171C; font-weight: 600; font-size: 16px;">
+<svg width="24" height="24" sc-camel-view-box="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="#14171C"></rect><path d="M7 16V8.5l5 3.2 5-3.2V16" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"></path></svg>
+Factory
+</a>
+<nav aria-label="Primary" style="display: flex; flex-wrap: wrap; gap: 4px;">
+<a href="Main.dc.html" aria-current="page" style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-size: 14px; font-weight: 500; color: #14171C; background: #EEF0F3;">Monitor</a>
+<a href="RunDetail.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-size: 14px; color: #4B5260;">Runs</a>
+<a href="Agents.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-size: 14px; color: #4B5260;">Agents</a>
+<a href="Settings.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-size: 14px; color: #4B5260;">Settings</a>
+</nav>
+<div style="margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px;">
+<label style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #5F6673;">Project
+<sc-raw-select style="min-height: 44px; padding: 0 10px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 14px; color: #14171C;"><option>storefront</option><option>admin-portal</option><option>mobile-api</option></sc-raw-select>
+</label>
+<span style="display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: #E6F4EC; color: #1E6B3F; font-size: 13px; font-weight: 500;"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #2E9D5B;"></span>Orchestrator healthy</span>
+</div>
+</div>
+</header>
+
+<main style="max-width: 1440px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 20px;">
+
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px;">
+<div style="display: flex; flex-direction: column; gap: 4px;">
+<h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.01em;">Monitor</h1>
+<p style="margin: 0; color: #5F6673;">Every work item in storefront, by PDCA stage. Updates as agents report.</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px;">
+<div role="group" aria-label="Filter by source" style="display: flex; border: 1px solid #D5D9E0; border-radius: 6px; overflow: hidden; background: #FFFFFF;">
+<sc-for list="{{srcs}}" as="s" hint-placeholder-count="3">
+<button type="button" aria-pressed="{{s.pressed}}" sc-camel-on-click="{{s.pick}}" style="min-height: 44px; padding: 0 14px; border: 0; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; {{s.style}}">{{s.label}}</button>
+</sc-for>
+</div>
+<button type="button" style="min-height: 44px; padding: 0 16px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Pause intake</button>
+</div>
+</div>
+
+<section aria-label="Summary" style="display: flex; flex-wrap: wrap; gap: 12px;">
+<div style="flex: 1 1 200px; background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 2px;">
+<span style="font-size: 13px; color: #5F6673;">Active runs</span>
+<span style="font-size: 28px; font-weight: 600; letter-spacing: -0.02em;">8</span>
+<span style="font-size: 12px; color: #5F6673;">Across 5 stages</span>
+</div>
+<div style="flex: 1 1 200px; background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 2px;">
+<span style="font-size: 13px; color: #5F6673;">Agents running</span>
+<span style="font-size: 28px; font-weight: 600; letter-spacing: -0.02em;">4 / 8</span>
+<span style="font-size: 12px; color: #5F6673;">Claude Code 2 · Codex 2</span>
+</div>
+<div style="flex: 1 1 200px; background: #FFF3DC; border: 1px solid #F2D9A6; border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 2px;">
+<span style="font-size: 13px; color: #7A4A00;">Awaiting you</span>
+<span style="font-size: 28px; font-weight: 600; letter-spacing: -0.02em; color: #5C3800;">3</span>
+<span style="font-size: 12px; color: #7A4A00;">1 approval · 2 decisions</span>
+</div>
+<div style="flex: 1 1 200px; background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 2px;">
+<span style="font-size: 13px; color: #5F6673;">Spend today</span>
+<span style="font-size: 28px; font-weight: 600; letter-spacing: -0.02em;">$24.60</span>
+<span style="font-size: 12px; color: #5F6673;">of $60 daily cap</span>
+<div style="height: 4px; background: #ECEEF2; border-radius: 2px; margin-top: 6px; overflow: hidden;"><div style="width: 41%; height: 100%; background: #2F55D4;"></div></div>
+</div>
+<div style="flex: 1 1 200px; background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 2px;">
+<span style="font-size: 13px; color: #5F6673;">First-pass acceptance</span>
+<span style="font-size: 28px; font-weight: 600; letter-spacing: -0.02em;">65%</span>
+<span style="font-size: 12px; color: #5F6673;">Last 7 days · 22 of 34 tasks</span>
+</div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start;">
+
+<section aria-labelledby="board-h" style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 12px;">
+<div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+<h2 id="board-h" style="margin: 0; font-size: 16px; font-weight: 600;">Pipeline</h2>
+<span style="font-size: 12px; color: #5F6673;">Select a card to open its run</span>
+</div>
+<div style="overflow-x: auto;">
+<div style="display: grid; grid-template-columns: repeat(5, minmax(196px, 1fr)); gap: 12px; min-width: 1028px;">
+<sc-for list="{{cols}}" as="col" hint-placeholder-count="5">
+<div style="background: #ECEEF2; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 10px; min-height: 560px;">
+<div style="display: flex; flex-direction: column; gap: 4px; padding: 2px 2px 4px;">
+<div style="display: flex; align-items: center; justify-content: space-between;">
+<span style="font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 4px; {{col.style}}">{{col.name}}</span>
+<span style="font-size: 13px; color: #4B5260; font-weight: 500;">{{col.count}}</span>
+</div>
+<span style="font-size: 12px; color: #4B5260;">{{col.hint}}</span>
+</div>
+<sc-if value="{{col.empty}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 16px 8px; border: 1px dashed #C9CED6; border-radius: 8px; font-size: 12px; color: #4B5260; text-align: center;">Nothing in this stage</div>
+</sc-if>
+<sc-for list="{{col.items}}" as="card" hint-placeholder-count="2">
+<a href="RunDetail.dc.html" style="display: flex; flex-direction: column; gap: 8px; padding: 12px; background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; text-decoration: none; color: #14171C;">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #4B5260;">{{card.key}}</span>
+<span style="font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 999px; {{card.typeStyle}}">{{card.type}}</span>
+</div>
+<span style="font-size: 14px; font-weight: 500; line-height: 1.35;">{{card.title}}</span>
+<span style="font-size: 12px; color: #4B5260;">{{card.agents}}</span>
+<sc-if value="{{card.hasFlag}}" hint-placeholder-val="{{ false }}">
+<span style="align-self: flex-start; font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 4px; {{card.flagStyle}}">{{card.flag}}</span>
+</sc-if>
+<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #4B5260; border-top: 1px solid #EEF0F3; padding-top: 8px;">
+<sc-if value="{{card.live}}" hint-placeholder-val="{{ false }}"><span aria-label="Running" style="width: 8px; height: 8px; border-radius: 50%; background: #2F55D4; flex: none;"></span></sc-if>
+{{card.meta}}
+</span>
+</a>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</div>
+</section>
+
+<aside style="flex: 1 1 320px; display: flex; flex-direction: column; gap: 16px;">
+
+<section aria-labelledby="att-h" style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px;">
+<div style="display: flex; align-items: center; justify-content: space-between;">
+<h2 id="att-h" style="margin: 0; font-size: 16px; font-weight: 600;">Needs your attention</h2>
+<span style="font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #FFF3DC; color: #7A4A00;">3</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid #E3E6EB; border-radius: 8px;">
+<span style="align-self: flex-start; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; background: #EAF0FF; color: #1F3FA8;">Approval</span>
+<span style="font-weight: 500;">Production deploy · GH #131</span>
+<span style="font-size: 13px; color: #4B5260;">Checkout times out under load. All checks green, preview passed smoke tests.</span>
+<div style="display: flex; gap: 8px; margin-top: 4px;"><a href="RunDetail.dc.html" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; background: #14171C; color: #FFFFFF; text-decoration: none; font-size: 13px; font-weight: 500;">Review and approve</a></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid #E3E6EB; border-radius: 8px;">
+<span style="align-self: flex-start; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; background: #FFF3DC; color: #7A4A00;">Triage decision</span>
+<span style="font-weight: 500;">Choose a type · LIN STO-91</span>
+<span style="font-size: 13px; color: #4B5260;">Jev: Feature 0.54, Idea 0.38. Below the 0.80 auto-route threshold and the supervisor abstained.</span>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px;">
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Feature</button>
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Idea</button>
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Ask author</button>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid #E3E6EB; border-radius: 8px;">
+<span style="align-self: flex-start; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; background: #FDECEA; color: #9F1F14;">Escalation</span>
+<span style="font-weight: 500;">Repeated failure · GH #139</span>
+<span style="font-size: 13px; color: #4B5260;">Cycle 3 of 3. Failure class: wrong plan 0.71. The supervisor proposes a new decomposition.</span>
+<div style="display: flex; gap: 8px; margin-top: 4px;"><a href="RunDetail.dc.html" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; border: 1px solid #D5D9E0; background: #FFFFFF; color: #14171C; text-decoration: none; font-size: 13px; font-weight: 500;">Open run</a></div>
+</div>
+</section>
+
+<section aria-labelledby="cap-h" style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px;">
+<h2 id="cap-h" style="margin: 0; font-size: 16px; font-weight: 600;">Capacity</h2>
+<div style="display: flex; flex-direction: column; gap: 6px;">
+<div style="display: flex; justify-content: space-between; font-size: 13px;"><span style="font-weight: 500;">Claude Code</span><span style="color: #4B5260;">2 of 4 slots</span></div>
+<div style="height: 8px; background: #ECEEF2; border-radius: 4px; overflow: hidden;"><div style="width: 50%; height: 100%; background: #2F55D4;"></div></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px;">
+<div style="display: flex; justify-content: space-between; font-size: 13px;"><span style="font-weight: 500;">Codex CLI</span><span style="color: #4B5260;">2 of 4 slots</span></div>
+<div style="height: 8px; background: #ECEEF2; border-radius: 4px; overflow: hidden;"><div style="width: 50%; height: 100%; background: #2F55D4;"></div></div>
+</div>
+<div style="display: flex; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid #EEF0F3; font-size: 13px;">
+<span style="font-weight: 500;">Jev judgments</span>
+<span style="color: #4B5260; text-align: right;">412 today · p50 0.4 s · 0 fallbacks</span>
+</div>
+</section>
+
+<section aria-labelledby="ev-h" style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 10px;">
+<h2 id="ev-h" style="margin: 0; font-size: 16px; font-weight: 600;">Recent events</h2>
+<ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px;">
+<sc-for list="{{events}}" as="e" hint-placeholder-count="5">
+<li style="display: flex; gap: 12px; font-size: 13px;">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #4B5260; flex: none; padding-top: 1px;">{{e.t}}</span>
+<span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 500;">{{e.key}}</span> {{e.text}}</span>
+</li>
+</sc-for>
+</ol>
+</section>
+
+</aside>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:1100}}">
+class Component extends DCLogic {
+  renderVals() {
+    const src = (this.state && this.state.src) || 'All sources';
+    const typeStyle = {
+      Feature: 'background:#EAF0FF; color:#1F3FA8;',
+      Bug: 'background:#FDECEA; color:#9F1F14;',
+      Idea: 'background:#F0ECFB; color:#4A2FA0;',
+      Refactor: 'background:#EEF0F3; color:#4B5260;'
+    };
+    const flagStyle = {
+      warn: 'background:#FFF3DC; color:#7A4A00;',
+      fail: 'background:#FDECEA; color:#9F1F14;',
+      run: 'background:#EAF0FF; color:#1F3FA8;'
+    };
+    const phaseStyle = {
+      Triage: 'background:#FFFFFF; color:#4B5260;',
+      Plan: 'background:#EAF0FF; color:#1F3FA8;',
+      Do: 'background:#F0ECFB; color:#4A2FA0;',
+      Check: 'background:#FFF3DC; color:#7A4A00;',
+      Act: 'background:#E3F4F2; color:#0E5F58;'
+    };
+    const raw = [
+      { name: 'Triage', hint: 'Jev classifies, code routes', items: [
+        { key: 'LIN STO-91', source: 'Linear', title: 'Make onboarding feel less overwhelming', type: 'Idea', agents: 'Jev triage, then supervisor review', meta: '2m in stage', live: false, flag: 'Low confidence · 0.54', tone: 'warn' },
+        { key: 'GH #147', source: 'GitHub', title: 'Search shows stale prices after catalog sync', type: 'Bug', agents: 'Jev triage', meta: 'Just now', live: true }
+      ]},
+      { name: 'Plan', hint: 'Supervisor decomposes the work', items: [
+        { key: 'GH #144', source: 'GitHub', title: 'Export order history as CSV', type: 'Feature', agents: 'Supervisor · Claude Code', meta: 'Cycle 1 · 4m · $0.30', live: true }
+      ]},
+      { name: 'Do', hint: 'Role agents in isolated worktrees', items: [
+        { key: 'GH #142', source: 'GitHub', title: 'Let shoppers save cart items for later', type: 'Feature', agents: 'Backend dev · Claude Code', meta: 'Cycle 2 · 56m · $6.80', live: true, flag: 'Rework: AC2 not met', tone: 'warn' },
+        { key: 'LIN STO-88', source: 'Linear', title: 'Promo banner overlaps header on mobile', type: 'Bug', agents: 'Frontend dev · Codex', meta: 'Cycle 1 · 9m · $0.90', live: true }
+      ]},
+      { name: 'Check', hint: 'Tests, Jev gates, cross-review', items: [
+        { key: 'GH #139', source: 'GitHub', title: 'Split checkout config by region', type: 'Refactor', agents: 'Tester · Claude Code, Reviewer · Codex', meta: 'Cycle 3 · 1h 52m · $11.20', live: false, flag: 'Escalated · wrong plan 0.71', tone: 'fail' },
+        { key: 'LIN STO-85', source: 'Linear', title: 'Rate-limit password reset requests', type: 'Feature', agents: 'Reviewer · Codex', meta: 'Cycle 1 · 33m · $3.10', live: true, flag: 'Risk flag: auth', tone: 'warn' }
+      ]},
+      { name: 'Act', hint: 'Accept, rework, replan or escalate', items: [
+        { key: 'GH #131', source: 'GitHub', title: 'Checkout times out under load', type: 'Bug', agents: 'Deployer · Claude Code', meta: 'Cycle 2 · preview live', live: false, flag: 'Awaiting your prod approval', tone: 'run' }
+      ]}
+    ];
+    const cols = raw.map((c) => {
+      const items = c.items
+        .filter((it) => src === 'All sources' || it.source === src)
+        .map((it) => ({
+          ...it,
+          typeStyle: typeStyle[it.type],
+          hasFlag: !!it.flag,
+          flagStyle: it.tone ? flagStyle[it.tone] : ''
+        }));
+      return { name: c.name, hint: c.hint, style: phaseStyle[c.name], items, count: String(items.length), empty: items.length === 0 };
+    });
+    const srcs = ['All sources', 'GitHub', 'Linear'].map((s) => ({
+      label: s,
+      pressed: s === src ? 'true' : 'false',
+      style: s === src ? 'background:#14171C; color:#FFFFFF;' : 'background:#FFFFFF; color:#14171C;',
+      pick: () => this.setState({ src: s })
+    }));
+    const events = [
+      { t: '10:55', key: 'GH #147', text: 'opened with label factory. Jev: Bug 0.93' },
+      { t: '10:49', key: 'LIN STO-88', text: 'Frontend dev started in factory/sto-88' },
+      { t: '10:48', key: 'GH #142', text: 'Check failed on AC2. Rework, cycle 2 of 3' },
+      { t: '10:41', key: 'GH #131', text: 'Preview deployed, smoke tests passed' },
+      { t: '10:38', key: 'GH #139', text: 'Escalated after 3 cycles' }
+    ];
+    return { cols, srcs, events };
+  }
+}
+</script>
+
+
+</body></html>

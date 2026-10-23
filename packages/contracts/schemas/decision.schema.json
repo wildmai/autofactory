@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Decision",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "reason", "rework_instructions", "question_for_human"],
+  "properties": {
+    "action": { "type": "string", "enum": ["accept", "rework", "replan", "retry", "escalate"] },
+    "reason": { "type": "string" },
+    "rework_instructions": { "type": ["string", "null"] },
+    "question_for_human": { "type": ["string", "null"] }
+  }
+}

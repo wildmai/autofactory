@@ -1,0 +1,118 @@
+import { harnessSchema } from '@factory/contracts';
+import { CliAdapter, type LineInfo, jsonFromText } from './cli-adapter';
+import { type RunPaths, type SecretResolver, materializeClaude } from './materialize';
+import type { HarnessEvent, RunRequest, Usage } from './types';
+
+/** Supervisor and other control roles are always read-only (section 8.1). */
+export const CONTROL_TOOLS = ['Read', 'Grep', 'Glob'];
+
+export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[] {
+  const control = req.role.group === 'control';
+  const mode = control ? 'plan' : req.role.permissions.claude.permission_mode;
+  const allow = control ? CONTROL_TOOLS : req.role.tools.allow;
+  const argv = [
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--json-schema',
+    JSON.stringify(harnessSchema(req.outputSchema as Record<string, unknown>)),
+    '--append-system-prompt',
+    req.role.prompt,
+    '--permission-mode',
+    mode,
+  ];
+  if (allow.length > 0) argv.push('--allowedTools', allow.join(','));
+  if (req.role.tools.deny.length > 0) argv.push('--disallowedTools', req.role.tools.deny.join(','));
+  argv.push('--mcp-config', paths.mcpPath, '--strict-mcp-config', '--settings', paths.settingsPath);
+  argv.push('--max-turns', String(req.maxTurns));
+  if (req.role.budget.max_cost_usd > 0) argv.push('--max-budget-usd', String(req.role.budget.max_cost_usd));
+  if (req.role.model) argv.push('--model', req.role.model);
+  if (resumeSessionId) argv.push('--resume', resumeSessionId);
+  return argv;
+}
+
+type ContentBlock = { type: string; text?: string; name?: string; input?: Record<string, unknown> };
+
+function toolSummary(block: ContentBlock): string {
+  const input = block.input ?? {};
+  const detail = input.command ?? input.file_path ?? input.pattern ?? input.path ?? '';
+  return `${block.name ?? 'tool'}${detail ? `: ${String(detail).slice(0, 200)}` : ''}`;
+}
+
+/** Maps one Claude Code stream-json line (verified against 2.1.x in M0, see docs/decisions/0001). */
+export function parseClaudeLine(line: string): LineInfo {
+  const e = JSON.parse(line) as Record<string, unknown>;
+  const ts = new Date().toISOString();
+  const info: LineInfo = { events: [] };
+  if (typeof e.session_id === 'string') info.sessionId = e.session_id;
+  switch (e.type) {
+    case 'system':
+      if (e.subtype === 'init')
+        info.events.push({ ts, kind: 'message', text: `session started (${String(e.model)})` });
+      break;
+    case 'assistant': {
+      const content = ((e.message as { content?: ContentBlock[] })?.content ?? []) as ContentBlock[];
+      for (const b of content) {
+        if (b.type === 'text' && b.text)
+          info.events.push({ ts, kind: 'message', text: b.text.slice(0, 2000) });
+        else if (b.type === 'tool_use') info.events.push({ ts, kind: 'tool', text: toolSummary(b) });
+      }
+      break;
+    }
+    case 'result': {
+      const u = (e.usage ?? {}) as Record<string, number | undefined>;
+      const usage: Partial<Usage> = {
+        inputTokens:
+          (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
+        outputTokens: u.output_tokens ?? 0,
+        costUsd: typeof e.total_cost_usd === 'number' ? e.total_cost_usd : 0,
+      };
+      info.usage = usage;
+      const isError = e.is_error === true || (typeof e.subtype === 'string' && e.subtype !== 'success');
+      const text = typeof e.result === 'string' ? e.result : null;
+      const output = e.structured_output !== undefined ? e.structured_output : jsonFromText(text);
+      info.final = { isError, output: output ?? null, text, reason: isError ? String(e.subtype) : undefined };
+      const events: HarnessEvent[] = [
+        {
+          ts,
+          kind: 'usage',
+          text: `cost $${usage.costUsd?.toFixed(4)} · ${usage.inputTokens} in / ${usage.outputTokens} out`,
+        },
+        { ts, kind: 'result', text: isError ? `error: ${String(e.subtype)}` : 'finished' },
+      ];
+      info.events.push(...events);
+      break;
+    }
+    default:
+      break;
+  }
+  return info;
+}
+
+export class ClaudeCodeAdapter extends CliAdapter {
+  readonly kind = 'claude_code' as const;
+  protected readonly costSource = 'reported' as const;
+
+  protected materialize(req: RunRequest, paths: RunPaths, resolve: SecretResolver): Promise<void> {
+    return materializeClaude(req, paths, resolve);
+  }
+
+  protected buildArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[] {
+    return buildClaudeArgv(req, paths, resumeSessionId);
+  }
+
+  protected childEnv(req: RunRequest): Record<string, string> {
+    return { ...this.baseEnv(), ...req.env };
+  }
+
+  protected parseLine(line: string): LineInfo {
+    return parseClaudeLine(line);
+  }
+
+  protected finishUsage(u: Usage): Usage {
+    return { ...u, costUsd: round4(u.costUsd), costSource: 'reported' };
+  }
+}
+
+export const round4 = (n: number): number => Math.round(n * 10_000) / 10_000;

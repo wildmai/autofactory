@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Agent roles</title>
+<script src="237aeb9a-2d4d-4748-99d8-70af5255dae4"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+a{color:#2F55D4}a:hover{color:#1F3FA8}
+:focus-visible{outline:2px solid #2F55D4;outline-offset:2px}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #F6F7F9; color: #14171C; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; line-height: 1.45;">
+
+<header style="background: #FFFFFF; border-bottom: 1px solid #E3E6EB;">
+<div style="max-width: 1440px; margin: 0 auto; padding: 8px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px;">
+<a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; min-height: 44px; text-decoration: none; color: #14171C; font-weight: 600; font-size: 16px;">
+<svg width="24" height="24" sc-camel-view-box="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="#14171C"></rect><path d="M7 16V8.5l5 3.2 5-3.2V16" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"></path></svg>
+Factory
+</a>
+<nav aria-label="Primary" style="display: flex; flex-wrap: wrap; gap: 4px;">
+<a href="Main.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-size: 14px; color: #4B5260;">Monitor</a>
+<a href="RunDetail.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-size: 14px; color: #4B5260;">Runs</a>
+<a href="Agents.dc.html" aria-current="page" style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-size: 14px; font-weight: 500; color: #14171C; background: #EEF0F3;">Agents</a>
+<a href="Settings.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; text-decoration: none; font-size: 14px; color: #4B5260;">Settings</a>
+</nav>
+<div style="margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px;">
+<label style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #5F6673;">Project
+<sc-raw-select style="min-height: 44px; padding: 0 10px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 14px; color: #14171C;"><option>storefront</option><option>admin-portal</option><option>mobile-api</option></sc-raw-select>
+</label>
+<span style="display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: #E6F4EC; color: #1E6B3F; font-size: 13px; font-weight: 500;"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #2E9D5B;"></span>Orchestrator healthy</span>
+</div>
+</div>
+</header>
+
+<main style="max-width: 1440px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 20px;">
+
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px;">
+<div style="display: flex; flex-direction: column; gap: 4px; max-width: 760px;">
+<h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.01em;">Agent roles</h1>
+<p style="margin: 0; color: #5F6673;">Prompts, skills, tools and budgets for every role the supervisor can call. Every publish is a new version; running tasks keep the version they started with.</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px;">
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Skill library</button>
+<button type="button" style="min-height: 44px; padding: 0 16px; border: 0; border-radius: 6px; background: #14171C; font: inherit; font-size: 13px; font-weight: 500; color: #FFFFFF; cursor: pointer;">New role</button>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start;">
+
+<nav aria-label="Roles" style="flex: 1 1 280px; display: flex; flex-direction: column; gap: 8px;">
+<span style="font-size: 12px; font-weight: 600; color: #4B5260; padding: 0 4px;">Control</span>
+<sc-for list="{{controlRoles}}" as="r" hint-placeholder-count="1">
+<button type="button" sc-camel-on-click="{{r.pick}}" aria-pressed="{{r.pressed}}" style="display: flex; flex-direction: column; gap: 4px; width: 100%; text-align: left; padding: 12px; border-radius: 8px; font: inherit; color: #14171C; cursor: pointer; {{r.itemStyle}}">
+<span style="display: flex; justify-content: space-between; gap: 8px; width: 100%;"><span style="font-weight: 500;">{{r.name}}</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #4B5260;">{{r.badge}}</span></span>
+<span style="font-size: 12px; color: #4B5260;">{{r.harnessNow}}</span>
+</button>
+</sc-for>
+<span style="font-size: 12px; font-weight: 600; color: #4B5260; padding: 8px 4px 0;">Workers</span>
+<sc-for list="{{workerRoles}}" as="r" hint-placeholder-count="7">
+<button type="button" sc-camel-on-click="{{r.pick}}" aria-pressed="{{r.pressed}}" style="display: flex; flex-direction: column; gap: 4px; width: 100%; text-align: left; padding: 12px; border-radius: 8px; font: inherit; color: #14171C; cursor: pointer; {{r.itemStyle}}">
+<span style="display: flex; justify-content: space-between; gap: 8px; width: 100%;"><span style="font-weight: 500;">{{r.name}}</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #4B5260;">{{r.badge}}</span></span>
+<span style="font-size: 12px; color: #4B5260;">{{r.harnessNow}}</span>
+</button>
+</sc-for>
+</nav>
+
+<section aria-labelledby="role-h" style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 16px;">
+
+<div style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px;">
+<div style="display: flex; flex-direction: column; gap: 6px; flex: 1 1 320px; min-width: 0;">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
+<h2 id="role-h" style="margin: 0; font-size: 20px; font-weight: 600;">{{role.name}}</h2>
+<span style="font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 4px; {{statusStyle}}">{{statusText}}</span>
+</div>
+<p style="margin: 0; color: #4B5260;">{{role.desc}}</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px;">
+<button type="button" sc-camel-on-click="{{discard}}" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Discard</button>
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Test on sample task</button>
+<button type="button" style="min-height: 44px; padding: 0 16px; border: 0; border-radius: 6px; background: #2F55D4; font: inherit; font-size: 13px; font-weight: 500; color: #FFFFFF; cursor: pointer;">{{publishLabel}}</button>
+</div>
+</div>
+
+<div style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 14px;">
+<h3 style="margin: 0; font-size: 15px; font-weight: 600;">Runtime</h3>
+<div style="display: flex; flex-wrap: wrap; gap: 16px;">
+<fieldset style="flex: 1 1 260px; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 6px;">
+<legend style="font-size: 13px; font-weight: 500; padding: 0; margin-bottom: 6px;">Harness</legend>
+<div style="display: flex; gap: 8px; flex-wrap: wrap;">
+<label style="display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; cursor: pointer;"><input type="radio" name="harness" checked="{{isCC}}" sc-camel-on-change="{{pickCC}}">Claude Code</label>
+<label style="display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; cursor: pointer;"><input type="radio" name="harness" checked="{{isCX}}" sc-camel-on-change="{{pickCX}}">Codex CLI</label>
+</div>
+<span style="font-size: 12px; color: #5F6673;">{{harnessNote}}</span>
+</fieldset>
+<label style="flex: 1 1 200px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Permissions
+<sc-raw-select style="min-height: 44px; padding: 0 10px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;"><option>{{role.perm}}</option><option>Read only</option><option>Edits in worktree</option></sc-raw-select>
+</label>
+<label style="flex: 1 1 200px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Workspace
+<sc-raw-select style="min-height: 44px; padding: 0 10px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;"><option>{{role.ws}}</option><option>Git worktree</option><option>Container</option><option>Read-only checkout</option></sc-raw-select>
+</label>
+</div>
+</div>
+
+<div style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 10px;">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px;">
+<label for="prompt-editor" style="font-size: 15px; font-weight: 600;">System prompt</label>
+<span style="font-size: 12px; color: #5F6673;">{{promptTarget}} · {{promptLines}}</span>
+</div>
+<textarea id="prompt-editor" value="{{prompt}}" sc-camel-on-change="{{onPrompt}}" rows="9" spellcheck="false" style="width: 100%; min-height: 220px; resize: vertical; padding: 12px 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FBFBFC; font-family: 'IBM Plex Mono', monospace; font-size: 13px; line-height: 1.6; color: #14171C;"></textarea>
+<span style="font-size: 12px; color: #5F6673;">The orchestrator adds the task briefing, acceptance criteria and any check feedback after this prompt. Edits here never reach a task that is already running.</span>
+</div>
+
+<div style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 10px;">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+<h3 style="margin: 0; font-size: 15px; font-weight: 600;">Skills</h3>
+<button type="button" style="min-height: 40px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Add skill</button>
+</div>
+<sc-for list="{{skills}}" as="s" hint-placeholder-count="4">
+<div style="display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-top: 1px solid #EEF0F3;">
+<input type="checkbox" id="{{s.inputId}}" checked="{{s.on}}" sc-camel-on-change="{{s.toggle}}" style="width: 18px; height: 18px; margin: 2px 0 0; accent-color: #2F55D4;">
+<label for="{{s.inputId}}" style="flex: 1; display: flex; flex-direction: column; gap: 2px; cursor: pointer;">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 500;">{{s.name}}</span>
+<span style="font-size: 13px; color: #4B5260;">{{s.desc}}</span>
+</label>
+<span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; background: #EEF0F3; color: #4B5260;">{{s.src}}</span>
+</div>
+</sc-for>
+</div>
+
+<div style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px;">
+<h3 style="margin: 0; font-size: 15px; font-weight: 600;">Tool rules</h3>
+<div style="display: flex; flex-direction: column; gap: 6px;">
+<span style="font-size: 13px; font-weight: 500;">Allow</span>
+<div style="display: flex; flex-wrap: wrap; gap: 6px;">
+<sc-for list="{{role.allow}}" as="a" hint-placeholder-count="4">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; padding: 4px 8px; border-radius: 4px; background: #E6F4EC; color: #1E6B3F;">{{a}}</span>
+</sc-for>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px;">
+<span style="font-size: 13px; font-weight: 500;">Deny</span>
+<div style="display: flex; flex-wrap: wrap; gap: 6px;">
+<sc-for list="{{role.deny}}" as="d" hint-placeholder-count="3">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; padding: 4px 8px; border-radius: 4px; background: #FDECEA; color: #9F1F14;">{{d}}</span>
+</sc-for>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end;">
+<label style="flex: 1 1 280px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Add a rule
+<input type="text" placeholder="e.g. Bash(npm run e2e:*)" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #14171C;">
+</label>
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Add to allow</button>
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #14171C; cursor: pointer;">Add to deny</button>
+</div>
+</div>
+
+<div style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 6px;">
+<h3 style="margin: 0 0 4px; font-size: 15px; font-weight: 600;">MCP servers</h3>
+<sc-for list="{{mcp}}" as="m" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid #EEF0F3;">
+<input type="checkbox" id="{{m.inputId}}" checked="{{m.on}}" sc-camel-on-change="{{m.toggle}}" style="width: 18px; height: 18px; margin: 0; accent-color: #2F55D4;">
+<label for="{{m.inputId}}" style="flex: 1; display: flex; flex-wrap: wrap; gap: 4px 12px; cursor: pointer;">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 500;">{{m.name}}</span>
+<span style="font-size: 13px; color: #4B5260;">{{m.desc}}</span>
+</label>
+</div>
+</sc-for>
+</div>
+
+<div style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px;">
+<h3 style="margin: 0; font-size: 15px; font-weight: 600;">Budget and output</h3>
+<div style="display: flex; flex-wrap: wrap; gap: 16px;">
+<label style="flex: 1 1 150px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Max minutes per cycle
+<input type="number" min="1" value="{{minutes.value}}" sc-camel-on-change="{{minutes.change}}" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;">
+</label>
+<label style="flex: 1 1 150px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Max PDCA cycles
+<input type="number" min="1" value="{{cycles.value}}" sc-camel-on-change="{{cycles.change}}" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;">
+</label>
+<label style="flex: 1 1 150px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Max spend per task (USD)
+<input type="number" min="0" step="0.5" value="{{cost.value}}" sc-camel-on-change="{{cost.change}}" style="min-height: 44px; padding: 0 12px; border: 1px solid #D5D9E0; border-radius: 6px; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;">
+</label>
+<label style="flex: 1 1 200px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500;">Output schema
+<sc-raw-select style="min-height: 44px; padding: 0 10px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 14px; font-weight: 400; color: #14171C;"><option>{{role.schema}}</option><option>work_report.json v3</option><option>review.json v1</option><option>plan.json v2</option></sc-raw-select>
+</label>
+</div>
+</div>
+
+<div style="background: #FFFFFF; border: 1px solid #E3E6EB; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 6px;">
+<h3 style="margin: 0 0 4px; font-size: 15px; font-weight: 600;">Version history</h3>
+<sc-for list="{{role.history}}" as="h" hint-placeholder-count="3">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 0; border-top: 1px solid #EEF0F3;">
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 500; width: 40px;">{{h.v}}</span>
+<span style="flex: 1 1 260px; font-size: 13px;">{{h.note}}</span>
+<span style="font-size: 12px; color: #4B5260; width: 60px;">{{h.when}}</span>
+<span style="font-size: 12px; color: #4B5260; width: 110px;">{{h.metric}}</span>
+<button type="button" style="min-height: 36px; padding: 0 10px; border: 1px solid #D5D9E0; border-radius: 6px; background: #FFFFFF; font: inherit; font-size: 12px; font-weight: 500; color: #14171C; cursor: pointer;">Diff</button>
+</div>
+</sc-for>
+</div>
+
+</section>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:1850}}">
+class Component extends DCLogic {
+  roles() {
+    return [
+      { id: 'supervisor', group: 'control', name: 'Supervisor', desc: 'Plans, decomposes and decides. Never edits code.', harness: 'Claude Code', perm: 'Plan mode (read only)', ws: 'Read-only checkout', version: 'v9', schema: 'plan.json v2', minutes: 10, cycles: 1, cost: 1,
+        prompt: 'You are the supervisor of a software factory.\nYou read the ledger briefing and return a plan or a decision as JSON. You never edit files.\nSplit work into tasks a single role can finish in one cycle, each with checkable acceptance criteria.\nDefine API contracts before splitting frontend and backend work.\nWhen a check fails, explain the cause in two sentences and say what the next cycle must change.',
+        skills: [
+          { name: 'task-decomposition', desc: 'Split work into tasks one role can finish in one cycle', src: 'Library', on: true },
+          { name: 'pdca-briefing', desc: 'Read the ledger briefing format and cite evidence', src: 'Library', on: true },
+          { name: 'api-contract-first', desc: 'Require a contract task before parallel frontend and backend work', src: 'Project', on: true },
+          { name: 'risk-review', desc: 'Extra checks for auth, payments and migrations', src: 'Library', on: false }
+        ],
+        allow: ['Read', 'Grep', 'Glob'], deny: ['Edit', 'Write', 'Bash'],
+        mcp: [ { name: 'tracker-readonly', desc: 'GitHub and Linear issues, read only', on: true }, { name: 'docs-search', desc: 'Project docs and ADRs', on: true } ],
+        history: [ { v: 'v9', note: 'Require a contract task before splitting frontend and backend', when: 'Oct 20', metric: 'Replans 8%' }, { v: 'v8', note: 'Shorter decision rationale', when: 'Oct 14', metric: 'Replans 12%' }, { v: 'v7', note: 'Adopt plan schema v2', when: 'Oct 6', metric: 'Replans 15%' } ] },
+      { id: 'analyst', group: 'worker', name: 'Requirements analyst', desc: 'Turns issues into specs with testable acceptance criteria.', harness: 'Claude Code', perm: 'Edits in docs only', ws: 'Git worktree', version: 'v5', schema: 'work_report.json v3', minutes: 10, cycles: 2, cost: 1,
+        prompt: 'You turn issues into buildable specs.\nIf the issue is ambiguous, ask at most three clarifying questions and stop.\nOtherwise write the spec. Every acceptance criterion must be testable and describe observable behavior.\nFlag anything touching auth, payments or data migration as high risk.',
+        skills: [
+          { name: 'spec-writing', desc: 'House spec template and examples', src: 'Library', on: true },
+          { name: 'acceptance-criteria', desc: 'Write criteria a test can prove', src: 'Library', on: true },
+          { name: 'clarifying-questions', desc: 'Ask few, specific questions on the issue', src: 'Library', on: true },
+          { name: 'story-mapping', desc: 'Break ideas into a sequence of shippable slices', src: 'Library', on: false }
+        ],
+        allow: ['Read', 'Grep', 'Write(docs/specs/**)'], deny: ['Bash', 'Edit(src/**)'],
+        mcp: [ { name: 'tracker-readonly', desc: 'GitHub and Linear issues, read only', on: true }, { name: 'docs-search', desc: 'Project docs and ADRs', on: true }, { name: 'analytics-readonly', desc: 'Product usage metrics', on: false } ],
+        history: [ { v: 'v5', note: 'Cap clarifying questions at three', when: 'Oct 18', metric: 'First-pass 82%' }, { v: 'v4', note: 'Add risk flagging', when: 'Oct 10', metric: 'First-pass 77%' }, { v: 'v3', note: 'New spec template', when: 'Oct 2', metric: 'First-pass 70%' } ] },
+      { id: 'architect', group: 'worker', name: 'Architect', desc: 'Designs the smallest change and writes API contracts first.', harness: 'Claude Code', perm: 'Edits in docs only', ws: 'Git worktree', version: 'v4', schema: 'work_report.json v3', minutes: 15, cycles: 2, cost: 1.5,
+        prompt: 'You design the smallest change that satisfies the spec.\nWrite the API contract and data model changes before any implementation task starts.\nName the modules each task may touch so parallel work does not collide.\nRecord non-obvious decisions as a short ADR.',
+        skills: [
+          { name: 'api-contracts', desc: 'OpenAPI conventions for this codebase', src: 'Project', on: true },
+          { name: 'adr-writing', desc: 'Short architecture decision records', src: 'Library', on: true },
+          { name: 'module-boundaries', desc: 'Map of modules and who owns them', src: 'Project', on: true },
+          { name: 'db-migrations', desc: 'Safe, reversible schema changes', src: 'Library', on: false }
+        ],
+        allow: ['Read', 'Grep', 'Write(docs/contracts/**)', 'Write(docs/adr/**)'], deny: ['Edit(src/**)', 'Bash(git push:*)'],
+        mcp: [ { name: 'docs-search', desc: 'Project docs and ADRs', on: true }, { name: 'postgres-readonly', desc: 'Schema and sample rows, read only', on: true } ],
+        history: [ { v: 'v4', note: 'Name allowed modules per task', when: 'Oct 19', metric: 'First-pass 79%' }, { v: 'v3', note: 'Contracts before tasks', when: 'Oct 11', metric: 'First-pass 72%' }, { v: 'v2', note: 'Add ADR skill', when: 'Oct 3', metric: 'First-pass 68%' } ] },
+      { id: 'backend', group: 'worker', name: 'Backend developer', desc: 'Implements server changes against the contract, with tests.', harness: 'Claude Code', perm: 'Edits in worktree', ws: 'Git worktree', version: 'v14', schema: 'work_report.json v3', minutes: 30, cycles: 3, cost: 5,
+        prompt: 'You are the backend developer for this project.\nWork only inside the task worktree and the modules the plan names.\nFollow the API contract in docs/contracts/ exactly. If it looks wrong, stop and report an open question instead of changing it.\nWrite or update tests for every behavior you change, and run the full suite before reporting.\nNever push, merge or touch deployment config.\nFinish with a work report that matches the output schema, with evidence for each acceptance criterion.',
+        skills: [
+          { name: 'api-contracts', desc: 'OpenAPI conventions for this codebase', src: 'Project', on: true },
+          { name: 'db-migrations', desc: 'Safe, reversible schema changes', src: 'Library', on: true },
+          { name: 'house-testing', desc: 'Test layout, fixtures and naming', src: 'Project', on: true },
+          { name: 'error-handling', desc: 'Error types and logging rules', src: 'Project', on: true },
+          { name: 'perf-profiling', desc: 'Profile hot paths before optimizing', src: 'Library', on: false }
+        ],
+        allow: ['Read', 'Edit', 'Write', 'Bash(npm test:*)', 'Bash(npm run lint:*)', 'Bash(git diff:*)'], deny: ['Bash(git push:*)', 'Bash(curl:*)', 'WebFetch'],
+        mcp: [ { name: 'postgres-readonly', desc: 'Schema and sample rows, read only', on: true }, { name: 'docs-search', desc: 'Project docs and ADRs', on: true }, { name: 'sentry-readonly', desc: 'Recent errors for the affected service', on: false } ],
+        history: [ { v: 'v14', note: 'Stop and report when the contract looks wrong', when: 'Oct 21', metric: 'First-pass 71%' }, { v: 'v13', note: 'Run the full suite before reporting', when: 'Oct 15', metric: 'First-pass 64%' }, { v: 'v12', note: 'Add migration rules', when: 'Oct 9', metric: 'First-pass 58%' } ] },
+      { id: 'frontend', group: 'worker', name: 'Frontend developer', desc: 'Builds UI against the contract, mocking it until the backend lands.', harness: 'Codex', perm: 'workspace-write sandbox', ws: 'Git worktree', version: 'v11', schema: 'work_report.json v3', minutes: 30, cycles: 3, cost: 4,
+        prompt: 'You are the frontend developer.\nBuild against the API contract in docs/contracts/ and mock it until the backend task is done.\nReuse existing components and design tokens. Do not add dependencies; list any you need as an open question.\nRun unit tests and the accessibility lint before reporting.\nFinish with a work report that matches the output schema.',
+        skills: [
+          { name: 'react-components', desc: 'Component patterns used in this app', src: 'Project', on: true },
+          { name: 'design-tokens', desc: 'Color, type and spacing tokens', src: 'Project', on: true },
+          { name: 'a11y-checks', desc: 'Accessibility rules and lint fixes', src: 'Library', on: true },
+          { name: 'visual-regression', desc: 'Screenshot diffs for changed screens', src: 'Library', on: false }
+        ],
+        allow: ['Edit src/ui/**', 'Run pnpm test', 'Run pnpm lint:a11y'], deny: ['Network access', 'Edit server/**'],
+        mcp: [ { name: 'docs-search', desc: 'Project docs and ADRs', on: true }, { name: 'browser-preview', desc: 'Open the local preview to check layout', on: true }, { name: 'figma-readonly', desc: 'Design files, read only', on: false } ],
+        history: [ { v: 'v11', note: 'No new dependencies without asking', when: 'Oct 20', metric: 'First-pass 74%' }, { v: 'v10', note: 'Mock the contract until backend lands', when: 'Oct 12', metric: 'First-pass 66%' }, { v: 'v9', note: 'Add accessibility lint', when: 'Oct 5', metric: 'First-pass 61%' } ] },
+      { id: 'tester', group: 'worker', name: 'Tester', desc: 'Proves each acceptance criterion with a test and attaches evidence.', harness: 'Claude Code', perm: 'Edits in tests only', ws: 'Git worktree', version: 'v7', schema: 'work_report.json v3', minutes: 20, cycles: 2, cost: 2,
+        prompt: 'You verify behavior, not code style.\nFor each acceptance criterion, write or run a test that proves it and attach the output as evidence.\nReport flaky tests separately from real failures.\nDo not change application code; report suspected bugs instead.',
+        skills: [
+          { name: 'test-evidence', desc: 'How to attach outputs as evidence', src: 'Library', on: true },
+          { name: 'e2e-playwright', desc: 'End-to-end test conventions', src: 'Project', on: true },
+          { name: 'flaky-triage', desc: 'Rerun and isolate nondeterministic tests', src: 'Library', on: true },
+          { name: 'load-testing', desc: 'Short load runs for performance criteria', src: 'Library', on: false }
+        ],
+        allow: ['Read', 'Write(tests/**)', 'Bash(npm test:*)', 'Bash(npx playwright:*)'], deny: ['Edit(src/**)', 'Bash(git push:*)'],
+        mcp: [ { name: 'browser-preview', desc: 'Open the local preview to check layout', on: true }, { name: 'postgres-readonly', desc: 'Schema and sample rows, read only', on: true } ],
+        history: [ { v: 'v7', note: 'Separate flaky from failing', when: 'Oct 17', metric: 'Evidence 96%' }, { v: 'v6', note: 'Evidence required per criterion', when: 'Oct 9', metric: 'Evidence 88%' }, { v: 'v5', note: 'Playwright conventions', when: 'Oct 1', metric: 'Evidence 80%' } ] },
+      { id: 'reviewer', group: 'worker', name: 'Reviewer', desc: 'Reviews diffs written by other agents for correctness, security and contract drift.', harness: 'Codex', perm: 'read-only sandbox', ws: 'Read-only checkout', version: 'v6', schema: 'review.json v1', minutes: 15, cycles: 1, cost: 1.5,
+        prompt: 'You review a diff written by another agent.\nCheck correctness, security and contract drift first, style last.\nClassify each finding as blocker, major or minor, with file and line.\nNever edit files. Your output is the review report only.',
+        skills: [
+          { name: 'code-review-rubric', desc: 'Severity definitions and examples', src: 'Library', on: true },
+          { name: 'security-review', desc: 'Common injection and auth mistakes', src: 'Library', on: true },
+          { name: 'contract-drift', desc: 'Compare handlers with the contract', src: 'Project', on: true },
+          { name: 'style-guide', desc: 'Naming and formatting rules', src: 'Project', on: false }
+        ],
+        allow: ['Read files', 'Run git diff'], deny: ['Edit files', 'Network access'],
+        mcp: [ { name: 'docs-search', desc: 'Project docs and ADRs', on: true }, { name: 'semgrep', desc: 'Static analysis on the diff', on: true } ],
+        history: [ { v: 'v6', note: 'Security findings first', when: 'Oct 16', metric: 'Escaped bugs 2' }, { v: 'v5', note: 'Add contract-drift skill', when: 'Oct 8', metric: 'Escaped bugs 4' }, { v: 'v4', note: 'Severity rubric', when: 'Sep 30', metric: 'Escaped bugs 7' } ] },
+      { id: 'deployer', group: 'worker', name: 'Deployer', desc: 'Deploys to preview, runs smoke tests and prepares release notes.', harness: 'Claude Code', perm: 'Scripted commands only', ws: 'Container', version: 'v3', schema: 'work_report.json v3', minutes: 15, cycles: 2, cost: 1,
+        prompt: 'You deploy to preview environments only.\nRun the preview deploy script, then the smoke tests against the preview URL.\nProduction deploys are never yours to run. Prepare release notes and stop.\nReport the preview URL and smoke test output as evidence.',
+        skills: [
+          { name: 'preview-deploy', desc: 'Preview environment scripts', src: 'Project', on: true },
+          { name: 'smoke-tests', desc: 'Critical-path checks after deploy', src: 'Project', on: true },
+          { name: 'release-notes', desc: 'Changelog format', src: 'Library', on: true },
+          { name: 'prod-deploy', desc: 'Off: production needs human approval', src: 'Project', on: false }
+        ],
+        allow: ['Read', 'Bash(./scripts/deploy-preview.sh:*)', 'Bash(npm run smoke:*)'], deny: ['Bash(./scripts/deploy-prod.sh:*)', 'Bash(git push:*)'],
+        mcp: [ { name: 'preview-env', desc: 'Create and tear down preview environments', on: true }, { name: 'tracker-readonly', desc: 'GitHub and Linear issues, read only', on: true } ],
+        history: [ { v: 'v3', note: 'Smoke tests required as evidence', when: 'Oct 13', metric: 'Rollbacks 0' }, { v: 'v2', note: 'Containers instead of worktrees', when: 'Oct 4', metric: 'Rollbacks 1' }, { v: 'v1', note: 'Initial role', when: 'Sep 26', metric: 'Rollbacks 2' } ] }
+    ];
+  }
+  renderVals() {
+    const st = this.state || {};
+    const sel = st.sel || 'backend';
+    const ed = st.edits || {};
+    const set = (k, v) => {
+      const cur = (this.state && this.state.edits) || {};
+      this.setState({ edits: { ...cur, [k]: v } });
+    };
+    const isDirty = (id) => Object.keys(ed).some((k) => k.indexOf(id + '.') === 0);
+    const roles = this.roles().map((r) => {
+      const selected = r.id === sel;
+      return {
+        ...r,
+        harnessNow: ed[r.id + '.harness'] || r.harness,
+        badge: isDirty(r.id) ? 'edited' : r.version,
+        pressed: selected ? 'true' : 'false',
+        itemStyle: selected ? 'background:#FFFFFF; border:2px solid #2F55D4; padding:11px;' : 'background:#FFFFFF; border:1px solid #E3E6EB;',
+        pick: () => this.setState({ sel: r.id })
+      };
+    });
+    const role = roles.find((r) => r.id === sel) || roles[0];
+    const id = role.id;
+    const harness = role.harnessNow;
+    const prompt = ed[id + '.prompt'] !== undefined ? ed[id + '.prompt'] : role.prompt;
+    const toggles = (list, kind) => list.map((x, i) => {
+      const k = id + '.' + kind + '.' + i;
+      const on = ed[k] !== undefined ? ed[k] : x.on;
+      return { ...x, on, inputId: kind + '-' + id + '-' + i, toggle: () => set(k, !on) };
+    });
+    const num = (name) => {
+      const k = id + '.' + name;
+      return { value: ed[k] !== undefined ? ed[k] : String(role[name]), change: (e) => set(k, e.target.value) };
+    };
+    const dirty = isDirty(id);
+    const next = parseInt(role.version.slice(1), 10) + 1;
+    const isCC = harness === 'Claude Code';
+    return {
+      controlRoles: roles.filter((r) => r.group === 'control'),
+      workerRoles: roles.filter((r) => r.group !== 'control'),
+      role,
+      isCC,
+      isCX: !isCC,
+      pickCC: () => set(id + '.harness', 'Claude Code'),
+      pickCX: () => set(id + '.harness', 'Codex'),
+      harnessNote: isCC ? 'Runs claude -p with --append-system-prompt, --allowedTools, --mcp-config and --json-schema.' : 'Runs codex exec with a role preamble, --sandbox, --output-schema and -o.',
+      promptTarget: isCC ? 'Passed with --append-system-prompt' : 'Sent as a preamble to codex exec',
+      prompt,
+      onPrompt: (e) => set(id + '.prompt', e.target.value),
+      promptLines: prompt.split('\n').length + ' lines',
+      skills: toggles(role.skills, 'skill'),
+      mcp: toggles(role.mcp, 'mcp'),
+      minutes: num('minutes'),
+      cycles: num('cycles'),
+      cost: num('cost'),
+      statusText: dirty ? 'Unsaved changes' : 'Published ' + role.version,
+      statusStyle: dirty ? 'background:#FFF3DC; color:#7A4A00;' : 'background:#E6F4EC; color:#1E6B3F;',
+      publishLabel: 'Publish v' + next,
+      discard: () => {
+        const cur = { ...((this.state && this.state.edits) || {}) };
+        Object.keys(cur).forEach((k) => { if (k.indexOf(id + '.') === 0) delete cur[k]; });
+        this.setState({ edits: cur });
+      }
+    };
+  }
+}
+</script>
+
+
+</body></html>

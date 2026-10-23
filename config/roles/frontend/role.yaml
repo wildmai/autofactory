@@ -1,0 +1,19 @@
+id: frontend
+name: Frontend developer
+group: worker
+description: Builds UI against the contract, mocking it until the backend lands.
+harness: codex
+model: null
+prompt_file: prompt.md
+workspace: worktree
+permissions:
+  claude: { permission_mode: acceptEdits }
+  codex:  { sandbox: workspace-write }
+tools:
+  allow: ["Read", "Edit(src/ui/**)", "Write(src/ui/**)", "Bash(pnpm test:*)", "Bash(pnpm lint:a11y:*)"]
+  deny:  ["WebFetch", "Bash(curl:*)", "Edit(server/**)"]
+skills: ["react-components", "design-tokens", "a11y-checks"]
+# Suggested in the console design: docs-search, browser-preview. Enable after configuring config/mcp/ (docs/decisions/0003).
+mcp_servers: []
+budget: { max_minutes: 30, max_cycles: 3, max_cost_usd: 4, max_turns: 80 }
+output_schema: work_report

@@ -1,0 +1,8 @@
+{
+  "description": "GitHub and Linear issues, read only",
+  "command": "npx",
+  "args": ["-y", "@modelcontextprotocol/server-github"],
+  "env": {
+    "GITHUB_PERSONAL_ACCESS_TOKEN": "secret:tracker-readonly-token"
+  }
+}

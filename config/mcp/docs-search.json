@@ -1,0 +1,6 @@
+{
+  "description": "Project docs and ADRs",
+  "command": "npx",
+  "args": ["-y", "@modelcontextprotocol/server-filesystem", "docs"],
+  "env": {}
+}

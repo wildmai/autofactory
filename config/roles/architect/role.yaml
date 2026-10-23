@@ -1,0 +1,19 @@
+id: architect
+name: Architect
+group: worker
+description: Designs the smallest change and writes API contracts first.
+harness: claude_code
+model: null
+prompt_file: prompt.md
+workspace: worktree
+permissions:
+  claude: { permission_mode: acceptEdits }
+  codex:  { sandbox: workspace-write }
+tools:
+  allow: ["Read", "Grep", "Write(docs/contracts/**)", "Write(docs/adr/**)"]
+  deny:  ["Edit(src/**)", "Bash(git push:*)"]
+skills: ["api-contracts", "adr-writing", "module-boundaries"]
+# Suggested in the console design: docs-search, postgres-readonly. Enable after configuring config/mcp/ (docs/decisions/0003).
+mcp_servers: []
+budget: { max_minutes: 15, max_cycles: 2, max_cost_usd: 1.5, max_turns: 80 }
+output_schema: work_report

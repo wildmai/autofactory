@@ -1,0 +1,175 @@
+// Section 16: one project's settings document, stored in projects.config and edited in Settings.
+import { parse as parseYaml } from 'yaml';
+import { z } from 'zod';
+
+const nullableString = z.string().nullable().default(null);
+const workStates = [
+  'received',
+  'triaging',
+  'needs_info',
+  'awaiting_human',
+  'planning',
+  'in_progress',
+  'replanning',
+  'accepting',
+  'awaiting_approval',
+  'done',
+  'rejected',
+  'escalated',
+  'paused',
+  'cancelled',
+  'failed',
+] as const;
+const statusMap = z.partialRecord(z.enum(workStates), z.string());
+
+export const FactoryConfigSchema = z.object({
+  project: z.object({
+    slug: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
+    name: z.string(),
+    timezone: z.string().default('UTC'),
+    default_branch: z.string().default('main'),
+  }),
+  bindings: z
+    .object({
+      github: z
+        .object({
+          owner: z.string(),
+          repo: z.string(),
+          project_number: z.number().int().nullable().optional(),
+        })
+        .optional(),
+      linear: z.object({ team_key: z.string(), team_id: z.string().optional() }).optional(),
+      status_source: z.enum(['github', 'linear']).default('github'),
+      internal: z.enum(['github', 'linear']).default('github'),
+      /** Clone URL override (tests point this at a local bare repository). */
+      repo_url: z.string().optional(),
+    })
+    .default({ status_source: 'github', internal: 'github' }),
+  triggers: z
+    .object({
+      label: z.string().default('factory'),
+      allow_bot_assignment: z.boolean().default(true),
+      require_write_access: z.boolean().default(true),
+      ignore_bots: z.boolean().default(true),
+    })
+    .prefault({}),
+  status_mapping: z.object({ github: statusMap.default({}), linear: statusMap.default({}) }).prefault({}),
+  sync: z
+    .object({
+      subissues_for_tasks: z.boolean().default(true),
+      mirror_status: z.boolean().default(true),
+      phase_comments: z.boolean().default(true),
+      schedules_to_milestones: z.boolean().default(true),
+      scheduled_jobs_as_issues: z.boolean().default(true),
+      internal_work_as_issues: z.boolean().default(true),
+      comment_commands: z.boolean().default(true),
+    })
+    .prefault({}),
+  harnesses: z
+    .object({
+      claude_code: z
+        .object({
+          pinned_version: nullableString,
+          slots: z.number().int().min(0).default(4),
+          model: nullableString,
+        })
+        .prefault({}),
+      codex: z
+        .object({
+          pinned_version: nullableString,
+          slots: z.number().int().min(0).default(4),
+          model: nullableString,
+        })
+        .prefault({}),
+      allow_unpinned: z.boolean().default(false),
+    })
+    .prefault({}),
+  jev: z
+    .object({
+      base_url: z.string().default('https://api.typesafe.ai'),
+      model: z.string().default('jev-1.13.0'),
+      thresholds: z
+        .object({
+          auto: z.number().min(0).max(1).default(0.8),
+          supervisor: z.number().min(0).max(1).default(0.5),
+        })
+        .prefault({}),
+      checkpoint_thresholds: z
+        .record(z.string(), z.object({ auto: z.number(), supervisor: z.number() }))
+        .default({}),
+      fallback_to_supervisor: z.boolean().default(true),
+    })
+    .prefault({}),
+  policies: z
+    .object({
+      max_cycles_per_task: z.number().int().min(1).default(3),
+      max_parallel_tasks: z.number().int().min(1).default(3),
+      escalate_on_repeated_failure: z.boolean().default(true),
+      preview_deploy: z.boolean().default(true),
+      merge_on_approve: z.boolean().default(false),
+      allowed_paths_default: z.array(z.string()).default(['src/**', 'tests/**', 'docs/**']),
+      forbidden_paths: z.array(z.string()).default(['.github/workflows/**', 'infra/prod/**', '**/.env*']),
+      intake_paused: z.boolean().default(false),
+    })
+    .prefault({}),
+  budgets: z
+    .object({
+      daily_usd: z.number().min(0).default(60),
+      per_work_item_usd: z.number().min(0).default(15),
+      task_wall_clock_minutes: z.number().min(1).default(30),
+    })
+    .prefault({}),
+  checks: z
+    .object({
+      build: nullableString,
+      test: nullableString,
+      lint: nullableString,
+      typecheck: nullableString,
+      max_diff_lines: z.number().int().min(1).default(800),
+      custom: z
+        .array(z.object({ id: z.string(), command: z.string(), required: z.boolean().default(true) }))
+        .default([]),
+    })
+    .prefault({}),
+  pricing: z
+    .object({
+      codex: z
+        .object({ input: z.number().nullable().default(null), output: z.number().nullable().default(null) })
+        .prefault({}),
+      jev: z.object({ input: z.number().nullable().default(null) }).prefault({}),
+    })
+    .prefault({}),
+  schedules: z
+    .array(
+      z.object({ name: z.string(), cron: z.string(), playbook: z.string(), timezone: z.string().optional() }),
+    )
+    .default([]),
+  notifications: z
+    .object({
+      email_on_escalation: z.boolean().default(true),
+      notify_on_approval_waiting: z.boolean().default(true),
+    })
+    .prefault({}),
+});
+
+export type FactoryConfig = z.infer<typeof FactoryConfigSchema>;
+export type FactoryConfigInput = z.input<typeof FactoryConfigSchema>;
+
+export function parseFactoryConfig(input: string | unknown): FactoryConfig {
+  const raw = typeof input === 'string' ? parseYaml(input) : input;
+  const parsed = FactoryConfigSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid factory config: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+    );
+  }
+  return parsed.data;
+}
+
+/** Thresholds for one checkpoint: the per-checkpoint override, else the project default (section 10.4). */
+export function thresholdsFor(
+  config: FactoryConfig,
+  checkpoint: string,
+): { auto: number; supervisor: number } {
+  return config.jev.checkpoint_thresholds[checkpoint] ?? config.jev.thresholds;
+}

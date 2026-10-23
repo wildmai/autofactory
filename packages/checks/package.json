@@ -3,6 +3,15 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "dependencies": {}
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "execa": "^10.2.0",
+    "picomatch": "^4.0.7"
+  },
+  "devDependencies": {
+    "@factory/workspace": "workspace:^",
+    "@types/picomatch": "^4.0.3"
+  }
 }

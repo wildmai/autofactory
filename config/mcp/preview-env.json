@@ -1,0 +1,6 @@
+{
+  "description": "Create and tear down preview environments",
+  "command": "./scripts/preview-mcp.sh",
+  "args": [],
+  "env": {}
+}

@@ -1,0 +1,75 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { WorkspaceManager, integrationBranch, slugKey, taskBranch } from '../src/index';
+import { bareRemote } from '../src/testing';
+
+const manager = () =>
+  new WorkspaceManager({
+    factoryHome: mkdtempSync(join(tmpdir(), 'fh-')),
+    projectSlug: 'demo',
+    remoteUrl: bareRemote(),
+    defaultBranch: 'main',
+  });
+
+describe('naming', () => {
+  it('slugs keys into branch names', () => {
+    expect(slugKey('GH #142')).toBe('gh-142');
+    expect(integrationBranch('STO-91')).toBe('factory/sto-91');
+    expect(taskBranch('GH #142', 'be')).toBe('factory/tasks/gh-142/be');
+  });
+});
+
+describe('WorkspaceManager', () => {
+  it('creates task worktrees from the integration head and merges them with --no-ff', async () => {
+    const ws = manager();
+    const a = await ws.ensureTaskWorktree('GH #1', 'be');
+    writeFileSync(join(a.path, 'api.ts'), 'export {}\n');
+    expect((await ws.commitAll(a.path, 'be')).changed).toBe(true);
+    expect(await ws.changedFiles(a.path, 'factory/gh-1')).toEqual(['api.ts']);
+    expect(await ws.mergeTask('GH #1', 'be', 'merge be')).toMatchObject({ ok: true });
+
+    // A dependent task started after the merge sees the accepted work.
+    const b = await ws.ensureTaskWorktree('GH #1', 'fe');
+    expect(readFileSync(join(b.path, 'api.ts'), 'utf8')).toBe('export {}\n');
+  });
+
+  it('reuses a worktree for rework unless fresh is asked', async () => {
+    const ws = manager();
+    const a = await ws.ensureTaskWorktree('GH #2', 'be');
+    writeFileSync(join(a.path, 'wip.txt'), 'x');
+    expect(readFileSync(join((await ws.ensureTaskWorktree('GH #2', 'be')).path, 'wip.txt'), 'utf8')).toBe(
+      'x',
+    );
+    const fresh = await ws.ensureTaskWorktree('GH #2', 'be', { fresh: true });
+    expect(() => readFileSync(join(fresh.path, 'wip.txt'))).toThrow();
+  });
+
+  it('reports merge conflicts and leaves the integration branch clean', async () => {
+    const ws = manager();
+    const a = await ws.ensureTaskWorktree('GH #3', 'a');
+    const b = await ws.ensureTaskWorktree('GH #3', 'b');
+    writeFileSync(join(a.path, 'shared.txt'), 'from a\n');
+    writeFileSync(join(b.path, 'shared.txt'), 'from b\n');
+    await ws.commitAll(a.path, 'a');
+    await ws.commitAll(b.path, 'b');
+    expect((await ws.mergeTask('GH #3', 'a', 'a')).ok).toBe(true);
+    expect(await ws.mergeTask('GH #3', 'b', 'b')).toEqual({ ok: false, conflicts: ['shared.txt'] });
+    const checkout = await ws.integrationCheckout('GH #3');
+    expect(execFileSync('git', ['status', '--porcelain'], { cwd: checkout }).toString()).toBe('');
+  });
+
+  it('pushes only the integration branch', async () => {
+    const ws = manager();
+    const a = await ws.ensureTaskWorktree('GH #4', 'be');
+    writeFileSync(join(a.path, 'x.ts'), 'x');
+    await ws.commitAll(a.path, 'x');
+    await ws.mergeTask('GH #4', 'be', 'm');
+    await ws.pushIntegration('GH #4');
+    const remote = execFileSync('git', ['ls-remote', '--heads', 'origin'], { cwd: ws.repoDir }).toString();
+    expect(remote).toContain('refs/heads/factory/gh-4');
+    expect(remote).not.toContain('factory/tasks/');
+  });
+});

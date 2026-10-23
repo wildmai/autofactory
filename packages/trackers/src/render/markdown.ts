@@ -1,0 +1,154 @@
+// Markdown renderers shared by GitHub and Linear (section 7.4, comment format).
+
+export type MarkerAttrs = Record<string, string | number>;
+
+/** First line of every factory comment; lets comment.upsert find and edit it, and people see what it is. */
+export function marker(kind: string, attrs: MarkerAttrs = {}): string {
+  const parts = Object.entries(attrs).map(([k, v]) => `${k}=${String(v).replace(/\s+/g, '_')}`);
+  return `<!-- factory:v1 kind=${kind}${parts.length ? ` ${parts.join(' ')}` : ''} -->`;
+}
+
+export function parseMarker(body: string): { kind: string; attrs: Record<string, string> } | null {
+  const m = body.match(/^<!-- factory:v1 ([^>]*) -->/);
+  if (!m) return null;
+  const attrs: Record<string, string> = {};
+  for (const pair of m[1]!.trim().split(/\s+/)) {
+    const i = pair.indexOf('=');
+    if (i > 0) attrs[pair.slice(0, i)] = pair.slice(i + 1);
+  }
+  const { kind, ...rest } = attrs;
+  return kind ? { kind, attrs: rest } : null;
+}
+
+const PHASE_LABEL = { plan: 'Plan', do: 'Do', check: 'Check', act: 'Act' } as const;
+export type Phase = keyof typeof PHASE_LABEL;
+
+export function renderPickedUp(p: { externalKey: string; consoleUrl?: string | null }): string {
+  return [
+    marker('status', { item: p.externalKey, step: 'picked_up' }),
+    `**Factory:** picked up ${p.externalKey}. Triage and a plan follow here.`,
+    p.consoleUrl ? `\n[Open in the console](${p.consoleUrl})` : '',
+    '',
+    'Steer with `/factory pause`, `/factory replan <note>` or `/factory stop`.',
+  ]
+    .filter((l) => l !== '')
+    .join('\n');
+}
+
+export type PlanTaskLine = {
+  key: string;
+  title: string;
+  role: string;
+  harness: string;
+  ref?: string | null;
+  done: boolean;
+  dependsOn: string[];
+};
+
+export function renderPlanComment(p: {
+  version: number;
+  summary: string;
+  tasks: PlanTaskLine[];
+  dueOn: string | null;
+  risks: string[];
+}): string {
+  const lines = [
+    marker('plan', { version: p.version }),
+    `### Factory plan v${p.version}`,
+    '',
+    p.summary,
+    '',
+    ...p.tasks.map((t) => {
+      const deps = t.dependsOn.length ? ` · after ${t.dependsOn.join(', ')}` : '';
+      return `- [${t.done ? 'x' : ' '}] **${t.key}** ${t.title} — ${t.role} on ${t.harness}${t.ref ? ` (${t.ref})` : ''}${deps}`;
+    }),
+  ];
+  if (p.dueOn) lines.push('', `Due ${p.dueOn}.`);
+  if (p.risks.length) lines.push('', '**Risks**', ...p.risks.map((r) => `- ${r}`));
+  return lines.join('\n');
+}
+
+export function renderPhaseComment(p: {
+  taskKey: string;
+  taskTitle: string;
+  cycle: number;
+  maxCycles: number;
+  phase: Phase;
+  lines: string[];
+}): string {
+  return [
+    marker('phase', { task: p.taskKey, cycle: p.cycle, phase: p.phase }),
+    `**${p.taskKey} · ${p.taskTitle}** — cycle ${p.cycle} of ${p.maxCycles} · ${PHASE_LABEL[p.phase]}`,
+    '',
+    ...p.lines,
+  ].join('\n');
+}
+
+export function renderDone(p: { externalKey: string; prUrl: string | null; summary: string }): string {
+  return [
+    marker('status', { item: p.externalKey, step: 'done' }),
+    `**Factory:** work on ${p.externalKey} is ready for review.`,
+    '',
+    p.summary,
+    p.prUrl ? `\nPull request: ${p.prUrl}` : '',
+    '',
+    'Approve with `/factory approve`, or ask for changes with `/factory replan <note>`.',
+  ]
+    .filter((l) => l !== '')
+    .join('\n');
+}
+
+export function renderEscalation(p: {
+  externalKey: string;
+  reason: string;
+  questions: string[];
+  stepId: string;
+}): string {
+  return [
+    marker('escalation', { item: p.externalKey, step: p.stepId }),
+    `**Factory needs a person:** ${p.reason}`,
+    ...(p.questions.length ? ['', ...p.questions.map((q) => `- ${q}`)] : []),
+    '',
+    'Reply with `/factory retry`, `/factory replan <note>`, `/factory approve` or `/factory stop`.',
+  ].join('\n');
+}
+
+export function renderTaskIssueBody(p: {
+  parentRef: string;
+  goal: string;
+  criteria: Array<{ id: string; text: string }>;
+  blockedBy: string[];
+  allowedPaths: string[];
+}): string {
+  return [
+    marker('task'),
+    `Part of ${p.parentRef}.`,
+    '',
+    p.goal,
+    '',
+    '**Acceptance criteria**',
+    ...p.criteria.map((c) => `- [ ] ${c.id}: ${c.text}`),
+    ...(p.allowedPaths.length
+      ? ['', `Allowed paths: ${p.allowedPaths.map((x) => `\`${x}\``).join(', ')}`]
+      : []),
+    ...(p.blockedBy.length ? ['', ...p.blockedBy.map((b) => `Blocked by ${b}`)] : []),
+  ].join('\n');
+}
+
+export function renderPrBody(p: {
+  issueRef: string;
+  summary: string;
+  tasks: Array<{ title: string; ref: string | null }>;
+}): string {
+  return [
+    marker('pr'),
+    `Closes ${p.issueRef}`,
+    '',
+    p.summary,
+    '',
+    '**Tasks**',
+    ...p.tasks.map((t) => `- ${t.title}${t.ref ? ` (${t.ref})` : ''}`),
+    '',
+    '_Opened by the software factory. A person merges._',
+  ].join('\n');
+}

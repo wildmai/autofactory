@@ -1,0 +1,19 @@
+id: reviewer
+name: Reviewer
+group: worker
+description: Reviews diffs written by other agents for correctness, security and contract drift.
+harness: codex
+model: null
+prompt_file: prompt.md
+workspace: readonly_checkout
+permissions:
+  claude: { permission_mode: plan }
+  codex:  { sandbox: read-only }
+tools:
+  allow: ["Read", "Grep", "Bash(git diff:*)"]
+  deny:  ["Edit", "Write", "WebFetch"]
+skills: ["code-review-rubric", "security-review", "contract-drift"]
+# Suggested in the console design: docs-search, semgrep. Enable after configuring config/mcp/ (docs/decisions/0003).
+mcp_servers: []
+budget: { max_minutes: 15, max_cycles: 1, max_cost_usd: 1.5, max_turns: 80 }
+output_schema: review

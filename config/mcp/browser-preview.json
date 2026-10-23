@@ -1,0 +1,6 @@
+{
+  "description": "Open the local preview to check layout",
+  "command": "npx",
+  "args": ["-y", "@playwright/mcp"],
+  "env": {}
+}

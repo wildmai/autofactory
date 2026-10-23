@@ -1,0 +1,19 @@
+id: backend
+name: Backend developer
+group: worker
+description: Implements server changes against the contract, with tests.
+harness: claude_code
+model: null
+prompt_file: prompt.md
+workspace: worktree
+permissions:
+  claude: { permission_mode: acceptEdits }
+  codex:  { sandbox: workspace-write }
+tools:
+  allow: ["Read", "Edit", "Write", "Bash(npm test:*)", "Bash(npm run lint:*)", "Bash(git diff:*)"]
+  deny:  ["Bash(git push:*)", "Bash(curl:*)", "WebFetch"]
+skills: ["api-contracts", "db-migrations", "house-testing", "error-handling"]
+# Suggested in the console design: postgres-readonly, docs-search. Enable after configuring config/mcp/ (docs/decisions/0003).
+mcp_servers: []
+budget: { max_minutes: 30, max_cycles: 3, max_cost_usd: 5, max_turns: 80 }
+output_schema: work_report

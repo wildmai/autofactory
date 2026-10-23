@@ -1,0 +1,6 @@
+{
+  "description": "Schema and sample rows, read only",
+  "command": "npx",
+  "args": ["-y", "@modelcontextprotocol/server-postgres", "secret:postgres-readonly-url"],
+  "env": {}
+}

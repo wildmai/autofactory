@@ -1,0 +1,19 @@
+id: supervisor
+name: Supervisor
+group: control
+description: Plans, decomposes and decides. Never edits code.
+harness: claude_code
+model: null
+prompt_file: prompt.md
+workspace: readonly_checkout
+permissions:
+  claude: { permission_mode: plan }
+  codex:  { sandbox: read-only }
+tools:
+  allow: ["Read", "Grep", "Glob"]
+  deny:  ["Edit", "Write", "Bash"]
+skills: ["task-decomposition", "pdca-briefing", "api-contract-first"]
+# Suggested in the console design: tracker-readonly, docs-search. Enable after configuring config/mcp/ (docs/decisions/0003).
+mcp_servers: []
+budget: { max_minutes: 10, max_cycles: 1, max_cost_usd: 1, max_turns: 80 }
+output_schema: plan

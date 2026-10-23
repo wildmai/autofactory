@@ -1,0 +1,6 @@
+{
+  "description": "Static analysis on the diff",
+  "command": "semgrep",
+  "args": ["mcp"],
+  "env": {}
+}

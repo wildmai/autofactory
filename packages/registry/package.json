@@ -3,6 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "dependencies": {}
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@factory/contracts": "workspace:^",
+    "@factory/db": "workspace:^",
+    "@factory/harness": "workspace:^",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  }
 }

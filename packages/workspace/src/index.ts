@@ -1,0 +1,238 @@
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { execa } from 'execa';
+
+export type GitResult = { stdout: string; stderr: string; exitCode: number };
+
+export async function git(
+  cwd: string,
+  args: string[],
+  opts: { env?: Record<string, string>; allowFail?: boolean } = {},
+): Promise<GitResult> {
+  const r = await execa('git', args, {
+    cwd,
+    reject: false,
+    env: { GIT_TERMINAL_PROMPT: '0', ...opts.env },
+  });
+  const out = { stdout: String(r.stdout).trim(), stderr: String(r.stderr).trim(), exitCode: r.exitCode ?? 1 };
+  if (out.exitCode !== 0 && !opts.allowFail)
+    throw new Error(`git ${args.join(' ')} failed in ${cwd}: ${out.stderr || out.stdout}`);
+  return out;
+}
+
+/** 'GH #142' -> 'gh-142', 'STO-91' -> 'sto-91'. Used in branch and directory names. */
+export function slugKey(externalKey: string): string {
+  return externalKey
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export const integrationBranch = (externalKey: string): string => `factory/${slugKey(externalKey)}`;
+/** Not `factory/<key>/<task>` as in section 11.3: git cannot hold that next to `factory/<key>` (docs/decisions/0003). */
+export const taskBranch = (externalKey: string, taskKey: string): string =>
+  `factory/tasks/${slugKey(externalKey)}/${slugKey(taskKey)}`;
+
+export type WorkspaceOptions = {
+  factoryHome: string;
+  projectSlug: string;
+  /** Clone URL; a token-bearing https URL for GitHub, or a local path in tests. */
+  remoteUrl: string;
+  defaultBranch: string;
+  author?: { name: string; email: string };
+};
+
+/** Files changed on `head` relative to the merge base with `base`. */
+export async function changedFiles(cwd: string, base: string, head = 'HEAD'): Promise<string[]> {
+  const r = await git(cwd, ['diff', '--name-only', `${base}...${head}`]);
+  return r.stdout ? r.stdout.split('\n') : [];
+}
+
+export type DiffStat = { files: number; added: number; removed: number; text: string };
+
+export async function diffStat(cwd: string, base: string, head = 'HEAD'): Promise<DiffStat> {
+  const num = await git(cwd, ['diff', '--numstat', `${base}...${head}`]);
+  let added = 0;
+  let removed = 0;
+  let files = 0;
+  for (const line of num.stdout.split('\n').filter(Boolean)) {
+    const [a, d] = line.split('\t');
+    files += 1;
+    added += Number(a) || 0;
+    removed += Number(d) || 0;
+  }
+  const text = (await git(cwd, ['diff', '--stat', `${base}...${head}`])).stdout;
+  return { files, added, removed, text };
+}
+
+export type MergeResult = { ok: true; commit: string } | { ok: false; conflicts: string[] };
+
+/**
+ * Section 11.3 branches: one clone per project, an integration branch per work item, and a worktree per
+ * task branched from the integration head. Only this class pushes, and only the integration branch.
+ */
+export class WorkspaceManager {
+  readonly root: string;
+  readonly repoDir: string;
+  private readonly author: { name: string; email: string };
+
+  constructor(private readonly opts: WorkspaceOptions) {
+    this.root = join(opts.factoryHome, 'workspaces', opts.projectSlug);
+    this.repoDir = join(this.root, 'repo');
+    this.author = opts.author ?? { name: 'Software Factory', email: 'factory@localhost' };
+  }
+
+  private gitEnv(): Record<string, string> {
+    return {
+      GIT_AUTHOR_NAME: this.author.name,
+      GIT_AUTHOR_EMAIL: this.author.email,
+      GIT_COMMITTER_NAME: this.author.name,
+      GIT_COMMITTER_EMAIL: this.author.email,
+    };
+  }
+
+  private g(cwd: string, args: string[], allowFail = false): Promise<GitResult> {
+    return git(cwd, args, { env: this.gitEnv(), allowFail });
+  }
+
+  /** Clones on first use, otherwise fetches. */
+  async ensureRepo(): Promise<void> {
+    if (!existsSync(join(this.repoDir, '.git'))) {
+      mkdirSync(this.root, { recursive: true });
+      await git(this.root, ['clone', '--quiet', this.opts.remoteUrl, 'repo']);
+    } else {
+      await this.g(this.repoDir, ['remote', 'set-url', 'origin', this.opts.remoteUrl]);
+    }
+    await this.g(this.repoDir, ['fetch', '--quiet', '--prune', 'origin']);
+  }
+
+  async branchExists(branch: string): Promise<boolean> {
+    return (
+      (await this.g(this.repoDir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], true))
+        .exitCode === 0
+    );
+  }
+
+  async head(ref: string): Promise<string> {
+    return (await this.g(this.repoDir, ['rev-parse', ref])).stdout;
+  }
+
+  /** Cuts factory/<key> from the default branch when planning ends (idempotent). */
+  async ensureIntegrationBranch(externalKey: string): Promise<string> {
+    await this.ensureRepo();
+    const branch = integrationBranch(externalKey);
+    if (!(await this.branchExists(branch))) {
+      const remote = await this.g(
+        this.repoDir,
+        ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`],
+        true,
+      );
+      const start = remote.exitCode === 0 ? `origin/${branch}` : `origin/${this.opts.defaultBranch}`;
+      await this.g(this.repoDir, ['branch', branch, start]);
+    }
+    return branch;
+  }
+
+  worktreePath(externalKey: string, taskKey: string): string {
+    return join(this.root, 'worktrees', slugKey(externalKey), slugKey(taskKey));
+  }
+
+  /**
+   * Creates the task worktree from the integration head, or reuses it (rework resumes in the same
+   * worktree, section 6.4). `fresh` resets an existing task branch to the integration head.
+   */
+  async ensureTaskWorktree(
+    externalKey: string,
+    taskKey: string,
+    opts: { fresh?: boolean } = {},
+  ): Promise<{ path: string; branch: string }> {
+    const integration = await this.ensureIntegrationBranch(externalKey);
+    const branch = taskBranch(externalKey, taskKey);
+    const path = this.worktreePath(externalKey, taskKey);
+    if (existsSync(path) && !opts.fresh) return { path, branch };
+    if (existsSync(path)) await this.removeWorktree(path);
+    await this.g(this.repoDir, ['worktree', 'prune']);
+    mkdirSync(join(path, '..'), { recursive: true });
+    await this.g(this.repoDir, ['worktree', 'add', '--quiet', '-B', branch, path, integration]);
+    return { path, branch };
+  }
+
+  async removeWorktree(path: string): Promise<void> {
+    await this.g(this.repoDir, ['worktree', 'remove', '--force', path], true);
+    rmSync(path, { recursive: true, force: true });
+    await this.g(this.repoDir, ['worktree', 'prune'], true);
+  }
+
+  /** Commits whatever the agent left in the worktree; returns the new head (unchanged when clean). */
+  async commitAll(worktree: string, message: string): Promise<{ commit: string; changed: boolean }> {
+    await this.g(worktree, ['add', '-A']);
+    const status = await this.g(worktree, ['status', '--porcelain']);
+    if (status.stdout === '')
+      return { commit: (await this.g(worktree, ['rev-parse', 'HEAD'])).stdout, changed: false };
+    await this.g(worktree, ['commit', '--quiet', '--no-verify', '-m', message]);
+    return { commit: (await this.g(worktree, ['rev-parse', 'HEAD'])).stdout, changed: true };
+  }
+
+  changedFiles(cwd: string, base: string, head = 'HEAD'): Promise<string[]> {
+    return changedFiles(cwd, base, head);
+  }
+
+  diffStat(cwd: string, base: string, head = 'HEAD'): Promise<DiffStat> {
+    return diffStat(cwd, base, head);
+  }
+
+  /**
+   * Merges a task branch into the integration branch with --no-ff (section 11.3). A conflict is
+   * aborted and reported with the conflicting files, which become rework feedback.
+   */
+  async mergeTask(externalKey: string, taskKey: string, message: string): Promise<MergeResult> {
+    const integration = await this.ensureIntegrationBranch(externalKey);
+    const branch = taskBranch(externalKey, taskKey);
+    const mergeDir = join(this.root, 'merge', slugKey(externalKey));
+    if (!existsSync(mergeDir)) {
+      await this.g(this.repoDir, ['worktree', 'prune']);
+      mkdirSync(join(mergeDir, '..'), { recursive: true });
+      await this.g(this.repoDir, ['worktree', 'add', '--quiet', mergeDir, integration]);
+    }
+    const r = await this.g(mergeDir, ['merge', '--no-ff', '--no-edit', '-m', message, branch], true);
+    if (r.exitCode === 0) return { ok: true, commit: (await this.g(mergeDir, ['rev-parse', 'HEAD'])).stdout };
+    const conflicts = (await this.g(mergeDir, ['diff', '--name-only', '--diff-filter=U'], true)).stdout
+      .split('\n')
+      .filter(Boolean);
+    await this.g(mergeDir, ['merge', '--abort'], true);
+    return { ok: false, conflicts: conflicts.length ? conflicts : [r.stderr || r.stdout] };
+  }
+
+  /** Directory where the integration branch is checked out (for full checks before the PR). */
+  async integrationCheckout(externalKey: string): Promise<string> {
+    const integration = await this.ensureIntegrationBranch(externalKey);
+    const mergeDir = join(this.root, 'merge', slugKey(externalKey));
+    if (!existsSync(mergeDir)) {
+      await this.g(this.repoDir, ['worktree', 'prune']);
+      mkdirSync(join(mergeDir, '..'), { recursive: true });
+      await this.g(this.repoDir, ['worktree', 'add', '--quiet', mergeDir, integration]);
+    }
+    return mergeDir;
+  }
+
+  /** The only push in the factory: the integration branch, to origin. */
+  async pushIntegration(externalKey: string): Promise<string> {
+    const branch = await this.ensureIntegrationBranch(externalKey);
+    await this.g(this.repoDir, ['push', '--quiet', '--force-with-lease', 'origin', `${branch}:${branch}`]);
+    return branch;
+  }
+
+  /** Removes every worktree of a work item (cleanup job, section 15). */
+  async removeWorkItem(externalKey: string): Promise<void> {
+    for (const dir of [
+      join(this.root, 'worktrees', slugKey(externalKey)),
+      join(this.root, 'merge', slugKey(externalKey)),
+    ]) {
+      if (existsSync(dir)) {
+        await this.g(this.repoDir, ['worktree', 'remove', '--force', dir], true);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    await this.g(this.repoDir, ['worktree', 'prune'], true);
+  }
+}

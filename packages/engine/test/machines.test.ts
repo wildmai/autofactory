@@ -1,0 +1,293 @@
+import { describe, expect, it } from 'vitest';
+import { type TaskContext, type TaskEvent, transitionTask } from '../src/task-machine';
+import {
+  type WorkItemContext,
+  type WorkItemEvent,
+  type WorkState,
+  transitionWorkItem,
+} from '../src/work-item-machine';
+
+const routed = (over: Partial<Extract<WorkItemEvent, { type: 'triage.routed' }>> = {}): WorkItemEvent => ({
+  type: 'triage.routed',
+  route: 'auto',
+  kind: 'feature',
+  readiness: 4,
+  duplicateOf: null,
+  reason: 'r',
+  ...over,
+});
+const w = (state: WorkState, extra: Partial<WorkItemContext> = {}): WorkItemContext => ({
+  state,
+  pausedFrom: null,
+  ...extra,
+});
+const types = (r: ReturnType<typeof transitionWorkItem>) =>
+  r?.effects.map((e) =>
+    'mode' in e ? `${e.type}:${e.mode}` : 'template' in e ? `comment:${e.template}` : e.type,
+  );
+
+describe('work item transitions (section 6.1)', () => {
+  const rows: Array<[string, WorkItemContext, WorkItemEvent, WorkState | null, string[]?]> = [
+    [
+      'received → triaging',
+      w('received'),
+      { type: 'intake.accepted' },
+      'triaging',
+      ['judge', 'comment:picked_up', 'status.sync'],
+    ],
+    [
+      'triage auto, buildable, readiness 3',
+      w('triaging'),
+      routed({ readiness: 3 }),
+      'planning',
+      ['supervisor:plan', 'status.sync'],
+    ],
+    ['triage auto, question kind', w('triaging'), routed({ kind: 'question' }), 'planning'],
+    [
+      'triage auto, readiness 2',
+      w('triaging'),
+      routed({ readiness: 2 }),
+      'needs_info',
+      ['analyst.clarify', 'comment:questions', 'status.sync'],
+    ],
+    [
+      'triage auto, out of scope',
+      w('triaging'),
+      routed({ kind: 'out_of_scope', readiness: 5 }),
+      'rejected',
+      ['comment:rejected', 'status.sync'],
+    ],
+    [
+      'triage auto, confident duplicate',
+      w('triaging', { duplicateAboveAuto: true }),
+      routed({ duplicateOf: 'GH #3' }),
+      'rejected',
+    ],
+    [
+      'triage auto, unconfident duplicate',
+      w('triaging', { duplicateAboveAuto: false }),
+      routed({ duplicateOf: 'GH #3' }),
+      'planning',
+    ],
+    ['triage supervisor', w('triaging'), routed({ route: 'supervisor' }), 'triaging', ['supervisor:triage']],
+    [
+      'triage human',
+      w('triaging'),
+      routed({ route: 'human' }),
+      'awaiting_human',
+      ['attention', 'comment:ask_type', 'status.sync'],
+    ],
+    [
+      'needs_info + human comment',
+      w('needs_info'),
+      { type: 'comment.added', authorIsBot: false },
+      'triaging',
+      ['judge', 'status.sync'],
+    ],
+    ['needs_info + bot comment', w('needs_info'), { type: 'comment.added', authorIsBot: true }, null],
+    [
+      'awaiting_human + type (writer)',
+      w('awaiting_human'),
+      { type: 'command.type', kind: 'bug', hasWriteAccess: true },
+      'planning',
+    ],
+    [
+      'awaiting_human + approve (writer)',
+      w('awaiting_human'),
+      { type: 'command.approve', hasWriteAccess: true },
+      'planning',
+    ],
+    [
+      'awaiting_human + approve (no access)',
+      w('awaiting_human'),
+      { type: 'command.approve', hasWriteAccess: false },
+      null,
+    ],
+    [
+      'planning + plan.valid',
+      w('planning'),
+      { type: 'plan.valid' },
+      'in_progress',
+      ['plan.apply', 'schedule', 'status.sync'],
+    ],
+    [
+      'planning + first invalid plan',
+      w('planning'),
+      { type: 'plan.invalid', attempt: 1, errors: ['x'] },
+      'planning',
+      ['supervisor:plan'],
+    ],
+    [
+      'planning + second invalid plan',
+      w('planning'),
+      { type: 'plan.invalid', attempt: 2, errors: ['x'] },
+      'escalated',
+    ],
+    [
+      'in_progress + all accepted',
+      w('in_progress'),
+      { type: 'task.settled', allAccepted: true },
+      'accepting',
+      ['integrate', 'status.sync'],
+    ],
+    ['in_progress + not all accepted', w('in_progress'), { type: 'task.settled', allAccepted: false }, null],
+    [
+      'in_progress + replan requested',
+      w('in_progress'),
+      { type: 'task.replan_requested', reason: 'r' },
+      'replanning',
+      ['supervisor:replan', 'status.sync'],
+    ],
+    ['in_progress + task escalated', w('in_progress'), { type: 'task.escalated', reason: 'r' }, 'escalated'],
+    ['replanning + plan.valid', w('replanning'), { type: 'plan.valid' }, 'in_progress'],
+    [
+      'accepting + pr.ready',
+      w('accepting'),
+      { type: 'pr.ready' },
+      'awaiting_approval',
+      ['comment:approval', 'attention', 'status.sync'],
+    ],
+    [
+      'awaiting_approval + approve',
+      w('awaiting_approval'),
+      { type: 'command.approve', hasWriteAccess: true },
+      'done',
+      ['attention.clear', 'subissues.close', 'comment:done', 'status.sync'],
+    ],
+    [
+      'awaiting_approval + pr.merged',
+      w('awaiting_approval'),
+      { type: 'pr.merged', hasWriteAccess: true },
+      'done',
+    ],
+    [
+      'any open + budget.exceeded',
+      w('in_progress'),
+      { type: 'budget.exceeded', reason: 'r' },
+      'escalated',
+      ['runs.pause', 'attention', 'comment:escalation', 'status.sync'],
+    ],
+    ['any open + pause', w('planning'), { type: 'command.pause' }, 'paused'],
+    ['paused + resume', w('paused', { pausedFrom: 'planning' }), { type: 'command.resume' }, 'planning'],
+    [
+      'any open + stop',
+      w('in_progress'),
+      { type: 'command.stop' },
+      'cancelled',
+      ['runs.kill', 'comment:cancelled', 'attention.clear', 'status.sync'],
+    ],
+    ['any open + issue closed', w('needs_info'), { type: 'issue.closed' }, 'cancelled'],
+    ['terminal + stop is ignored', w('done'), { type: 'command.stop' }, null],
+    [
+      'escalated + replan',
+      w('escalated', { pausedFrom: 'in_progress' }),
+      { type: 'command.replan', hasWriteAccess: true, note: 'n' },
+      'replanning',
+    ],
+    [
+      'escalated + retry → previous',
+      w('escalated', { pausedFrom: 'in_progress' }),
+      { type: 'command.retry', hasWriteAccess: true },
+      'in_progress',
+      ['attention.clear', 'tasks.retry_escalated', 'schedule', 'status.sync'],
+    ],
+    [
+      'escalated + approve',
+      w('escalated', { pausedFrom: 'in_progress' }),
+      { type: 'command.approve', hasWriteAccess: true },
+      'accepting',
+    ],
+    ['wrong event is ignored', w('received'), { type: 'plan.valid' }, null],
+  ];
+  it.each(rows)('%s', (_name, ctx, event, next, effects) => {
+    const r = transitionWorkItem(ctx, event);
+    expect(r?.next ?? null).toBe(next);
+    if (effects) expect(types(r)).toEqual(effects);
+  });
+
+  it('saves paused_from on pause and clears it on resume', () => {
+    expect(transitionWorkItem(w('in_progress'), { type: 'command.pause' })!.pausedFrom).toBe('in_progress');
+    expect(
+      transitionWorkItem(w('paused', { pausedFrom: 'in_progress' }), { type: 'command.resume' })!.pausedFrom,
+    ).toBeNull();
+  });
+
+  it('records the triage kind', () => {
+    expect(transitionWorkItem(w('triaging'), routed({ kind: 'bug' }))!.kind).toBe('bug');
+  });
+});
+
+describe('task transitions (section 6.2)', () => {
+  const t = (state: TaskContext['state'], cycle = 1, maxCycles = 3): TaskContext => ({
+    state,
+    cycle,
+    maxCycles,
+  });
+  const act = (action: Extract<TaskEvent, { type: 'act' }>['action']): TaskEvent => ({
+    type: 'act',
+    action,
+    reason: 'r',
+  });
+  const rows: Array<[string, TaskContext, TaskEvent, TaskContext['state'] | null, string[]?]> = [
+    ['pending → ready', t('pending'), { type: 'deps.accepted' }, 'ready'],
+    ['ready → running', t('ready'), { type: 'slot.acquired' }, 'running', ['harness.run', 'comment.phase']],
+    ['running → checking', t('running'), { type: 'run.succeeded' }, 'checking', ['checks.run']],
+    ['running + failed', t('running'), { type: 'run.failed', error: 'x' }, 'deciding', ['act.decide']],
+    ['running + timeout', t('running'), { type: 'run.timeout', error: 'x' }, 'deciding'],
+    ['running + invalid', t('running'), { type: 'run.invalid_output', error: 'x' }, 'deciding'],
+    [
+      'checking → deciding',
+      t('checking'),
+      { type: 'checks.done' },
+      'deciding',
+      ['comment.phase', 'act.decide'],
+    ],
+    [
+      'accept',
+      t('deciding'),
+      act('accept'),
+      'accepted',
+      ['comment.phase', 'subissue.close', 'dependents.unblock', 'workitem.settle'],
+    ],
+    ['rework', t('deciding'), act('rework'), 'ready'],
+    ['retry', t('deciding'), act('retry'), 'ready'],
+    ['replan', t('deciding'), act('replan'), 'deciding', ['comment.phase', 'workitem.replan']],
+    [
+      'escalate',
+      t('deciding'),
+      act('escalate'),
+      'escalated',
+      ['comment.phase', 'comment.escalation', 'workitem.escalate'],
+    ],
+    ['abort', t('deciding'), act('abort'), 'failed'],
+    ['merge conflict → rework', t('deciding', 1), { type: 'merge.conflict', files: ['a'] }, 'ready'],
+    ['merge conflict at max cycles', t('deciding', 3), { type: 'merge.conflict', files: ['a'] }, 'escalated'],
+    ['escalated + retry', t('escalated'), { type: 'command.retry' }, 'ready'],
+    ['supersede an unfinished task', t('running'), { type: 'supersede' }, 'superseded', ['run.kill']],
+    ['accepted is never superseded', t('accepted'), { type: 'supersede' }, null],
+    ['cancel', t('ready'), { type: 'cancel' }, 'cancelled'],
+  ];
+  it.each(rows)('%s', (_name, ctx, event, next, effects) => {
+    const r = transitionTask(ctx, event);
+    expect(r?.next ?? null).toBe(next);
+    if (effects) expect(r!.effects.map((e) => e.type)).toEqual(effects);
+  });
+
+  it('rework increments the cycle and keeps the session; retry keeps the cycle with a fresh session', () => {
+    expect(transitionTask(t('deciding', 2), act('rework'))).toMatchObject({ cycle: 3 });
+    expect(transitionTask(t('deciding', 2), act('rework'))!.clearSession).toBeUndefined();
+    expect(transitionTask(t('deciding', 2), act('retry'))).toMatchObject({ clearSession: true });
+    expect(transitionTask(t('deciding', 2), act('retry'))!.cycle).toBeUndefined();
+  });
+
+  it('resumes the session on rework cycles', () => {
+    expect(transitionTask(t('ready', 1), { type: 'slot.acquired' })!.effects[0]).toEqual({
+      type: 'harness.run',
+      resume: false,
+    });
+    expect(transitionTask(t('ready', 2), { type: 'slot.acquired' })!.effects[0]).toEqual({
+      type: 'harness.run',
+      resume: true,
+    });
+  });
+});

@@ -10,17 +10,15 @@ export async function seedRoles(db: DbOrTx, configDir: string, actor = 'seed'): 
   for (const { spec, prompt } of loadRoles(configDir)) {
     const [existing] = await db.select().from(roles).where(eq(roles.id, spec.id));
     if (existing) continue;
-    await db
-      .insert(roleVersions)
-      .values({
-        roleId: spec.id,
-        version: 1,
-        spec,
-        prompt,
-        note: 'Seeded from config/',
-        createdBy: actor,
-        published: true,
-      });
+    await db.insert(roleVersions).values({
+      roleId: spec.id,
+      version: 1,
+      spec,
+      prompt,
+      note: 'Seeded from config/',
+      createdBy: actor,
+      published: true,
+    });
     await db.insert(roles).values({ id: spec.id, currentVersion: 1 });
     seeded.push(spec.id);
   }

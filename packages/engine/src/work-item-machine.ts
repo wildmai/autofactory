@@ -1,0 +1,407 @@
+// Section 6.1 (normative): work item transitions.
+
+export type WorkState =
+  | 'received'
+  | 'triaging'
+  | 'needs_info'
+  | 'awaiting_human'
+  | 'planning'
+  | 'in_progress'
+  | 'replanning'
+  | 'accepting'
+  | 'awaiting_approval'
+  | 'done'
+  | 'rejected'
+  | 'escalated'
+  | 'paused'
+  | 'cancelled'
+  | 'failed';
+
+export type WorkKind =
+  | 'idea'
+  | 'feature'
+  | 'bug'
+  | 'refactor'
+  | 'docs'
+  | 'ops'
+  | 'question'
+  | 'out_of_scope'
+  | 'scheduled'
+  | 'internal';
+
+export const TERMINAL_WORK_STATES: ReadonlySet<WorkState> = new Set([
+  'done',
+  'rejected',
+  'cancelled',
+  'failed',
+]);
+export const isOpenWorkState = (s: WorkState): boolean => !TERMINAL_WORK_STATES.has(s);
+/** States in which the factory waits on a person (the "4 wait on a person" in the 6.1 picture). */
+export const WAITING_ON_PERSON: ReadonlySet<WorkState> = new Set([
+  'needs_info',
+  'awaiting_human',
+  'awaiting_approval',
+  'escalated',
+]);
+
+const BUILDABLE_KINDS: ReadonlySet<WorkKind> = new Set([
+  'feature',
+  'bug',
+  'refactor',
+  'docs',
+  'ops',
+  'idea',
+  'question',
+  'scheduled',
+  'internal',
+]);
+
+export type Route = 'auto' | 'supervisor' | 'human';
+
+export type WorkItemEvent =
+  | { type: 'intake.accepted' }
+  | {
+      type: 'triage.routed';
+      route: Route;
+      kind: WorkKind;
+      readiness: number;
+      duplicateOf: string | null;
+      reason: string;
+    }
+  | { type: 'comment.added'; authorIsBot: boolean }
+  | { type: 'command.type'; kind: WorkKind; hasWriteAccess: boolean }
+  | { type: 'command.approve'; hasWriteAccess: boolean }
+  | { type: 'command.replan'; hasWriteAccess: boolean; note: string }
+  | { type: 'command.retry'; hasWriteAccess: boolean }
+  | { type: 'command.pause' }
+  | { type: 'command.resume' }
+  | { type: 'command.stop' }
+  | { type: 'issue.closed' }
+  | { type: 'plan.valid' }
+  | { type: 'plan.invalid'; attempt: number; errors: string[] }
+  | { type: 'task.settled'; allAccepted: boolean }
+  | { type: 'task.replan_requested'; reason: string }
+  | { type: 'task.escalated'; reason: string }
+  | { type: 'pr.ready' }
+  | { type: 'pr.merged'; hasWriteAccess: boolean }
+  | { type: 'budget.exceeded'; reason: string };
+
+export type WorkItemEffect =
+  | { type: 'judge'; checkpoint: 'intake.triage' }
+  | { type: 'supervisor'; mode: 'plan' | 'replan' | 'triage'; note?: string }
+  | { type: 'analyst.clarify' }
+  | {
+      type: 'comment';
+      template:
+        | 'picked_up'
+        | 'questions'
+        | 'rejected'
+        | 'ask_type'
+        | 'approval'
+        | 'done'
+        | 'escalation'
+        | 'paused'
+        | 'resumed'
+        | 'cancelled';
+      reason?: string;
+    }
+  | { type: 'attention'; reason: string }
+  | { type: 'attention.clear' }
+  | { type: 'plan.apply' }
+  | { type: 'integrate' }
+  | { type: 'subissues.close' }
+  | { type: 'runs.pause' }
+  | { type: 'runs.kill' }
+  | { type: 'tasks.retry_escalated' }
+  | { type: 'schedule' }
+  | { type: 'status.sync' };
+
+export type WorkItemContext = {
+  state: WorkState;
+  pausedFrom: WorkState | null;
+  /** p >= auto threshold for the duplicate question (intake.triage). */
+  duplicateAboveAuto?: boolean;
+};
+
+export type WorkItemTransition = {
+  next: WorkState;
+  effects: WorkItemEffect[];
+  /** Value for work_items.paused_from after the transition (undefined = unchanged). */
+  pausedFrom?: WorkState | null;
+  /** Value for work_items.kind after the transition (undefined = unchanged). */
+  kind?: WorkKind;
+};
+
+const comment = (
+  template: Extract<WorkItemEffect, { type: 'comment' }>['template'],
+  reason?: string,
+): WorkItemEffect =>
+  reason === undefined ? { type: 'comment', template } : { type: 'comment', template, reason };
+
+/**
+ * Pure transition function. Returns null when the event does not apply in the current state
+ * (the engine logs and ignores it). Guards are evaluated in table order; "any open state" rows come last
+ * except where noted.
+ */
+export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): WorkItemTransition | null {
+  const s = ctx.state;
+  const open = isOpenWorkState(s);
+
+  // Rows that apply in any open state.
+  if (open && (event.type === 'command.stop' || event.type === 'issue.closed')) {
+    return {
+      next: 'cancelled',
+      effects: [
+        { type: 'runs.kill' },
+        comment('cancelled'),
+        { type: 'attention.clear' },
+        { type: 'status.sync' },
+      ],
+    };
+  }
+  if (open && event.type === 'budget.exceeded' && s !== 'escalated' && s !== 'paused') {
+    return {
+      next: 'escalated',
+      pausedFrom: s,
+      effects: [
+        { type: 'runs.pause' },
+        { type: 'attention', reason: event.reason },
+        comment('escalation', event.reason),
+        { type: 'status.sync' },
+      ],
+    };
+  }
+  if (open && event.type === 'command.pause' && s !== 'paused') {
+    return {
+      next: 'paused',
+      pausedFrom: s,
+      effects: [{ type: 'runs.pause' }, comment('paused'), { type: 'status.sync' }],
+    };
+  }
+
+  switch (s) {
+    case 'received':
+      if (event.type === 'intake.accepted') {
+        return {
+          next: 'triaging',
+          effects: [
+            { type: 'judge', checkpoint: 'intake.triage' },
+            comment('picked_up'),
+            { type: 'status.sync' },
+          ],
+        };
+      }
+      return null;
+
+    case 'triaging':
+      if (event.type !== 'triage.routed') return null;
+      if (event.route === 'supervisor')
+        return { next: 'triaging', effects: [{ type: 'supervisor', mode: 'triage' }] };
+      if (event.route === 'human') {
+        return {
+          next: 'awaiting_human',
+          effects: [
+            { type: 'attention', reason: `Triage is unsure: ${event.reason}` },
+            comment('ask_type', event.reason),
+            { type: 'status.sync' },
+          ],
+        };
+      }
+      // route auto
+      if (event.kind === 'out_of_scope' || (event.duplicateOf !== null && ctx.duplicateAboveAuto)) {
+        const reason = event.kind === 'out_of_scope' ? event.reason : `Duplicate of ${event.duplicateOf}`;
+        return {
+          next: 'rejected',
+          kind: event.kind,
+          effects: [comment('rejected', reason), { type: 'status.sync' }],
+        };
+      }
+      if (event.readiness <= 2) {
+        return {
+          next: 'needs_info',
+          kind: event.kind,
+          effects: [{ type: 'analyst.clarify' }, comment('questions'), { type: 'status.sync' }],
+        };
+      }
+      if (BUILDABLE_KINDS.has(event.kind) && event.readiness >= 3) {
+        return {
+          next: 'planning',
+          kind: event.kind,
+          effects: [{ type: 'supervisor', mode: 'plan' }, { type: 'status.sync' }],
+        };
+      }
+      return null;
+
+    case 'needs_info':
+      if (event.type === 'comment.added' && !event.authorIsBot) {
+        return {
+          next: 'triaging',
+          effects: [{ type: 'judge', checkpoint: 'intake.triage' }, { type: 'status.sync' }],
+        };
+      }
+      return null;
+
+    case 'awaiting_human':
+      if ((event.type === 'command.type' || event.type === 'command.approve') && event.hasWriteAccess) {
+        return {
+          next: 'planning',
+          ...(event.type === 'command.type' ? { kind: event.kind } : {}),
+          effects: [
+            { type: 'attention.clear' },
+            { type: 'supervisor', mode: 'plan' },
+            { type: 'status.sync' },
+          ],
+        };
+      }
+      return null;
+
+    case 'planning':
+      if (event.type === 'plan.valid')
+        return {
+          next: 'in_progress',
+          effects: [{ type: 'plan.apply' }, { type: 'schedule' }, { type: 'status.sync' }],
+        };
+      if (event.type === 'plan.invalid') {
+        if (event.attempt >= 2) {
+          const reason = `The plan failed validation twice: ${event.errors.slice(0, 3).join('; ')}`;
+          return {
+            next: 'escalated',
+            pausedFrom: 'planning',
+            effects: [{ type: 'attention', reason }, comment('escalation', reason), { type: 'status.sync' }],
+          };
+        }
+        return { next: 'planning', effects: [{ type: 'supervisor', mode: 'plan' }] };
+      }
+      return null;
+
+    case 'in_progress':
+      if (event.type === 'task.settled' && event.allAccepted)
+        return { next: 'accepting', effects: [{ type: 'integrate' }, { type: 'status.sync' }] };
+      if (event.type === 'task.replan_requested')
+        return {
+          next: 'replanning',
+          effects: [{ type: 'supervisor', mode: 'replan', note: event.reason }, { type: 'status.sync' }],
+        };
+      // Section 7.5: `/factory replan <note>` sends the work item to replanning.
+      if (event.type === 'command.replan' && event.hasWriteAccess) {
+        return {
+          next: 'replanning',
+          effects: [
+            { type: 'runs.kill' },
+            { type: 'supervisor', mode: 'replan', note: event.note },
+            { type: 'status.sync' },
+          ],
+        };
+      }
+      if (event.type === 'task.escalated') {
+        return {
+          next: 'escalated',
+          pausedFrom: 'in_progress',
+          effects: [{ type: 'attention', reason: event.reason }, { type: 'status.sync' }],
+        };
+      }
+      return null;
+
+    case 'replanning':
+      if (event.type === 'plan.valid')
+        return {
+          next: 'in_progress',
+          effects: [{ type: 'plan.apply' }, { type: 'schedule' }, { type: 'status.sync' }],
+        };
+      if (event.type === 'plan.invalid') {
+        if (event.attempt >= 2) {
+          const reason = `The new plan failed validation twice: ${event.errors.slice(0, 3).join('; ')}`;
+          return {
+            next: 'escalated',
+            pausedFrom: 'replanning',
+            effects: [{ type: 'attention', reason }, comment('escalation', reason), { type: 'status.sync' }],
+          };
+        }
+        return { next: 'replanning', effects: [{ type: 'supervisor', mode: 'replan' }] };
+      }
+      return null;
+
+    case 'accepting':
+      if (event.type === 'pr.ready') {
+        return {
+          next: 'awaiting_approval',
+          effects: [
+            comment('approval'),
+            { type: 'attention', reason: 'Pull request ready for approval' },
+            { type: 'status.sync' },
+          ],
+        };
+      }
+      return null;
+
+    case 'awaiting_approval':
+      if ((event.type === 'command.approve' || event.type === 'pr.merged') && event.hasWriteAccess) {
+        return {
+          next: 'done',
+          effects: [
+            { type: 'attention.clear' },
+            { type: 'subissues.close' },
+            comment('done'),
+            { type: 'status.sync' },
+          ],
+        };
+      }
+      if (event.type === 'command.replan' && event.hasWriteAccess) {
+        return {
+          next: 'replanning',
+          effects: [
+            { type: 'attention.clear' },
+            { type: 'supervisor', mode: 'replan', note: event.note },
+            { type: 'status.sync' },
+          ],
+        };
+      }
+      return null;
+
+    case 'paused':
+      if (event.type === 'command.resume') {
+        return {
+          next: ctx.pausedFrom ?? 'in_progress',
+          pausedFrom: null,
+          effects: [comment('resumed'), { type: 'schedule' }, { type: 'status.sync' }],
+        };
+      }
+      return null;
+
+    case 'escalated':
+      if (event.type === 'command.replan' && event.hasWriteAccess) {
+        return {
+          next: 'replanning',
+          pausedFrom: null,
+          effects: [
+            { type: 'attention.clear' },
+            { type: 'supervisor', mode: 'replan', note: event.note },
+            { type: 'status.sync' },
+          ],
+        };
+      }
+      if (event.type === 'command.retry' && event.hasWriteAccess) {
+        return {
+          next: ctx.pausedFrom ?? 'in_progress',
+          pausedFrom: null,
+          effects: [
+            { type: 'attention.clear' },
+            { type: 'tasks.retry_escalated' },
+            { type: 'schedule' },
+            { type: 'status.sync' },
+          ],
+        };
+      }
+      if (event.type === 'command.approve' && event.hasWriteAccess) {
+        return {
+          next: 'accepting',
+          pausedFrom: null,
+          effects: [{ type: 'attention.clear' }, { type: 'integrate' }, { type: 'status.sync' }],
+        };
+      }
+      return null;
+
+    default:
+      return null;
+  }
+}

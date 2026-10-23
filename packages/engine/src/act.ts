@@ -1,0 +1,181 @@
+// Section 6.3 (normative): Act rules, first match wins.
+import type { Decision, Review, WorkReport } from '@factory/contracts';
+import type { ActAction } from './task-machine';
+
+export const FAILURE_CLASSES = [
+  'implementation_bug',
+  'wrong_plan',
+  'missing_info',
+  'flaky_environment',
+  'out_of_scope',
+] as const;
+export type FailureClass = (typeof FAILURE_CLASSES)[number];
+
+export type ActInput = {
+  spentUsd: number;
+  budgetUsd: number;
+  dailyCapReached: boolean;
+  run: { status: 'succeeded' | 'failed' | 'timeout' | 'invalid_output' | 'cancelled'; error: string | null };
+  /** Decisions already taken in this cycle, by rule id (for "once per cycle" limits). */
+  rulesThisCycle: string[];
+  report: WorkReport | null;
+  review: Review | null;
+  checks: Array<{ name: string; ok: boolean; required: boolean }>;
+  /** check.acceptance answers: probability that each criterion is met, plus report_consistent. */
+  acceptance: Array<{ id: string; p: number }>;
+  thresholds: { auto: number; supervisor: number };
+  cycle: number;
+  maxCycles: number;
+  sameFailureStreak: number;
+  /** act.failure_class probabilities, once the caller has run that checkpoint. */
+  failureClass?: Partial<Record<FailureClass, number>>;
+  /** The supervisor's decide output, once the caller has run it (R8). */
+  supervisorDecision?: Decision;
+};
+
+export type ActOutcome =
+  | {
+      kind: 'decision';
+      action: ActAction;
+      ruleId: string;
+      reason: string;
+      decidedBy: 'rule' | 'supervisor';
+      questions?: string[];
+      reworkNote?: string | null;
+    }
+  | { kind: 'need'; need: 'failure_class' | 'supervisor' };
+
+const decide = (
+  action: ActAction,
+  ruleId: string,
+  reason: string,
+  extra: Partial<Extract<ActOutcome, { kind: 'decision' }>> = {},
+): ActOutcome => ({
+  kind: 'decision',
+  action,
+  ruleId,
+  reason,
+  decidedBy: 'rule',
+  ...extra,
+});
+
+export function topClass(probs: Partial<Record<FailureClass, number>>): { cls: FailureClass; p: number } {
+  let best: { cls: FailureClass; p: number } = { cls: 'implementation_bug', p: 0 };
+  for (const c of FAILURE_CLASSES) {
+    const p = probs[c] ?? 0;
+    if (p > best.p) best = { cls: c, p };
+  }
+  return best;
+}
+
+export function decideAct(i: ActInput): ActOutcome {
+  const { auto, supervisor } = i.thresholds;
+  const once = (rule: string) => !i.rulesThisCycle.includes(rule);
+
+  // R1 budget
+  if (i.spentUsd >= i.budgetUsd || i.dailyCapReached) {
+    const why = i.dailyCapReached
+      ? 'the daily spending cap is reached'
+      : `spent $${i.spentUsd.toFixed(2)} of the $${i.budgetUsd.toFixed(2)} budget`;
+    return decide('escalate', 'R1', `Budget: ${why}.`);
+  }
+  // R2 timeout or crash
+  if (i.run.status === 'timeout' || i.run.status === 'failed' || i.run.status === 'cancelled') {
+    const what = i.run.status === 'timeout' ? 'timed out' : `crashed (${i.run.error ?? 'no error text'})`;
+    return once('R2')
+      ? decide('retry', 'R2', `The run ${what}; retrying once with a fresh session.`)
+      : decide('escalate', 'R2', `The run ${what} again after a retry.`);
+  }
+  // R3 invalid output (the adapter already spent its one repair turn)
+  if (i.run.status === 'invalid_output') {
+    return once('R3')
+      ? decide('retry', 'R3', 'The report did not match the schema after a repair turn; retrying once.')
+      : decide('escalate', 'R3', 'The report is still invalid after a retry.');
+  }
+  // R4 blocked with questions
+  if (i.report?.status === 'blocked' && i.report.open_questions.length > 0) {
+    return decide('escalate', 'R4', 'The agent is blocked and needs answers.', {
+      questions: i.report.open_questions,
+    });
+  }
+  // R5 accept
+  const checksOk = i.checks.every((c) => c.ok || !c.required);
+  const acceptanceOk = i.acceptance.length > 0 && i.acceptance.every((a) => a.p >= auto);
+  const severeFinding = (i.review?.findings ?? []).some(
+    (f) => f.severity === 'blocker' || f.severity === 'major',
+  );
+  const reviewOk = !severeFinding && i.review?.verdict !== 'request_changes';
+  if (checksOk && acceptanceOk && i.report?.status === 'done' && reviewOk) {
+    return decide(
+      'accept',
+      'R5',
+      `All checks passed and all ${i.acceptance.length} acceptance answers are at or above ${auto}.`,
+    );
+  }
+  // R6 repeated failure
+  if (i.sameFailureStreak >= 2) {
+    return decide('escalate', 'R6', `The same failure class repeated ${i.sameFailureStreak} times.`);
+  }
+  // R7 needs act.failure_class
+  if (!i.failureClass) return { kind: 'need', need: 'failure_class' };
+  const top = topClass(i.failureClass);
+  if (top.p < supervisor) {
+    return decide('escalate', 'R7', `Failure class is unclear (top ${top.cls} at ${top.p.toFixed(2)}).`);
+  }
+  // R8 supervisor band
+  const inBand = (p: number) => p >= supervisor && p < auto;
+  if (inBand(top.p) || i.acceptance.some((a) => inBand(a.p))) {
+    if (!i.supervisorDecision) return { kind: 'need', need: 'supervisor' };
+    return applySupervisorDecision(i.supervisorDecision, checksOk, i.cycle, i.maxCycles);
+  }
+  // R9–R12 confident failure classes
+  if (top.cls === 'implementation_bug' && i.cycle < i.maxCycles) {
+    return decide(
+      'rework',
+      'R9',
+      `Implementation bug (p=${top.p.toFixed(2)}); reworking in cycle ${i.cycle + 1}.`,
+    );
+  }
+  if (top.cls === 'wrong_plan') return decide('replan', 'R10', `The plan is wrong (p=${top.p.toFixed(2)}).`);
+  if (top.cls === 'missing_info') {
+    return decide('escalate', 'R11', `Information is missing (p=${top.p.toFixed(2)}).`, {
+      questions: i.report?.open_questions ?? [],
+    });
+  }
+  if (top.cls === 'flaky_environment' && once('R12')) {
+    return decide('retry', 'R12', `Flaky environment (p=${top.p.toFixed(2)}); retrying once.`);
+  }
+  // R13
+  const why =
+    i.cycle >= i.maxCycles
+      ? `no cycles left (${i.cycle} of ${i.maxCycles})`
+      : `${top.cls} at ${top.p.toFixed(2)}`;
+  return decide('escalate', 'R13', `Nothing else applies: ${why}.`);
+}
+
+/** R8: apply the supervisor's action, but never accept with a failed check. */
+export function applySupervisorDecision(
+  d: Decision,
+  checksOk: boolean,
+  cycle: number,
+  maxCycles: number,
+): ActOutcome {
+  const base = { decidedBy: 'supervisor' as const, reworkNote: d.rework_instructions };
+  if (d.action === 'accept' && !checksOk) {
+    return cycle < maxCycles
+      ? decide('rework', 'R8', `Supervisor accepted, but a required check failed: ${d.reason}`, base)
+      : decide(
+          'escalate',
+          'R8',
+          `Supervisor accepted, but a required check failed and no cycles are left: ${d.reason}`,
+          base,
+        );
+  }
+  if (d.action === 'rework' && cycle >= maxCycles) {
+    return decide('escalate', 'R8', `Supervisor asked for rework, but no cycles are left: ${d.reason}`, base);
+  }
+  return decide(d.action, 'R8', d.reason, {
+    ...base,
+    questions: d.question_for_human ? [d.question_for_human] : [],
+  });
+}

@@ -163,7 +163,21 @@ importers:
         specifier: workspace:^
         version: link:../../tools/fake-harness
 
-  packages/jev: {}
+  packages/jev:
+    dependencies:
+      '@factory/db':
+        specifier: workspace:^
+        version: link:../db
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@factory/fake-jev':
+        specifier: workspace:^
+        version: link:../../tools/fake-jev
 
   packages/registry:
     dependencies:
@@ -200,7 +214,11 @@ importers:
 
   tools/fake-harness: {}
 
-  tools/fake-jev: {}
+  tools/fake-jev:
+    dependencies:
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
 
 packages:
 

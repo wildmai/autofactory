@@ -1,0 +1,89 @@
+// Section 10.4 fallback: the supervisor answers the same questions as typed JSON with a level per answer.
+import type { Answer, Answers } from './answers';
+import type { Question } from './catalog';
+
+export const LEVEL_P = { high: 0.85, medium: 0.65, low: 0.4 } as const;
+export type Level = keyof typeof LEVEL_P;
+
+/** A strict-mode JSON schema (section 12 rules) for the given questions. */
+export function fallbackSchema(questions: Record<string, Question>): Record<string, unknown> {
+  const level = { type: 'string', enum: ['high', 'medium', 'low'] };
+  const properties: Record<string, unknown> = {};
+  for (const [name, q] of Object.entries(questions)) {
+    const value =
+      q.type === 'noul'
+        ? { type: 'boolean' }
+        : q.type === 'choice'
+          ? { type: 'string', enum: Object.keys(q.criteria) }
+          : { type: 'integer', enum: q.criteria.map((_, i) => i) };
+    properties[name] = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['value', 'level'],
+      properties: { value, level },
+    };
+  }
+  return {
+    title: 'Judgment',
+    type: 'object',
+    additionalProperties: false,
+    required: Object.keys(questions),
+    properties,
+  };
+}
+
+export function fallbackPrompt(
+  checkpoint: string,
+  state: unknown,
+  questions: Record<string, Question>,
+): string {
+  const lines = [
+    `Answer the judgment questions for checkpoint ${checkpoint}. Judge only from the state below.`,
+    'For each question give a value and how sure you are: high, medium or low.',
+    '',
+    '## State',
+    '```json',
+    JSON.stringify(state, null, 1),
+    '```',
+    '',
+    '## Questions',
+  ];
+  for (const [name, q] of Object.entries(questions)) {
+    lines.push(`### ${name} (${q.type})`, q.instructions);
+    if (q.type === 'choice') for (const [k, v] of Object.entries(q.criteria)) lines.push(`- ${k}: ${v}`);
+    if (q.type === 'score') q.criteria.forEach((c, i) => lines.push(`- ${i}: ${c}`));
+    if (q.type === 'noul') lines.push('Answer true if the statement holds, false otherwise.');
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+/** Maps level answers to Jev-shaped answers: high 0.85, medium 0.65, low 0.40. */
+export function fallbackAnswers(
+  questions: Record<string, Question>,
+  output: Record<string, { value: unknown; level: Level }>,
+): Answers {
+  const out: Answers = {};
+  for (const [name, q] of Object.entries(questions)) {
+    const o = output[name];
+    if (!o) continue;
+    const p = LEVEL_P[o.level] ?? LEVEL_P.low;
+    let a: Answer;
+    if (q.type === 'noul') a = { noul: o.value === true ? p : 1 - p };
+    else if (q.type === 'choice') {
+      const opts = Object.keys(q.criteria);
+      const rest = opts.length > 1 ? (1 - p) / (opts.length - 1) : 0;
+      a = {
+        choice: String(o.value),
+        probabilities: Object.fromEntries(opts.map((k) => [k, k === o.value ? p : rest])),
+      };
+    } else {
+      const n = q.criteria.length;
+      const v = Number(o.value);
+      const rest = n > 1 ? (1 - p) / (n - 1) : 0;
+      a = { score: v, probabilities: q.criteria.map((_, i) => (i === v ? p : rest)) };
+    }
+    out[name] = a;
+  }
+  return out;
+}

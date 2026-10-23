@@ -29,15 +29,33 @@ importers:
 
   apps/orchestrator:
     dependencies:
+      '@factory/checks':
+        specifier: workspace:^
+        version: link:../../packages/checks
       '@factory/contracts':
         specifier: workspace:^
         version: link:../../packages/contracts
       '@factory/db':
         specifier: workspace:^
         version: link:../../packages/db
+      '@factory/engine':
+        specifier: workspace:^
+        version: link:../../packages/engine
+      '@factory/fake-harness':
+        specifier: workspace:^
+        version: link:../../tools/fake-harness
       '@factory/harness':
         specifier: workspace:^
         version: link:../../packages/harness
+      '@factory/registry':
+        specifier: workspace:^
+        version: link:../../packages/registry
+      '@factory/trackers':
+        specifier: workspace:^
+        version: link:../../packages/trackers
+      '@factory/workspace':
+        specifier: workspace:^
+        version: link:../../packages/workspace
       fastify:
         specifier: '5'
         version: 5.12.7

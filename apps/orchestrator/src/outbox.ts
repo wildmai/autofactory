@@ -1,0 +1,254 @@
+import { createHash } from 'node:crypto';
+import {
+  type Db,
+  type DbOrTx,
+  and,
+  appendEvent,
+  asc,
+  eq,
+  inArray,
+  newId,
+  outbox,
+  sql,
+  trackerLinks,
+} from '@factory/db';
+import {
+  type LinkRef,
+  type OutboxOp,
+  type Provider,
+  type TrackerClient,
+  TrackerHttpError,
+} from '@factory/trackers';
+import type { Logger } from './logger';
+
+export type OutboxLink = { entityType: string; entityId: string };
+export type OutboxPayload = { op: OutboxOp; link?: OutboxLink };
+
+export const MAX_ATTEMPTS = 8;
+const OPS_WITH_EXISTING = new Set(['comment.upsert', 'issue.create', 'milestone.upsert', 'pr.upsert']);
+
+export const hash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16);
+/** Placeholder for a string field; the sender replaces it once the entity exists. */
+export const linkText = (entityType: string, entityId: string, field: LinkRef['field'] = 'url'): string =>
+  `{{link:${entityType}:${entityId}:${field}}}`;
+export const linkRef = (
+  entityType: string,
+  entityId: string,
+  field: LinkRef['field'] = 'external_id',
+): LinkRef => ({ $link: { entityType, entityId }, field });
+
+/** Every tracker write is an outbox row with an idempotency key (section 7.4); duplicates are dropped. */
+export async function enqueueOutbox(
+  db: DbOrTx,
+  row: { projectId: string; provider: Provider; op: OutboxOp; idempotencyKey: string; link?: OutboxLink },
+): Promise<void> {
+  const payload: OutboxPayload = row.link ? { op: row.op, link: row.link } : { op: row.op };
+  await db
+    .insert(outbox)
+    .values({
+      id: newId(),
+      projectId: row.projectId,
+      provider: row.provider,
+      op: row.op.op,
+      payload,
+      idempotencyKey: row.idempotencyKey,
+    })
+    .onConflictDoNothing();
+}
+
+export type TrackerResolver = (projectId: string, provider: Provider) => Promise<TrackerClient | null>;
+
+class Unresolved extends Error {}
+
+async function resolveRefs(db: Db, projectId: string, provider: Provider, op: OutboxOp): Promise<OutboxOp> {
+  const resolveOne = async (v: unknown): Promise<unknown> => {
+    if (!v || typeof v !== 'object' || !('$link' in v)) return v;
+    const ref = v as LinkRef;
+    const [l] = await db
+      .select()
+      .from(trackerLinks)
+      .where(
+        and(
+          eq(trackerLinks.projectId, projectId),
+          eq(trackerLinks.provider, provider),
+          eq(trackerLinks.entityType, ref.$link.entityType),
+          eq(trackerLinks.entityId, ref.$link.entityId),
+        ),
+      );
+    if (!l) throw new Unresolved(`${ref.$link.entityType}:${ref.$link.entityId} not yet created`);
+    const field = ref.field ?? 'external_id';
+    return field === 'external_number'
+      ? (l.externalNumber ?? l.externalId)
+      : field === 'url'
+        ? (l.url ?? '')
+        : l.externalId;
+  };
+  // String fields may embed {{link:<entityType>:<entityId>:<field>}}, e.g. a PR URL inside a comment body.
+  const resolveText = async (v: unknown): Promise<unknown> => {
+    if (typeof v !== 'string' || !v.includes('{{link:')) return resolveOne(v);
+    let text = v;
+    for (const m of v.matchAll(/\{\{link:([a-z_]+):([0-9a-f-]{36}):(external_id|external_number|url)\}\}/g)) {
+      const value = await resolveOne(linkRef(m[1]!, m[2]!, m[3] as LinkRef['field']));
+      text = text.replace(m[0], String(value));
+    }
+    return text;
+  };
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(op))
+    out[k] = Array.isArray(v) ? await Promise.all(v.map(resolveOne)) : await resolveText(v);
+  return out as OutboxOp;
+}
+
+/**
+ * Continuous outbox sender. Strict FIFO per (project, provider), at most one write per second per
+ * target, exponential backoff that honors Retry-After, and `dead` after 8 attempts.
+ */
+export class OutboxSender {
+  private readonly lastSent = new Map<string, number>();
+  private running = false;
+
+  constructor(
+    private readonly db: Db,
+    private readonly trackers: TrackerResolver,
+    private readonly logger: Logger,
+    private readonly opts: { minIntervalMs?: number; now?: () => number } = {},
+  ) {}
+
+  /** One pass: sends at most one due row per target. Returns how many rows it sent. */
+  async pass(): Promise<number> {
+    if (this.running) return 0;
+    this.running = true;
+    try {
+      const heads = await this.db.execute<{ id: string }>(sql`
+        select distinct on (project_id, provider) id from outbox
+        where status in ('pending', 'failed')
+        order by project_id, provider, created_at, id`);
+      let sent = 0;
+      for (const { id } of heads.rows) if (await this.sendOne(id)) sent++;
+      return sent;
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async sendOne(id: string): Promise<boolean> {
+    const now = this.opts.now?.() ?? Date.now();
+    const [row] = await this.db.select().from(outbox).where(eq(outbox.id, id));
+    if (!row || row.nextAttemptAt.getTime() > now) return false;
+    const target = `${row.projectId}:${row.provider}`;
+    if (now - (this.lastSent.get(target) ?? 0) < (this.opts.minIntervalMs ?? 1000)) return false;
+    this.lastSent.set(target, now);
+
+    const payload = row.payload as OutboxPayload;
+    const log = this.logger.child({ project: row.projectId, outbox: row.id, op: row.op });
+    try {
+      const client = await this.trackers(row.projectId, row.provider);
+      if (!client) throw new Unresolved(`no ${row.provider} binding`);
+      let op = await resolveRefs(this.db, row.projectId, row.provider, payload.op);
+      if (payload.link && OPS_WITH_EXISTING.has(op.op)) {
+        const [l] = await this.db
+          .select()
+          .from(trackerLinks)
+          .where(
+            and(
+              eq(trackerLinks.provider, row.provider),
+              eq(trackerLinks.entityType, payload.link.entityType),
+              eq(trackerLinks.entityId, payload.link.entityId),
+            ),
+          );
+        if (l) op = { ...op, existing: l.externalId } as OutboxOp;
+      }
+      const result = await client.apply(op);
+      await this.db.transaction(async (tx) => {
+        await tx
+          .update(outbox)
+          .set({ status: 'sent', attempts: row.attempts + 1, lastError: null })
+          .where(eq(outbox.id, row.id));
+        if (payload.link && result.externalId) {
+          const values = {
+            externalId: result.externalId,
+            externalNumber: result.number ?? null,
+            url: result.url ?? null,
+            lastSyncedHash: hash(JSON.stringify(op)),
+            lastSyncedAt: new Date(),
+          };
+          await tx
+            .insert(trackerLinks)
+            .values({
+              id: newId(),
+              projectId: row.projectId,
+              provider: row.provider,
+              entityType: payload.link.entityType,
+              entityId: payload.link.entityId,
+              ...values,
+            })
+            .onConflictDoUpdate({
+              target: [trackerLinks.provider, trackerLinks.entityType, trackerLinks.entityId],
+              set: {
+                ...values,
+                url: result.url ?? sql`${trackerLinks.url}`,
+                externalNumber: result.number ?? sql`${trackerLinks.externalNumber}`,
+              },
+            });
+        }
+      });
+      log.debug({ result }, 'outbox sent');
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof Unresolved) {
+        // A dependency is not created yet: wait without spending an attempt.
+        await this.db
+          .update(outbox)
+          .set({ nextAttemptAt: new Date(now + 2_000), lastError: message })
+          .where(eq(outbox.id, row.id));
+        return false;
+      }
+      const attempts = row.attempts + 1;
+      const retryAfter =
+        err instanceof TrackerHttpError && err.retryAfterSeconds ? err.retryAfterSeconds * 1000 : 0;
+      const backoff = Math.max(retryAfter, Math.min(2 ** attempts * 1000, 10 * 60_000));
+      const dead = attempts >= MAX_ATTEMPTS;
+      await this.db
+        .update(outbox)
+        .set({
+          status: dead ? 'dead' : 'failed',
+          attempts,
+          lastError: message.slice(0, 2000),
+          nextAttemptAt: new Date(now + backoff),
+        })
+        .where(eq(outbox.id, row.id));
+      log.warn({ err: message, attempts, dead }, 'outbox send failed');
+      if (dead) {
+        await appendEvent(this.db, {
+          projectId: row.projectId,
+          type: 'outbox.failed',
+          data: { outbox_id: row.id, op: row.op, error: message.slice(0, 500) },
+        });
+        await appendEvent(this.db, {
+          projectId: row.projectId,
+          type: 'attention.changed',
+          data: {
+            open: true,
+            reason: `Tracker write ${row.op} failed ${attempts} times: ${message.slice(0, 200)}`,
+            outbox_id: row.id,
+          },
+        });
+      }
+      return false;
+    }
+  }
+
+  async pending(projectId?: string): Promise<number> {
+    const rows = await this.db
+      .select({ id: outbox.id })
+      .from(outbox)
+      .where(
+        projectId
+          ? and(eq(outbox.projectId, projectId), inArray(outbox.status, ['pending', 'failed']))
+          : inArray(outbox.status, ['pending', 'failed']),
+      )
+      .orderBy(asc(outbox.createdAt));
+    return rows.length;
+  }
+}

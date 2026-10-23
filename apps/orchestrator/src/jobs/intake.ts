@@ -1,4 +1,4 @@
-import { type Plan, validate } from '@factory/contracts';
+import { type Plan, type WorkReport, getSchema, validate } from '@factory/contracts';
 import {
   events,
   and,
@@ -13,15 +13,20 @@ import {
   roles,
   workItems,
 } from '@factory/db';
-import { validatePlan } from '@factory/engine';
+import { capBriefing, validatePlan } from '@factory/engine';
 import { parseRoleSpec } from '@factory/registry';
 import {
   GithubClient,
   type NormalizedComment,
   type NormalizedIssue,
+  type Provider,
   evaluateTrigger,
+  marker,
 } from '@factory/trackers';
 import { type AppContext, type BindingRow, type configOf, loadProject } from '../context';
+import { enqueueOutbox } from '../outbox';
+import { runRole } from '../strategies/role-run';
+import { issueSection } from '../strategies/supervisor';
 
 /** Payload stored in inbound_events by the reconcile poll; webhooks store the provider's raw body. */
 export type PolledPayload = {
@@ -419,7 +424,54 @@ async function planErrors(
   });
 }
 
+/**
+ * needs_info (section 6.1): a read-only analyst `clarify` run turns the issue into at most five questions,
+ * posted as one comment. A human reply moves the item back to triage.
+ */
 export async function analystJob(ctx: AppContext, data: { workItemId: string }): Promise<void> {
-  // M2: the analyst `clarify` run posts its questions. Until then the questions comment asks for detail.
-  ctx.logger.info({ work_item: data.workItemId }, 'analyst clarify requested');
+  const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
+  if (!item || item.state !== 'needs_info') return;
+  const { project } = await loadProject(ctx.db, item.projectId);
+  const prompt = capBriefing([
+    { name: 'header', full: `# Analyst briefing\n\nMode: clarify\nWork item: ${item.externalKey}` },
+    {
+      name: 'task',
+      full: [
+        '## Task',
+        '',
+        'The issue below is not ready for work. Do not change any files.',
+        'Put at most five short, specific questions in `open_questions`: the answers must let someone write',
+        'testable acceptance criteria. Use `summary` for one sentence on what is unclear, and set status to done.',
+      ].join('\n'),
+    },
+    await issueSection(ctx, project, item),
+  ]);
+  const r = await runRole(ctx, {
+    project,
+    item,
+    roleId: 'analyst',
+    kind: 'worker',
+    schema: getSchema('work_report'),
+    prompt,
+    label: 'clarify',
+  });
+  const report = r.output as WorkReport | null;
+  const questions = (report?.open_questions ?? []).slice(0, 5);
+  const body = [
+    marker('status', { item: item.externalKey, step: 'clarify' }),
+    `**Factory needs more detail on ${item.externalKey}.** ${report?.summary ?? ''}`.trim(),
+    '',
+    ...(questions.length
+      ? questions.map((q, i) => `${i + 1}. ${q}`)
+      : ['Please describe the expected behavior and how to tell it works.']),
+    '',
+    'Reply on this issue and the factory will triage it again.',
+  ].join('\n');
+  await enqueueOutbox(ctx.db, {
+    projectId: project.id,
+    provider: item.provider as Provider,
+    op: { op: 'comment.upsert', issue: item.externalId, body },
+    idempotencyKey: `${item.id}:comment:clarify:${item.updatedAt.getTime()}`,
+  });
+  ctx.notify();
 }

@@ -1,0 +1,134 @@
+import { appendEvent, eq, newId, runs } from '@factory/db';
+import type { WorkItemRow } from '@factory/engine';
+import { throttleEvents } from '@factory/harness';
+import { currentRoleVersion, loadSkills, resolveRole } from '@factory/registry';
+import { type AppContext, type ProjectRow, configOf } from '../context';
+import { agentEnv } from '../jobs/work';
+import { refreshSpent } from '../spend';
+
+export type RoleRunResult = {
+  output: unknown | null;
+  ok: boolean;
+  runId: string;
+  costUsd: number;
+  error: string | null;
+};
+
+/**
+ * Runs a role once outside a task: supervisor modes, the Jev fallback and analyst clarify runs. The run is
+ * read-only (control roles always are) in the project's clone, recorded in `runs` and counted in spend.
+ */
+export async function runRole(
+  ctx: AppContext,
+  a: {
+    project: ProjectRow;
+    item: WorkItemRow | null;
+    roleId: string;
+    kind: 'supervisor' | 'jev_fallback' | 'worker';
+    schema: object;
+    prompt: string;
+    label: string;
+  },
+): Promise<RoleRunResult> {
+  const config = configOf(a.project);
+  const row = await currentRoleVersion(ctx.db, a.roleId);
+  if (!row) throw new Error(`role ${a.roleId} has no published version`);
+  const ws = await ctx.workspace(a.project);
+  await ws.ensureRepo();
+  const role = resolveRole(row, {
+    skills: loadSkills(ctx.registry.configDir, ws.repoDir),
+    mcp: ctx.registry.mcp,
+    defaultModel: (h) => config.harnesses[h].model,
+  });
+  // Outside a worktree nothing may change: force the read-only shape for every role run here.
+  const readOnly = {
+    ...role,
+    group: 'control' as const,
+    permissions: { claude: { permission_mode: 'plan' as const }, codex: { sandbox: 'read-only' as const } },
+  };
+  if (!a.item) throw new Error('role runs need a work item');
+  const runId = newId();
+  await ctx.db.insert(runs).values({
+    id: runId,
+    workItemId: a.item.id,
+    kind: a.kind,
+    roleId: role.id,
+    roleVersion: role.version,
+    harness: role.harness,
+    harnessVersion: ctx.harnessVersions[role.harness] ?? 'unknown',
+    argv: [],
+    status: 'running',
+    startedAt: new Date(),
+  });
+  await appendEvent(ctx.db, {
+    projectId: a.project.id,
+    workItemId: a.item.id,
+    runId,
+    type: 'run.started',
+    data: { role: role.id, kind: a.kind, label: a.label },
+  });
+  const controller = ctx.runs.register(runId, a.item.id, null);
+  const publish = throttleEvents((e) => {
+    void appendEvent(ctx.db, {
+      projectId: a.project.id,
+      workItemId: a.item!.id,
+      runId,
+      type: 'run.log',
+      data: e,
+    }).then(() => ctx.notify());
+  });
+  try {
+    const r = await ctx.harnesses[role.harness].run(
+      {
+        runId,
+        cwd: ws.repoDir,
+        role: readOnly,
+        prompt: a.prompt,
+        outputSchema: a.schema,
+        timeoutMs: role.budget.max_minutes * 60_000,
+        maxTurns: role.budget.max_turns,
+        env: agentEnv(ctx),
+      },
+      publish,
+      controller.signal,
+    );
+    await ctx.db
+      .update(runs)
+      .set({
+        status: r.error === 'cancelled' ? 'cancelled' : r.status,
+        exitCode: r.exitCode,
+        sessionId: r.sessionId,
+        endedAt: new Date(),
+        usage: {
+          input_tokens: r.usage.inputTokens,
+          output_tokens: r.usage.outputTokens,
+          cost_usd: r.usage.costUsd,
+          cost_source: r.usage.costSource,
+        },
+        transcriptPath: r.transcriptPath,
+        argv: r.argv,
+        output: r.output as object | null,
+        outputValid: r.status === 'succeeded',
+        error: r.error ?? (r.validationErrors.length ? r.validationErrors.join('; ') : null),
+      })
+      .where(eq(runs.id, runId));
+    await refreshSpent(ctx.db, a.item.id);
+    await appendEvent(ctx.db, {
+      projectId: a.project.id,
+      workItemId: a.item.id,
+      runId,
+      type: 'run.finished',
+      data: { status: r.status, cost_usd: r.usage.costUsd, label: a.label },
+    });
+    ctx.notify();
+    return {
+      output: r.status === 'succeeded' ? r.output : null,
+      ok: r.status === 'succeeded',
+      runId,
+      costUsd: r.usage.costUsd,
+      error: r.error,
+    };
+  } finally {
+    ctx.runs.release(runId);
+  }
+}

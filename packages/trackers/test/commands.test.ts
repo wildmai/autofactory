@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest';
+import { parseCommands } from '../src/commands';
+
+describe('parseCommands', () => {
+  it('reads every /factory line with its arguments', () => {
+    const body = 'Thanks!\n/factory type bug\n/factory replan split the API task\n /factory budget $25';
+    expect(parseCommands(body)).toEqual([
+      { ok: true, command: 'type', args: ['bug'] },
+      { ok: true, command: 'replan', args: ['split the API task'] },
+      { ok: true, command: 'budget', args: ['25'] },
+    ]);
+  });
+
+  it('rejects unknown commands and bad arguments with a reason', () => {
+    const [a, b, c] = parseCommands('/factory deploy\n/factory type nonsense\n/factory budget -3');
+    expect(a).toMatchObject({ ok: false, command: 'deploy' });
+    expect(b).toMatchObject({ ok: false, command: 'type' });
+    expect(c).toMatchObject({ ok: false, command: 'budget' });
+  });
+
+  it('ignores mentions mid-line and lines inside code fences', () => {
+    expect(parseCommands('please run /factory stop\n```\n/factory stop\n```\n/factorystop')).toEqual([]);
+  });
+
+  it('normalizes case', () => {
+    expect(parseCommands('/factory APPROVE')).toEqual([{ ok: true, command: 'approve', args: [] }]);
+  });
+});

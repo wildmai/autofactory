@@ -8,6 +8,7 @@ import { FakeTracker } from '@factory/trackers';
 import { pino } from 'pino';
 import { type App, type AppOverrides, createApp } from './app';
 import { loadEnv } from './env';
+import { createSkeletonJudgments, skeletonSupervisor } from './strategies/skeleton';
 
 export const ADMIN_TOKEN = 'test-admin-token';
 const REPO_ROOT = join(import.meta.dirname, '../../..');
@@ -19,7 +20,13 @@ export type TestApp = App & {
 };
 
 export async function createTestApp(
-  o: AppOverrides & { tracker?: FakeTracker; home?: string; reset?: boolean; port?: number } = {},
+  o: AppOverrides & {
+    tracker?: FakeTracker;
+    home?: string;
+    reset?: boolean;
+    port?: number;
+    env?: Record<string, string>;
+  } = {},
 ): Promise<TestApp> {
   if (o.reset !== false) await (await resetTestDb()).close();
   const home = o.home ?? mkdtempSync(join(tmpdir(), 'factory-home-'));
@@ -31,6 +38,7 @@ export async function createTestApp(
     FACTORY_BIND: `127.0.0.1:${o.port ?? 0}`,
     FACTORY_FAKE_HARNESS: FAKE_HARNESS_DIR,
     LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent',
+    ...o.env,
   });
   const tracker = o.tracker ?? new FakeTracker();
   tracker.writers.add('alice');
@@ -72,3 +80,9 @@ export async function waitFor<T>(
   }
   throw new Error(`timed out waiting for ${opts.what ?? 'condition'}${last ? `: ${String(last)}` : ''}`);
 }
+
+/** Overrides for tests that do not exercise judgments or supervisor runs (the M1 skeleton strategies). */
+export const skeleton: Pick<AppOverrides, 'judgments' | 'supervisor'> = {
+  judgments: (ctx) => createSkeletonJudgments(ctx.db),
+  supervisor: () => skeletonSupervisor,
+};

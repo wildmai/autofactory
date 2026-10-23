@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadEnv } from '../src/env';
 import { parseMode } from '../src/main';
-import { ADMIN_TOKEN, type TestApp, createTestApp } from '../src/testing';
+import { ADMIN_TOKEN, type TestApp, createTestApp, skeleton } from '../src/testing';
 
 let app: TestApp;
 beforeAll(async () => {
-  app = await createTestApp();
+  app = await createTestApp(skeleton);
   await app.start('api');
 });
 afterAll(async () => {

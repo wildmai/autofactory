@@ -20,6 +20,7 @@ import { type FactoryConfig, loadMcpServers, loadPlaybooks, loadSkills, seedRole
 import { GithubClient, type TrackerClient, ghExec } from '@factory/trackers';
 import { WorkspaceManager } from '@factory/workspace';
 import type { FastifyInstance } from 'fastify';
+import { handleTrackerComment } from './commands';
 import {
   type AppContext,
   type BindingRow,
@@ -38,7 +39,8 @@ import { type JobQueue, PgBossQueue } from './jobs/queue';
 import { actJob, checksJob, harnessJob } from './jobs/work';
 import { type Logger, createLogger } from './logger';
 import { OutboxSender } from './outbox';
-import { createSkeletonJudgments, skeletonSupervisor } from './strategies/skeleton';
+import { createJevJudgments, jevClientFor } from './strategies/jev';
+import { createAgentSupervisor } from './strategies/supervisor';
 
 export type Mode = 'all' | 'api' | 'worker';
 
@@ -168,17 +170,17 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       const pinned = config.harnesses[h].pinned_version;
       return !pinned || pinned === v || config.harnesses.allow_unpinned;
     },
-    async handleComment(workItemId, comment) {
-      if (comment.authorIsBot) return;
-      await ctx.engine.workItem(workItemId, { type: 'comment.added', authorIsBot: false });
-    },
+    handleComment: (workItemId, comment, tracker) => handleTrackerComment(ctx, workItemId, comment, tracker),
     notify() {
       for (const l of listeners) l();
     },
   };
   ctx.engine = new Engine(database.pool, new FactorySink(ctx), logger);
-  ctx.judgments = o.judgments ? o.judgments(ctx) : createSkeletonJudgments(database.db);
-  ctx.supervisor = o.supervisor ? o.supervisor(ctx) : skeletonSupervisor;
+  // Section 10: Jev when a key (or the fake) is configured; with no client, judgments fall back to the supervisor.
+  ctx.judgments = o.judgments
+    ? o.judgments(ctx)
+    : createJevJudgments(ctx, { client: (project) => jevClientFor(ctx, project) });
+  ctx.supervisor = o.supervisor ? o.supervisor(ctx) : createAgentSupervisor(ctx);
 
   let server: FastifyInstance | null = null;
   const timers: NodeJS.Timeout[] = [];
@@ -294,6 +296,9 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     async start(mode: Mode) {
       await migrateUp(database.db);
       await seedRoles(database.db, configDir);
+      // Section 10.4: the Jev key is read from the environment once and kept encrypted from then on.
+      if (env.JEV_API_KEY && (await secrets.get('jev-api-key')) !== env.JEV_API_KEY)
+        await secrets.put('jev-api-key', env.JEV_API_KEY);
       await queue.start();
       for (const h of ['claude_code', 'codex'] as const) {
         ctx.harnessVersions[h] = await harnesses[h].version().catch(() => undefined);

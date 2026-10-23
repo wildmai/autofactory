@@ -25,6 +25,7 @@
     "@factory/contracts": "workspace:^",
     "@factory/db": "workspace:^",
     "@factory/fake-harness": "workspace:^",
+    "@factory/fake-jev": "workspace:^",
     "@factory/orchestrator": "workspace:^",
     "@factory/trackers": "workspace:^",
     "@factory/workspace": "workspace:^",

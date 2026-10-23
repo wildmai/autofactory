@@ -148,6 +148,14 @@ describe('work item transitions (section 6.1)', () => {
       ['comment:approval', 'attention', 'status.sync'],
     ],
     [
+      'accepting + answer.posted (question)',
+      w('accepting'),
+      { type: 'answer.posted' },
+      'done',
+      ['attention.clear', 'subissues.close', 'status.sync'],
+    ],
+    ['in_progress + answer.posted', w('in_progress'), { type: 'answer.posted' }, null],
+    [
       'awaiting_approval + approve',
       w('awaiting_approval'),
       { type: 'command.approve', hasWriteAccess: true },

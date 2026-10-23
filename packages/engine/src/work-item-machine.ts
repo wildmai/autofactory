@@ -83,6 +83,7 @@ export type WorkItemEvent =
   | { type: 'task.replan_requested'; reason: string }
   | { type: 'task.escalated'; reason: string }
   | { type: 'pr.ready' }
+  | { type: 'answer.posted' }
   | { type: 'integration.failed'; reason: string }
   | { type: 'pr.merged'; hasWriteAccess: boolean }
   | { type: 'budget.exceeded'; reason: string };
@@ -333,6 +334,13 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
             comment('escalation', event.reason),
             { type: 'status.sync' },
           ],
+        };
+      }
+      // Question playbook (section 9.3, docs/decisions/0005): the analyst's answer is the deliverable, no PR.
+      if (event.type === 'answer.posted') {
+        return {
+          next: 'done',
+          effects: [{ type: 'attention.clear' }, { type: 'subissues.close' }, { type: 'status.sync' }],
         };
       }
       if (event.type === 'pr.ready') {

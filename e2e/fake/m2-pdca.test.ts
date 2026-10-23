@@ -1,0 +1,433 @@
+// M2 acceptance (section 17), fake mode: Jev judgments (fake Jev), supervisor runs and worker runs through the
+// fake harness, Act rules R1–R13. Scenarios: accept on cycle 1, rework then accept, wrong plan then replan,
+// low confidence then human, budget exceeded.
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { FakeScenario } from '@factory/fake-harness';
+import { type FakeJev, type FakeJevRule, choice, startFakeJev } from '@factory/fake-jev';
+import { type TestApp, createTestApp, waitFor } from '@factory/orchestrator/testing';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  greetFiles,
+  remoteFile,
+  report,
+  sampleRepo,
+  setupProject,
+  useScenario,
+  workItemState,
+} from './helpers';
+
+const scratch = mkdtempSync(join(tmpdir(), 'e2e-m2-'));
+let app: TestApp | null = null;
+let jev: FakeJev | null = null;
+afterEach(async () => {
+  await app?.stop();
+  await jev?.close();
+  app = null;
+  jev = null;
+});
+
+const KINDS = ['feature', 'bug', 'idea', 'refactor', 'docs', 'ops', 'question', 'out_of_scope'];
+const CLASSES = ['implementation_bug', 'wrong_plan', 'missing_info', 'flaky_environment', 'out_of_scope'];
+const ac = (text: string) => [{ id: 'AC1', text, verify: 'test' as const }];
+
+type PlanTask = { key: string; role: string; depends_on: string[]; allowed_paths: string[]; title: string };
+function plan(tasks: PlanTask[]) {
+  return {
+    summary: 'Add greet() with tests and a review',
+    assumptions: [],
+    risks: [],
+    needs_human_approval: false,
+    tasks: tasks.map((t) => ({
+      ...t,
+      harness: null,
+      goal: t.title,
+      acceptance: ac(t.title),
+      estimate_minutes: 20,
+    })),
+  };
+}
+
+/** Feature plan: backend → tester → reviewer (the reviewer runs on Codex, its role default). */
+const featurePlan = (suffix = '') =>
+  plan([
+    {
+      key: `be${suffix}`,
+      role: 'backend',
+      title: 'Implement greet()',
+      depends_on: [],
+      allowed_paths: ['src/**', 'tests/**'],
+    },
+    {
+      key: `qa${suffix}`,
+      role: 'tester',
+      title: 'Test greet() edge cases',
+      depends_on: [`be${suffix}`],
+      allowed_paths: ['tests/**'],
+    },
+    {
+      key: `rv${suffix}`,
+      role: 'reviewer',
+      title: 'Review the change',
+      depends_on: [`be${suffix}`, `qa${suffix}`],
+      allowed_paths: [],
+    },
+  ]);
+
+const edgeTest = {
+  'tests/greet-edge.test.js':
+    "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { greet } from '../src/greet.js';\ntest('empty name', () => assert.equal(greet(''), 'Hello, !'));\n",
+};
+const brokenGreet = {
+  ...greetFiles,
+  'src/greet.js': 'export const greet = (name) => `Hi ${name}`;\n',
+};
+const approve = { verdict: 'approve', summary: 'Small, tested change.', findings: [] };
+
+const turns = {
+  plan: (p: object, times = 1) => ({ when: { prompt_includes: 'Mode: plan' }, times, report: p }),
+  replan: (p: object) => ({ when: { prompt_includes: 'Mode: replan' }, report: p }),
+  task: (
+    key: string,
+    files: Record<string, string>,
+    over: Record<string, unknown> = {},
+    extra: object = {},
+  ) => ({
+    when: { prompt_includes: `# Task ${key}:` },
+    files,
+    report: report({ files_changed: Object.keys(files), ...over }),
+    ...extra,
+  }),
+  review: (key: string) => ({ when: { prompt_includes: `# Task ${key}:` }, report: approve }),
+};
+
+async function start(rules: FakeJevRule[], scenario: FakeScenario, over: Record<string, unknown> = {}) {
+  // Scenario rules first: the fake answers with the first rule that matches.
+  jev = await startFakeJev({
+    rules: [...rules, { checkpoint: 'intake.triage', answers: { high_risk: { noul: 0.05 } } }],
+  });
+  useScenario(scratch, scenario);
+  const remote = sampleRepo();
+  app = await createTestApp({ env: { FACTORY_FAKE_JEV_URL: jev.url } });
+  await app.start('all');
+  const { projectId, bindingId } = await setupProject(app, remote, over);
+  return { remote, projectId, bindingId };
+}
+
+async function openIssue(bindingId: string, title = 'Add a greet function') {
+  const issue = app!.tracker.openIssue({
+    title,
+    body: 'greet(name) returns "Hello, <name>!". A test proves it.',
+    labels: ['factory'],
+    author: 'alice',
+  });
+  await app!.request('POST', `/api/bindings/${bindingId}/reconcile`);
+  return issue;
+}
+
+type Detail = {
+  item: { id: string; state: string; kind: string | null };
+  tasks: Array<{ key: string; state: string; cycle: number }>;
+  decisions: Array<{ ruleId: string | null; action: string; decidedBy: string }>;
+  judgments: Array<{ checkpoint: string; source: string }>;
+  runs: Array<{ kind: string; roleId: string; status: string; harness: string }>;
+  plan: { version: number } | null;
+};
+
+async function detail(projectId: string, key: string): Promise<Detail> {
+  const items = (await app!.request('GET', `/api/projects/${projectId}/work-items`)).json as Array<{
+    id: string;
+    externalKey: string;
+  }>;
+  const id = items.find((i) => i.externalKey === key)!.id;
+  return (await app!.request('GET', `/api/work-items/${id}`)).json as Detail;
+}
+
+const reach = (projectId: string, key: string, state: string, timeoutMs = 120_000) =>
+  waitFor(async () => (await workItemState(app!, projectId, key)) === state, { what: state, timeoutMs });
+
+describe('M2 triage, supervisor and PDCA (fake)', () => {
+  it('accepts every task on cycle 1 and opens a ready PR', async () => {
+    const { remote, projectId, bindingId } = await start([], {
+      turns: [
+        turns.plan(featurePlan()),
+        turns.task('be', greetFiles),
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    });
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
+
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.item.kind).toBe('feature');
+    expect(d.tasks.map((t) => [t.key, t.state, t.cycle])).toEqual([
+      ['be', 'accepted', 1],
+      ['qa', 'accepted', 1],
+      ['rv', 'accepted', 1],
+    ]);
+    expect(d.decisions.every((x) => x.ruleId === 'R5' && x.action === 'accept')).toBe(true);
+    // Triage and acceptance went through Jev; the plan came from a supervisor run.
+    expect(d.judgments.some((j) => j.checkpoint === 'intake.triage' && j.source === 'jev')).toBe(true);
+    expect(d.judgments.filter((j) => j.checkpoint === 'check.acceptance').length).toBeGreaterThanOrEqual(6);
+    expect(d.runs.some((r) => r.kind === 'supervisor' && r.status === 'succeeded')).toBe(true);
+    expect(d.runs.find((r) => r.roleId === 'reviewer')?.harness).toBe('codex');
+    expect(jev!.requests.some((r) => r.checkpoint === 'intake.triage')).toBe(true);
+
+    expect(remoteFile(remote, 'factory/gh-1', 'tests/greet-edge.test.js')).toContain('empty name');
+    await waitFor(async () => app!.tracker.prs.size === 1 && ![...app!.tracker.prs.values()][0]!.draft, {
+      what: 'ready PR',
+    });
+  });
+
+  it('reworks a failing cycle with the check output, then accepts', async () => {
+    const { projectId, bindingId } = await start([], {
+      turns: [
+        turns.plan(featurePlan()),
+        turns.task('be', brokenGreet),
+        turns.task('be', greetFiles),
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    });
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
+
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.tasks.find((t) => t.key === 'be')).toMatchObject({ state: 'accepted', cycle: 2 });
+    expect(d.decisions.map((x) => x.ruleId)).toEqual(['R9', 'R5', 'R5', 'R5']);
+    expect(d.judgments.some((j) => j.checkpoint === 'act.failure_class')).toBe(true);
+  });
+
+  it('replans when the failure class says the plan is wrong', async () => {
+    const { projectId, bindingId } = await start(
+      [{ checkpoint: 'act.failure_class', answers: { class: choice(CLASSES, 'wrong_plan', 0.9) } }],
+      {
+        turns: [
+          turns.plan(featurePlan()),
+          turns.replan(featurePlan('2')),
+          turns.task('be', brokenGreet),
+          turns.task('be2', greetFiles),
+          turns.task('qa2', edgeTest),
+          turns.review('rv2'),
+        ],
+      },
+    );
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
+
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.plan?.version).toBe(2);
+    expect(d.tasks.map((t) => [t.key, t.state])).toEqual([
+      ['be2', 'accepted'],
+      ['qa2', 'accepted'],
+      ['rv2', 'accepted'],
+    ]);
+    expect(d.decisions[0]).toMatchObject({ ruleId: 'R10', action: 'replan' });
+    expect(d.runs.filter((r) => r.kind === 'supervisor').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('asks a person when triage confidence is low, and continues after /factory type', async () => {
+    const { projectId, bindingId } = await start(
+      [
+        {
+          checkpoint: 'intake.triage',
+          times: 1,
+          answers: { kind: choice(KINDS, 'feature', 0.3), high_risk: { noul: 0.05 } },
+        },
+      ],
+      {
+        turns: [
+          turns.plan(
+            plan([
+              {
+                key: 'qa',
+                role: 'tester',
+                title: 'Reproduce with a failing test',
+                depends_on: [],
+                allowed_paths: ['tests/**'],
+              },
+              {
+                key: 'be',
+                role: 'backend',
+                title: 'Fix greet()',
+                depends_on: ['qa'],
+                allowed_paths: ['src/**', 'tests/**'],
+              },
+              {
+                key: 'rv',
+                role: 'reviewer',
+                title: 'Review the fix',
+                depends_on: ['qa', 'be'],
+                allowed_paths: [],
+              },
+            ]),
+          ),
+          turns.task('qa', edgeTest, {}, { sleep_ms: 1500 }),
+        ],
+      },
+    );
+    const issue = await openIssue(bindingId, 'greet is wrong');
+    await reach(projectId, issue.externalKey, 'awaiting_human');
+    await waitFor(
+      async () => app!.tracker.commentsOn(issue.externalId).some((c) => c.body.includes('/factory type')),
+      { what: 'ask-type comment' },
+    );
+
+    // A person without write access is refused; a writer's command is applied and acknowledged.
+    app!.tracker.comment(issue.externalId, '/factory type bug', 'mallory');
+    app!.tracker.comment(issue.externalId, 'It is a bug.\n/factory type bug', 'alice');
+    await app!.request('POST', `/api/bindings/${bindingId}/reconcile`);
+    await waitFor(
+      async () =>
+        ['in_progress', 'planning'].includes((await workItemState(app!, projectId, issue.externalKey)) ?? ''),
+      {
+        what: 'planning after /factory type',
+      },
+    );
+    await waitFor(
+      async () => {
+        const bodies = app!.tracker.commentsOn(issue.externalId).map((c) => c.body);
+        return (
+          bodies.some((b) => b.includes('ran `/factory type bug` for @alice')) &&
+          bodies.some((b) => b.includes('did not run `/factory type bug`'))
+        );
+      },
+      { what: 'command acknowledgements' },
+    );
+    await reach(projectId, issue.externalKey, 'in_progress');
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.item.kind).toBe('bug');
+
+    // The console sends the same commands: stop cancels the item and its runs.
+    const stop = await app!.request('POST', `/api/work-items/${d.item.id}/commands`, { command: 'stop' });
+    expect(stop.status).toBe(200);
+    await reach(projectId, issue.externalKey, 'cancelled');
+    const again = await app!.request('POST', `/api/work-items/${d.item.id}/commands`, { command: 'resume' });
+    expect(again.status).toBe(409);
+  });
+
+  it('lets the supervisor triage the middle band, then answers a question without a PR', async () => {
+    const { projectId, bindingId } = await start(
+      [
+        {
+          checkpoint: 'intake.triage',
+          answers: { kind: choice(KINDS, 'feature', 0.65), high_risk: { noul: 0.05 } },
+        },
+      ],
+      {
+        turns: [
+          {
+            when: { prompt_includes: 'Mode: triage' },
+            report: {
+              kind: { value: 'question', level: 'high' },
+              readiness: { value: 4, level: 'high' },
+              size: { value: 'XS', level: 'medium' },
+              high_risk: { value: false, level: 'high' },
+              areas: [],
+              duplicate_of: null,
+              rationale: 'The issue asks how greeting works; nothing to change.',
+            },
+          },
+          turns.plan(
+            plan([
+              {
+                key: 'an',
+                role: 'analyst',
+                title: 'Answer the question',
+                depends_on: [],
+                allowed_paths: ['docs/**'],
+              },
+            ]),
+          ),
+          turns.task(
+            'an',
+            {},
+            { summary: 'greet() does not exist yet; src/math.js only exports add().', files_changed: [] },
+          ),
+        ],
+      },
+    );
+    const issue = await openIssue(bindingId, 'How does greeting work?');
+    await reach(projectId, issue.externalKey, 'done');
+
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.item.kind).toBe('question');
+    expect(d.runs.filter((r) => r.kind === 'supervisor').length).toBe(2);
+    await waitFor(
+      async () =>
+        app!.tracker.commentsOn(issue.externalId).some((c) => c.body.includes('only exports add()')),
+      { what: 'answer comment' },
+    );
+    expect(app!.tracker.prs.size).toBe(0);
+  });
+
+  it('asks clarifying questions when readiness is low, and triages again after a reply', async () => {
+    const { projectId, bindingId } = await start(
+      [
+        {
+          checkpoint: 'intake.triage',
+          times: 1,
+          answers: {
+            readiness: { score: 1, probabilities: [0.1, 0.8, 0.05, 0.03, 0.02] },
+            high_risk: { noul: 0.05 },
+          },
+        },
+      ],
+      {
+        turns: [
+          {
+            when: { prompt_includes: 'Mode: clarify' },
+            report: report({
+              summary: 'The expected output format is not stated.',
+              files_changed: [],
+              acceptance: [],
+              open_questions: ['What should greet() return for an empty name?', 'Is the greeting localized?'],
+            }),
+          },
+          turns.plan(featurePlan()),
+          turns.task('be', greetFiles, {}, { sleep_ms: 1500 }),
+        ],
+      },
+    );
+    const issue = await openIssue(bindingId, 'Greeting');
+    await reach(projectId, issue.externalKey, 'needs_info');
+    await waitFor(
+      async () => app!.tracker.commentsOn(issue.externalId).some((c) => c.body.includes('localized?')),
+      { what: 'clarifying questions' },
+    );
+    app!.tracker.comment(issue.externalId, 'Return "Hello, <name>!"; no localization.', 'alice');
+    await app!.request('POST', `/api/bindings/${bindingId}/reconcile`);
+    await reach(projectId, issue.externalKey, 'in_progress');
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.runs.some((r) => r.roleId === 'analyst' && r.status === 'succeeded')).toBe(true);
+    expect(jev!.requests.filter((r) => r.checkpoint === 'intake.triage').length).toBe(2);
+    await app!.request('POST', `/api/work-items/${d.item.id}/commands`, { command: 'stop' });
+    await reach(projectId, issue.externalKey, 'cancelled');
+  });
+
+  it('escalates when a run pushes spend past the budget (R1)', async () => {
+    const { projectId, bindingId } = await start(
+      [],
+      { turns: [turns.plan(featurePlan()), turns.task('be', greetFiles, {}, { cost_usd: 0.5 })] },
+      { budgets: { per_work_item_usd: 0.2 } },
+    );
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'escalated');
+
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.decisions.at(-1)).toMatchObject({ ruleId: 'R1', action: 'escalate' });
+    await waitFor(async () => app!.tracker.issues.get(issue.externalId)!.labels.includes('factory:blocked'), {
+      what: 'blocked label',
+    });
+    expect(app!.tracker.commentsOn(issue.externalId).some((c) => c.body.includes('Budget'))).toBe(true);
+
+    // Raising the budget from the console is recorded; it does not by itself restart work.
+    const raised = await app!.request('POST', `/api/work-items/${d.item.id}/commands`, {
+      command: 'budget',
+      args: ['5'],
+    });
+    expect(raised.status).toBe(200);
+  });
+});

@@ -26,7 +26,7 @@ import {
 } from '@factory/db';
 import { WAITING_ON_PERSON } from '@factory/engine';
 import { parseFactoryConfig } from '@factory/registry';
-import { safeEqual } from '@factory/trackers';
+import { checkCommand, safeEqual } from '@factory/trackers';
 import Fastify, {
   type FastifyBaseLogger,
   type FastifyInstance,
@@ -34,6 +34,7 @@ import Fastify, {
   type FastifyRequest,
 } from 'fastify';
 import { z } from 'zod';
+import { applyCommand } from '../commands';
 import type { AppContext } from '../context';
 
 export type ServerDeps = { ctx: AppContext; version: string; listeners: Set<() => void> };
@@ -308,6 +309,27 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         .from(trackerLinks)
         .where(inArray(trackerLinks.entityId, [id, ...taskIds])),
     };
+  });
+
+  // Section 13.2: the same commands as 7.5, actor = the console user; stored with source console:<uuid>.
+  app.post('/api/work-items/:id/commands', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = z
+      .object({ command: z.string().min(1), args: z.array(z.string()).default([]) })
+      .safeParse(req.body);
+    if (!body.success) return bad(reply, body.error.issues.map((i) => i.message).join('; '));
+    const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, id));
+    if (!item) return bad(reply, 'not found', 404);
+    const r = await applyCommand(ctx, {
+      item,
+      actor: 'console',
+      sourceId: `console:${newId()}`,
+      parsed: checkCommand(body.data.command, body.data.args),
+      hasWriteAccess: true,
+      reply: false,
+    });
+    if (!r.accepted) return reply.code(409).send({ id: r.id, accepted: false, error: r.reason });
+    return { id: r.id, accepted: true };
   });
 
   app.get('/api/runs/:id', async (req, reply) => {

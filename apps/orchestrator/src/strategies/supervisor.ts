@@ -1,0 +1,272 @@
+// Section 11: the supervisor is a stateless, read-only Claude Code run with a briefing compiled from the ledger.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { type Decision, type Plan, type Triage, getSchema } from '@factory/contracts';
+import { and, asc, decisions, eq, plans, roleVersions, roles, tasks } from '@factory/db';
+import {
+  type BriefingSection,
+  type TaskRow,
+  type WorkItemRow,
+  capBriefing,
+  fenceUntrusted,
+  newNonce,
+} from '@factory/engine';
+import { LEVEL_P } from '@factory/jev';
+import { parseRoleSpec, thresholdsFor } from '@factory/registry';
+import type { AppContext, PlanOutcome, ProjectRow, Supervisor, TriageResult } from '../context';
+import { configOf } from '../context';
+import { latestRun } from '../effects';
+import { runRole } from './role-run';
+
+export async function issueSection(
+  ctx: AppContext,
+  project: ProjectRow,
+  item: WorkItemRow,
+): Promise<BriefingSection> {
+  const tracker = await ctx.trackers.forProject(project.id, item.provider as 'github' | 'linear');
+  const issue = tracker ? await tracker.getIssue(item.externalId).catch(() => null) : null;
+  const comments = (issue?.comments ?? [])
+    .filter((c) => !c.authorIsBot)
+    .map((c) => ({ author: c.author, body: c.body, createdAt: c.createdAt }));
+  const nonce = newNonce();
+  const full = fenceUntrusted(
+    { key: item.externalKey, title: item.title, body: item.body, comments },
+    nonce,
+    50,
+  );
+  const reduced = fenceUntrusted(
+    { key: item.externalKey, title: item.title, body: item.body, comments },
+    nonce,
+    3,
+  );
+  return {
+    name: 'issue',
+    full: `## The issue\n\n${full}`,
+    reduced: `## The issue\n\n${reduced}`,
+    dropOrder: 1,
+  };
+}
+
+async function repoMap(ctx: AppContext, project: ProjectRow): Promise<string> {
+  try {
+    const ws = await ctx.workspace(project);
+    await ws.ensureRepo();
+    const files = execFileSync('git', ['ls-files'], { cwd: ws.repoDir, maxBuffer: 50_000_000 })
+      .toString()
+      .split('\n')
+      .filter(Boolean);
+    const top = [...new Set(files.map((f) => f.split('/').slice(0, 2).join('/')))].slice(0, 300);
+    const readme = ['README.md', 'readme.md'].map((f) => join(ws.repoDir, f)).find(existsSync);
+    return `## Repository map (top two levels of git ls-files)\n\n${top.map((t) => `- ${t}`).join('\n')}\n\n### README (head)\n\n${readme ? readFileSync(readme, 'utf8').slice(0, 3000) : '(none)'}`;
+  } catch (err) {
+    return `## Repository map\n\n(unavailable: ${(err as Error).message})`;
+  }
+}
+
+async function roleCatalog(ctx: AppContext): Promise<string> {
+  const rows = await ctx.db
+    .select({ id: roles.id, spec: roleVersions.spec })
+    .from(roles)
+    .innerJoin(
+      roleVersions,
+      and(eq(roleVersions.roleId, roles.id), eq(roleVersions.version, roles.currentVersion)),
+    )
+    .where(and(eq(roles.archived, false), eq(roleVersions.published, true)))
+    .orderBy(asc(roles.id));
+  const lines = rows.map((r) => {
+    const s = parseRoleSpec(r.spec);
+    const writes = s.group === 'worker' && s.output_schema === 'work_report';
+    return `- ${s.id} (${s.name}, ${s.harness}, ${writes ? 'writes files' : 'read-only'}): ${s.description} Budget ${s.budget.max_minutes} min, ${s.budget.max_cycles} cycles.`;
+  });
+  return `## Roles you can assign\n\n${lines.join('\n')}`;
+}
+
+export function createAgentSupervisor(ctx: AppContext): Supervisor {
+  async function plan(
+    project: ProjectRow,
+    item: WorkItemRow,
+    mode: 'plan' | 'replan',
+    note: string | null,
+  ): Promise<PlanOutcome> {
+    const config = configOf(project);
+    const playbook = item.kind ? ctx.registry.playbooks.get(item.kind) : undefined;
+    const triage = item.triage as TriageResult | null;
+    const installed = (['claude_code', 'codex'] as const).filter((h) => ctx.harnessAvailable(h, config));
+    const sections: BriefingSection[] = [
+      {
+        name: 'header',
+        full: `# Supervisor briefing\n\nMode: ${mode}\nWork item: ${item.externalKey} — ${item.title}\nKind: ${item.kind ?? 'unknown'}`,
+      },
+      {
+        name: 'triage',
+        full: `## Triage\n\n${triage ? `kind ${triage.kind}, readiness ${triage.readiness} of 5, size ${triage.size ?? '?'}, high risk ${triage.highRisk ? 'yes' : 'no'}, areas ${triage.areas.join(', ') || 'none'}` : '(none)'}`,
+      },
+      {
+        name: 'playbook',
+        full: playbook
+          ? `## Playbook: ${playbook.kind}\n\nDefault chain: ${playbook.default_chain}\nRequired roles: ${playbook.requires.join(', ') || 'none'}\nOrder rules: ${playbook.order_rules.join(', ') || 'none'}${playbook.spec_when_readiness_below ? `\nAn analyst spec task comes first when readiness is below ${playbook.spec_when_readiness_below}.` : ''}`
+          : '## Playbook\n\n(none for this kind)',
+      },
+      { name: 'roles', full: await roleCatalog(ctx) },
+      {
+        name: 'limits',
+        full: [
+          '## Budget and limits',
+          `- Budget: $${Number(item.budgetUsd).toFixed(2)} (spent $${Number(item.spentUsd).toFixed(2)}) and ${config.budgets.per_work_item_minutes} minutes; estimates must add up to at most 80% of the minutes.`,
+          `- At most ${config.policies.max_parallel_tasks} tasks run at once. Tasks that can run at the same time must not share allowed_paths.`,
+          `- Default allowed paths: ${config.policies.allowed_paths_default.join(', ')}. Never allowed: ${config.policies.forbidden_paths.join(', ')}.`,
+          `- Installed harnesses: ${installed.join(', ') || 'none'}. Set harness to null to use the role's default.`,
+          '- Every task needs at least one acceptance criterion with an id (AC1, AC2, ...). Writing roles need allowed_paths.',
+        ].join('\n'),
+      },
+      { name: 'repo', full: await repoMap(ctx, project) },
+    ];
+    if (mode === 'replan') {
+      const [old] = await ctx.db
+        .select()
+        .from(plans)
+        .where(and(eq(plans.workItemId, item.id), eq(plans.active, true)));
+      const oldTasks = old
+        ? await ctx.db.select().from(tasks).where(eq(tasks.planId, old.id)).orderBy(asc(tasks.createdAt))
+        : [];
+      const reports: string[] = [];
+      for (const t of oldTasks) {
+        const r = await latestRun(ctx, t.id);
+        reports.push(
+          `### ${t.key} (${t.roleId}, ${t.state}, cycle ${t.cycle})\n${JSON.stringify(r?.output ?? null, null, 1)}`,
+        );
+      }
+      const decs = await ctx.db
+        .select()
+        .from(decisions)
+        .where(eq(decisions.workItemId, item.id))
+        .orderBy(asc(decisions.createdAt));
+      sections.push({
+        name: 'old-plan',
+        full: `## Current plan (being replaced)\n\n\`\`\`json\n${JSON.stringify(old?.body ?? null, null, 1)}\n\`\`\``,
+      });
+      sections.push({
+        name: 'reports',
+        full: `## Task reports\n\n${reports.join('\n\n')}`,
+        reduced: `## Task reports (summaries)\n\n${oldTasks.map((t) => `- ${t.key}: ${t.state}`).join('\n')}`,
+        dropOrder: 3,
+      });
+      sections.push({
+        name: 'decisions',
+        full: `## Decisions so far\n\n${decs.map((d) => `- ${d.ruleId ?? d.decidedBy}: ${d.action} — ${d.reason}`).join('\n') || '(none)'}`,
+      });
+    }
+    if (note) sections.push({ name: 'note', full: `## Note\n\n${note}` });
+    sections.push(await issueSection(ctx, project, item));
+    sections.push({
+      name: 'output',
+      full: `## Output\n\nReturn ${mode === 'replan' ? 'the next version of the plan' : 'a plan'} matching the provided schema: tasks a single role can finish in one cycle, with keys, roles, dependencies, allowed paths, acceptance criteria and estimates in minutes.`,
+    });
+    const r = await runRole(ctx, {
+      project,
+      item,
+      roleId: 'supervisor',
+      kind: 'supervisor',
+      schema: getSchema('plan'),
+      prompt: capBriefing(sections),
+      label: mode,
+    });
+    if (!r.ok || !r.output)
+      return { ok: false, errors: [`The supervisor run failed: ${r.error ?? 'no output'}`], runId: r.runId };
+    return { ok: true, plan: r.output as Plan, runId: r.runId };
+  }
+
+  async function decide(
+    project: ProjectRow,
+    item: WorkItemRow,
+    task: TaskRow,
+    briefing: string,
+  ): Promise<{ decision: Decision; runId: string | null }> {
+    const prompt = capBriefing([
+      {
+        name: 'header',
+        full: `# Supervisor briefing\n\nMode: decide\nWork item: ${item.externalKey}\nTask: ${task.key} (${task.roleId})`,
+      },
+      { name: 'facts', full: `## Facts from the ledger\n\n${briefing}` },
+      {
+        name: 'rules',
+        full: '## Rules\n\nPick accept, rework, replan, retry or escalate. Never accept when a required check failed. Give rework instructions when you choose rework, and a question when you escalate.',
+      },
+    ]);
+    const r = await runRole(ctx, {
+      project,
+      item,
+      roleId: 'supervisor',
+      kind: 'supervisor',
+      schema: getSchema('decision'),
+      prompt,
+      label: 'decide',
+    });
+    if (!r.ok || !r.output) {
+      return {
+        decision: {
+          action: 'escalate',
+          reason: `The supervisor could not decide: ${r.error ?? 'no output'}`,
+          rework_instructions: null,
+          question_for_human: null,
+        },
+        runId: r.runId,
+      };
+    }
+    return { decision: r.output as Decision, runId: r.runId };
+  }
+
+  async function triage(project: ProjectRow, item: WorkItemRow): Promise<TriageResult> {
+    const config = configOf(project);
+    const prompt = capBriefing([
+      { name: 'header', full: `# Supervisor briefing\n\nMode: triage\nWork item: ${item.externalKey}` },
+      { name: 'repo', full: await repoMap(ctx, project) },
+      await issueSection(ctx, project, item),
+      {
+        name: 'output',
+        full: '## Output\n\nClassify the issue (kind, readiness 1–5, size XS–XL, high risk, areas, duplicate_of or null) with a level of certainty for each, and a short rationale.',
+      },
+    ]);
+    const r = await runRole(ctx, {
+      project,
+      item,
+      roleId: 'supervisor',
+      kind: 'supervisor',
+      schema: getSchema('triage'),
+      prompt,
+      label: 'triage',
+    });
+    if (!r.ok || !r.output) {
+      return {
+        route: 'human',
+        kind: 'feature',
+        readiness: 3,
+        size: null,
+        highRisk: false,
+        areas: [],
+        duplicateOf: null,
+        duplicateAboveAuto: false,
+        reason: `supervisor triage failed: ${r.error}`,
+        judgmentId: null,
+      };
+    }
+    const t = r.output as Triage;
+    const p = LEVEL_P[t.kind.level];
+    const { auto, supervisor } = thresholdsFor(config, 'intake.triage');
+    return {
+      route: p >= auto ? 'auto' : p >= supervisor ? 'supervisor' : 'human',
+      kind: t.kind.value as TriageResult['kind'],
+      readiness: Math.min(5, Math.max(1, t.readiness.value)),
+      size: t.size.value,
+      highRisk: t.high_risk.value,
+      areas: t.areas,
+      duplicateOf: t.duplicate_of,
+      duplicateAboveAuto: t.duplicate_of !== null && p >= auto,
+      reason: t.rationale,
+      judgmentId: null,
+    };
+  }
+
+  return { followsPlaybooks: true, plan, decide, triage };
+}

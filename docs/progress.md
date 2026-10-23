@@ -33,3 +33,25 @@ Status: done in fake mode.
   plan validation (11.1), playbooks, briefing compiler and caps. M2 wires Jev and the supervisor into them.
 - Decisions: 0003 (task branches are `factory/tasks/<key>/<task>`; git cannot hold `factory/<key>/<task>`
   next to `factory/<key>`), 0004 (engine gaps).
+
+## M2 — Triage, supervisor and PDCA
+
+Plan: Jev client, catalog, state builders, routing, cache and supervisor fallback for `intake.triage`,
+`check.acceptance` and `act.failure_class`; supervisor `plan`, `replan`, `decide` and `triage` runs with
+ledger-compiled briefings (40K cap) and plan validation with one repair turn; Act rules R1–R13 driven by real
+judgments; playbooks for feature, bug and question; fake Jev for tests.
+
+Status: done in fake mode.
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test` (228 tests) and `pnpm e2e:fake` (9 tests) green.
+- `e2e/fake/m2-pdca.test.ts` (fake Jev in-process, supervisor and workers through the fake harness, reviewer on
+  the Codex fake): accept on cycle 1 (R5 ×3, ready PR); rework then accept (R9 then R5); wrong plan then replan
+  (R10, plan v2 replaces v1); low confidence then human (awaiting_human, `/factory type bug` refused for a
+  non-writer and applied for a writer, console `stop`); supervisor-band triage into the question playbook
+  (answer comment, no PR); low readiness → analyst clarify questions → reply → triage again; budget exceeded
+  (R1, `factory:blocked`, escalation comment).
+- Table-driven tests cover every 6.1/6.2 transition and R1–R13 (`packages/engine/test`).
+- Comment and console commands (7.5, 13.2) built early for the human-routing scenario.
+- Live Jev not run: no Jev key on the build host.
+- Decisions: 0005 (question playbook ends with `answer.posted`; supervisor fallback when no Jev key; analyst
+  clarify runs; commands in M2).

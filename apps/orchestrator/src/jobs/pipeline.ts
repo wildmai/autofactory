@@ -1,10 +1,11 @@
 import { join } from 'node:path';
 import { runChecks } from '@factory/checks';
-import { and, appendEvent, asc, eq, plans, sql, tasks, workItems } from '@factory/db';
-import { renderPrBody } from '@factory/trackers';
+import { and, appendEvent, asc, eq, plans, sql, tasks, withTx, workItems } from '@factory/db';
+import { marker, renderPrBody } from '@factory/trackers';
 import type { Provider } from '@factory/trackers';
 import { integrationBranch } from '@factory/workspace';
 import { type AppContext, configOf, loadProject } from '../context';
+import { latestRun } from '../effects';
 import { enqueueOutbox, linkRef, linkText } from '../outbox';
 import { spendToday } from '../spend';
 
@@ -15,6 +16,7 @@ import { spendToday } from '../spend';
 export async function integrateJob(ctx: AppContext, data: { workItemId: string }): Promise<void> {
   const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
   if (!item || item.state !== 'accepting') return;
+  if (item.kind === 'question') return postAnswer(ctx, item);
   const { project, config } = await loadProject(ctx.db, item.projectId);
   const ws = await ctx.workspace(project);
   const checkout = await ws.integrationCheckout(item.externalKey);
@@ -86,6 +88,45 @@ export async function integrateJob(ctx: AppContext, data: { workItemId: string }
 }
 
 export { linkRef, linkText };
+
+/** Question playbook (docs/decisions/0005): the accepted reports' summaries are the answer; no branch or PR. */
+async function postAnswer(ctx: AppContext, item: typeof workItems.$inferSelect): Promise<void> {
+  const [plan] = await ctx.db
+    .select()
+    .from(plans)
+    .where(and(eq(plans.workItemId, item.id), eq(plans.active, true)));
+  const accepted = plan
+    ? await ctx.db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.planId, plan.id), eq(tasks.state, 'accepted')))
+        .orderBy(asc(tasks.createdAt))
+    : [];
+  const parts: string[] = [];
+  for (const t of accepted) {
+    const r = await latestRun(ctx, t.id);
+    const report = r?.output as { summary?: string; open_questions?: string[] } | null;
+    if (report?.summary) parts.push(report.summary);
+  }
+  const body = [
+    marker('status', { item: item.externalKey, step: 'answer' }),
+    '**Factory answer**',
+    '',
+    parts.join('\n\n') || '(no answer was produced)',
+    '',
+    'Reply on this issue if something is missing; the factory will pick it up again.',
+  ].join('\n');
+  await withTx(ctx.database.pool, async (tx) => {
+    await enqueueOutbox(tx.db, {
+      projectId: item.projectId,
+      provider: item.provider as Provider,
+      op: { op: 'comment.upsert', issue: item.externalId, body },
+      idempotencyKey: `${item.id}:comment:answer:${plan?.version ?? 0}`,
+    });
+    await ctx.engine.workItem(item.id, { type: 'answer.posted' }, { tx });
+  });
+  ctx.notify();
+}
 
 /**
  * Section 6.4 scheduler tick: promote pending tasks, then start ready tasks while harness slots and the

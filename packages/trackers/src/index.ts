@@ -1,3 +1,11 @@
+export {
+  COMMANDS,
+  KINDS,
+  type CommandName,
+  type ParsedCommand,
+  checkCommand,
+  parseCommands,
+} from './commands';
 export { FakeTracker, type FakePr } from './fake';
 export { GithubClient, type GhExec, type GithubClientOptions, type GithubRef, ghExec } from './github/client';
 export { evaluateTrigger, isBotLogin, type TriggerDecision, type TriggerPolicy } from './intake';

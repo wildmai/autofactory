@@ -1,11 +1,11 @@
 import { eq, newId, plans, projects, runs, tasks, workItems } from '@factory/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { recover } from '../src/app';
-import { type TestApp, createTestApp } from '../src/testing';
+import { type TestApp, createTestApp, skeleton } from '../src/testing';
 
 let app: TestApp;
 beforeAll(async () => {
-  app = await createTestApp();
+  app = await createTestApp(skeleton);
   await app.ctx.queue.start(); // queue only: no workers, so nothing moves the task past `deciding`
 });
 afterAll(async () => {

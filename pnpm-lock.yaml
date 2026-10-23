@@ -20,6 +20,9 @@ importers:
       '@factory/fake-harness':
         specifier: workspace:^
         version: link:tools/fake-harness
+      '@factory/fake-jev':
+        specifier: workspace:^
+        version: link:tools/fake-jev
       '@factory/orchestrator':
         specifier: workspace:^
         version: link:apps/orchestrator
@@ -62,9 +65,15 @@ importers:
       '@factory/fake-harness':
         specifier: workspace:^
         version: link:../../tools/fake-harness
+      '@factory/fake-jev':
+        specifier: workspace:^
+        version: link:../../tools/fake-jev
       '@factory/harness':
         specifier: workspace:^
         version: link:../../packages/harness
+      '@factory/jev':
+        specifier: workspace:^
+        version: link:../../packages/jev
       '@factory/registry':
         specifier: workspace:^
         version: link:../../packages/registry

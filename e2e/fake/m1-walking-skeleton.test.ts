@@ -3,7 +3,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type TestApp, createTestApp, waitFor } from '@factory/orchestrator/testing';
+import { type TestApp, createTestApp, skeleton, waitFor } from '@factory/orchestrator/testing';
 import { FakeTracker } from '@factory/trackers';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -30,7 +30,7 @@ describe('M1 walking skeleton', () => {
       turns: [{ events: [{ type: 'text', text: 'Adding greet()' }], files: greetFiles, report: report() }],
     });
     const remote = sampleRepo();
-    app = await createTestApp();
+    app = await createTestApp(skeleton);
     await app.start('all');
     const { projectId, bindingId } = await setupProject(app, remote);
 
@@ -100,7 +100,7 @@ describe('M1 walking skeleton', () => {
     const remote = sampleRepo();
     const tracker = new FakeTracker();
     const home = mkdtempSync(join(tmpdir(), 'factory-home-'));
-    app = await createTestApp({ tracker, home });
+    app = await createTestApp({ ...skeleton, tracker, home });
     await app.start('all');
     const { projectId, bindingId } = await setupProject(app, remote);
     const issue = tracker.openIssue({ title: 'Add a greet function', labels: ['factory'], author: 'alice' });
@@ -120,7 +120,7 @@ describe('M1 walking skeleton', () => {
     );
 
     await app.stop();
-    app = await createTestApp({ tracker, home, reset: false });
+    app = await createTestApp({ ...skeleton, tracker, home, reset: false });
     await app.start('all');
 
     await waitFor(

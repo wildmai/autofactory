@@ -1,9 +1,5 @@
-import { createDb, migrateUp } from '@factory/db';
+import { type Mode, createApp } from './app';
 import { loadEnv } from './env';
-import { buildServer } from './http/server';
-import { createLogger } from './logger';
-
-export type Mode = 'all' | 'api' | 'worker';
 
 export function parseMode(argv: string[]): Mode {
   const flag = argv.find((a) => a.startsWith('--mode='));
@@ -15,22 +11,12 @@ export function parseMode(argv: string[]): Mode {
 async function main(): Promise<void> {
   const env = loadEnv();
   const mode = parseMode(process.argv.slice(2));
-  const logger = createLogger(env.LOG_LEVEL);
-  const database = createDb(env.DATABASE_URL, { max: 10 });
-  await migrateUp(database.db);
-
-  const shutdown: Array<() => Promise<void>> = [];
-  if (mode === 'all' || mode === 'api') {
-    const app = await buildServer({ db: database.db, logger, version: '0.0.0' });
-    await app.listen({ host: env.host, port: env.port });
-    shutdown.push(() => app.close());
-  }
-  shutdown.push(() => database.close());
-  logger.info({ mode }, 'orchestrator started');
-
+  const app = await createApp(env);
+  await app.start(mode);
+  app.ctx.logger.info({ mode, bind: env.FACTORY_BIND }, 'orchestrator started');
   const stop = async (signal: string) => {
-    logger.info({ signal }, 'shutting down');
-    for (const fn of shutdown) await fn();
+    app.ctx.logger.info({ signal }, 'shutting down');
+    await app.stop();
     process.exit(0);
   };
   process.once('SIGINT', () => void stop('SIGINT'));

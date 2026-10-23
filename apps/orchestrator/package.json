@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/main.ts"
+    ".": "./src/main.ts",
+    "./testing": "./src/testing.ts"
   },
   "dependencies": {
     "@factory/checks": "workspace:^",

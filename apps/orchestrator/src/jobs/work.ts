@@ -1,0 +1,488 @@
+import { join } from 'node:path';
+import { allRequiredOk, runChecks, tail } from '@factory/checks';
+import { type Review, type WorkReport, getSchema } from '@factory/contracts';
+import {
+  type Db,
+  and,
+  appendEvent,
+  asc,
+  checks,
+  decisions,
+  desc,
+  eq,
+  inArray,
+  newId,
+  runs,
+  sql,
+  tasks,
+  workItems,
+} from '@factory/db';
+import {
+  type ActInput,
+  type TaskRow,
+  type WorkItemRow,
+  compileWorkerPrompt,
+  decideAct,
+} from '@factory/engine';
+import { type HarnessEvent, throttleEvents } from '@factory/harness';
+import { getRoleVersion, loadSkills, parseRoleSpec, resolveRole, thresholdsFor } from '@factory/registry';
+import { integrationBranch } from '@factory/workspace';
+import { type AppContext, configOf, loadProject } from '../context';
+import { latestRun } from '../effects';
+import { refreshSpent, spendToday } from '../spend';
+
+async function loadTask(db: Db, taskId: string): Promise<{ task: TaskRow; item: WorkItemRow }> {
+  const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
+  if (!task) throw new Error(`task ${taskId} not found`);
+  const [item] = await db.select().from(workItems).where(eq(workItems.id, task.workItemId));
+  return { task, item: item! };
+}
+
+/** Environment passed to agent processes: harness credentials only, never tracker or Jev tokens (section 14). */
+export function agentEnv(ctx: AppContext): Record<string, string> {
+  const env: Record<string, string> = {};
+  if (ctx.env.ANTHROPIC_API_KEY) env.ANTHROPIC_API_KEY = ctx.env.ANTHROPIC_API_KEY;
+  if (ctx.env.CODEX_API_KEY) env.CODEX_API_KEY = ctx.env.CODEX_API_KEY;
+  if (ctx.env.FACTORY_FAKE_HARNESS) {
+    for (const [k, v] of Object.entries(process.env))
+      if (k.startsWith('FAKE_') && v !== undefined) env[k] = v;
+  }
+  return env;
+}
+
+/** Rework feedback for cycle n comes from the ledger of cycle n-1 (section 8.3 item 5). */
+async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow) {
+  if (task.cycle <= 1) return null;
+  const prev = task.cycle - 1;
+  const failed = await ctx.db
+    .select()
+    .from(checks)
+    .where(and(eq(checks.taskId, task.id), eq(checks.cycle, prev), eq(checks.ok, false)));
+  const [decision] = await ctx.db
+    .select()
+    .from(decisions)
+    .where(and(eq(decisions.taskId, task.id), eq(decisions.cycle, prev)))
+    .orderBy(desc(decisions.createdAt))
+    .limit(1);
+  const { project } = await loadProject(ctx.db, item.projectId);
+  const acceptance = await ctx.judgments.acceptanceFor(project, item, task, prev);
+  const { auto } = thresholdsFor(configOf(project), 'check.acceptance');
+  const conflicts =
+    decision?.ruleId === 'merge_conflict'
+      ? decision.reason.replace(/^Merge conflict in /, '').split(', ')
+      : [];
+  return {
+    failedChecks: failed.map((c) => ({
+      name: c.name,
+      summary: c.summary,
+      logTail: String((c.detail as { tail?: string } | null)?.tail ?? ''),
+    })),
+    lowAcceptance: acceptance.filter((a) => a.p < auto),
+    supervisorNote: decision?.decidedBy === 'supervisor' ? decision.reason : null,
+    mergeConflicts: conflicts,
+  };
+}
+
+export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle: number }): Promise<void> {
+  const { task, item } = await loadTask(ctx.db, data.taskId);
+  if (task.state !== 'running' || task.cycle !== data.cycle) return;
+  const { project, config } = await loadProject(ctx.db, item.projectId);
+  const log = ctx.logger.child({ project: project.slug, work_item: item.id, task: task.id, job: 'harness' });
+
+  // Section 5: check the budget before every run; R1 escalates.
+  const { spent, budget } = await refreshSpent(ctx.db, item.id);
+  if (
+    spent >= budget ||
+    (await spendToday(ctx.db, project.id, config.project.timezone)) >= config.budgets.daily_usd
+  ) {
+    await ctx.engine.task(task.id, { type: 'run.failed', error: 'budget_exceeded' });
+    return;
+  }
+
+  const ws = await ctx.workspace(project);
+  const { path, branch } = await ws.ensureTaskWorktree(item.externalKey, task.key);
+  await ctx.db.update(tasks).set({ worktreePath: path, branch }).where(eq(tasks.id, task.id));
+
+  const roleRow = await getRoleVersion(ctx.db, task.roleId, task.roleVersion);
+  if (!roleRow) throw new Error(`role ${task.roleId} v${task.roleVersion} missing`);
+  const role = resolveRole(roleRow, {
+    skills: loadSkills(ctx.registry.configDir, ws.repoDir),
+    mcp: ctx.registry.mcp,
+    harness: task.harness,
+    defaultModel: (h) => config.harnesses[h].model,
+  });
+
+  const deps = task.dependsOn.length
+    ? await ctx.db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.planId, task.planId), inArray(tasks.key, task.dependsOn)))
+    : [];
+  const dependencies = [];
+  for (const d of deps) {
+    const r = await latestRun(ctx, d.id);
+    dependencies.push({
+      key: d.key,
+      title: d.title,
+      summary: String((r?.output as { summary?: string } | null)?.summary ?? '(no report)'),
+    });
+  }
+  const plan = (
+    await ctx.db.execute<{ body: { tasks: Array<{ key: string; goal: string }> } }>(
+      sql`select body from plans where id = ${task.planId}`,
+    )
+  ).rows[0];
+  const goal = plan?.body.tasks.find((t) => t.key === task.key)?.goal ?? task.title;
+  const tracker = await ctx.trackers.forProject(project.id, item.provider as 'github' | 'linear');
+  const comments = tracker
+    ? ((await tracker.getIssue(item.externalId).catch(() => null))?.comments ?? [])
+    : [];
+  const prompt = compileWorkerPrompt({
+    task: {
+      key: task.key,
+      title: task.title,
+      goal,
+      cycle: task.cycle,
+      maxCycles: task.maxCycles,
+      criteria: task.acceptance as Array<{ id: string; text: string }>,
+      allowedPaths: task.allowedPaths,
+    },
+    workItemKey: item.externalKey,
+    forbiddenPaths: config.policies.forbidden_paths,
+    dependencies,
+    rework: await reworkFeedback(ctx, task, item),
+    issue: {
+      key: item.externalKey,
+      title: item.title,
+      body: item.body,
+      comments: comments.filter((c) => !c.authorIsBot),
+    },
+  });
+
+  const adapter = ctx.harnesses[task.harness];
+  const runId = newId();
+  await ctx.db.insert(runs).values({
+    id: runId,
+    workItemId: item.id,
+    taskId: task.id,
+    kind: role.outputSchema === 'review' ? 'reviewer' : 'worker',
+    roleId: task.roleId,
+    roleVersion: task.roleVersion,
+    harness: task.harness,
+    harnessVersion: ctx.harnessVersions[task.harness] ?? 'unknown',
+    cycle: task.cycle,
+    argv: [],
+    status: 'running',
+    sessionId: task.sessionId,
+    startedAt: new Date(),
+  });
+  await appendEvent(ctx.db, {
+    projectId: project.id,
+    workItemId: item.id,
+    taskId: task.id,
+    runId,
+    type: 'run.started',
+    data: { key: task.key, cycle: task.cycle, harness: task.harness, role: task.roleId },
+  });
+  ctx.notify();
+
+  const controller = ctx.runs.register(runId, item.id, task.id);
+  const publish = throttleEvents((e: HarnessEvent) => {
+    void appendEvent(ctx.db, {
+      projectId: project.id,
+      workItemId: item.id,
+      taskId: task.id,
+      runId,
+      type: 'run.log',
+      data: e,
+    }).then(() => ctx.notify());
+  });
+  let result: Awaited<ReturnType<typeof adapter.run>>;
+  try {
+    result = await adapter.run(
+      {
+        runId,
+        cwd: path,
+        role,
+        prompt,
+        outputSchema: getSchema(role.outputSchema),
+        resumeSessionId: task.sessionId ?? undefined,
+        timeoutMs: Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000,
+        maxTurns: role.budget.max_turns,
+        env: agentEnv(ctx),
+      },
+      publish,
+      controller.signal,
+    );
+  } finally {
+    ctx.runs.release(runId);
+  }
+
+  const cancelled = result.error === 'cancelled';
+  await ctx.db
+    .update(runs)
+    .set({
+      status: cancelled ? 'cancelled' : result.status,
+      exitCode: result.exitCode,
+      sessionId: result.sessionId,
+      endedAt: new Date(),
+      usage: {
+        input_tokens: result.usage.inputTokens,
+        output_tokens: result.usage.outputTokens,
+        cost_usd: result.usage.costUsd,
+        cost_source: result.usage.costSource,
+      },
+      transcriptPath: result.transcriptPath,
+      argv: result.argv,
+      output: result.output as object | null,
+      outputValid: result.status === 'succeeded',
+      error: result.error ?? (result.validationErrors.length ? result.validationErrors.join('; ') : null),
+    })
+    .where(eq(runs.id, runId));
+  if (result.status === 'succeeded')
+    await ws.commitAll(path, `factory: ${task.key} cycle ${task.cycle} (${item.externalKey})`);
+  if (result.sessionId)
+    await ctx.db.update(tasks).set({ sessionId: result.sessionId }).where(eq(tasks.id, task.id));
+  await refreshSpent(ctx.db, item.id);
+  await appendEvent(ctx.db, {
+    projectId: project.id,
+    workItemId: item.id,
+    taskId: task.id,
+    runId,
+    type: 'run.finished',
+    data: { status: result.status, cost_usd: result.usage.costUsd, error: result.error },
+  });
+  log.info({ run: runId, status: result.status }, 'run finished');
+
+  const event =
+    result.status === 'succeeded'
+      ? ({ type: 'run.succeeded' } as const)
+      : ({
+          type:
+            result.status === 'timeout'
+              ? 'run.timeout'
+              : result.status === 'invalid_output'
+                ? 'run.invalid_output'
+                : 'run.failed',
+          error: result.error ?? 'failed',
+        } as const);
+  await ctx.engine.task(task.id, event, { data: { run_id: runId } });
+  ctx.notify();
+}
+
+export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: number }): Promise<void> {
+  const { task, item } = await loadTask(ctx.db, data.taskId);
+  if (task.state !== 'checking' || task.cycle !== data.cycle) return;
+  const { project, config } = await loadProject(ctx.db, item.projectId);
+  const run = await latestRun(ctx, task.id);
+  const role = await getRoleVersion(ctx.db, task.roleId, task.roleVersion);
+  const readOnly = role ? parseRoleSpec(role.spec).output_schema === 'review' : false;
+
+  const outcomes = await runChecks({
+    cwd: task.worktreePath!,
+    baseRef: integrationBranch(item.externalKey),
+    config: readOnly
+      ? { ...config.checks, build: null, test: null, lint: null, typecheck: null, custom: [] }
+      : config.checks,
+    allowedPaths: readOnly ? ['__read_only__'] : task.allowedPaths,
+    forbiddenPaths: config.policies.forbidden_paths,
+    logDir: join(ctx.env.FACTORY_HOME, 'artifacts', run?.id ?? task.id, 'checks'),
+  });
+  for (const c of outcomes) {
+    await ctx.db.insert(checks).values({
+      id: newId(),
+      taskId: task.id,
+      cycle: task.cycle,
+      name: c.name,
+      ok: c.ok,
+      summary: c.summary,
+      detail: { ...c.detail, required: c.required },
+      logPath: c.logPath,
+    });
+  }
+  // check.acceptance (section 10.3): stored by the Judgments implementation, read back by the act job.
+  await ctx.judgments.acceptance({
+    project,
+    item,
+    task,
+    cycle: task.cycle,
+    report: run?.output ?? null,
+    checks: outcomes.map((c) => ({
+      name: c.name,
+      ok: c.ok,
+      summary: c.summary,
+      tail: (c.detail?.tail as string | undefined) ?? null,
+    })),
+    diffStat: String(
+      (outcomes.find((c) => c.name === 'diff_size')?.detail as { text?: string } | null)?.text ?? '',
+    ),
+  });
+  await refreshSpent(ctx.db, item.id);
+  await ctx.engine.task(task.id, { type: 'checks.done' });
+  ctx.notify();
+}
+
+export async function actJob(ctx: AppContext, data: { taskId: string; cycle: number }): Promise<void> {
+  const { task, item } = await loadTask(ctx.db, data.taskId);
+  if (task.state !== 'deciding' || task.cycle !== data.cycle) return;
+  const { project, config } = await loadProject(ctx.db, item.projectId);
+  const run = await latestRun(ctx, task.id);
+  const cycleChecks = await ctx.db
+    .select()
+    .from(checks)
+    .where(and(eq(checks.taskId, task.id), eq(checks.cycle, task.cycle)))
+    .orderBy(asc(checks.createdAt));
+  // Only the checks of the latest attempt in this cycle count.
+  const since = run?.startedAt ?? new Date(0);
+  const current = cycleChecks.filter((c) => c.createdAt >= since);
+  const prior = await ctx.db
+    .select({ ruleId: decisions.ruleId })
+    .from(decisions)
+    .where(and(eq(decisions.taskId, task.id), eq(decisions.cycle, task.cycle)));
+  const { spent, budget } = await refreshSpent(ctx.db, item.id);
+  const thresholds = thresholdsFor(config, 'check.acceptance');
+  const runSucceeded = run?.status === 'succeeded';
+  const acceptance = runSucceeded ? await ctx.judgments.acceptanceFor(project, item, task, task.cycle) : [];
+  const output = run?.output ?? null;
+  const isReview = run?.kind === 'reviewer';
+
+  const input: ActInput = {
+    spentUsd: spent,
+    budgetUsd: budget,
+    dailyCapReached:
+      (await spendToday(ctx.db, project.id, config.project.timezone)) >= config.budgets.daily_usd,
+    run: {
+      status: (run?.status as ActInput['run']['status']) ?? 'failed',
+      error: run?.error ?? (run ? null : 'no run'),
+    },
+    rulesThisCycle: prior.map((p) => p.ruleId ?? ''),
+    report: isReview ? reviewAsReport(output as Review | null) : ((output as WorkReport | null) ?? null),
+    review: isReview ? (output as Review | null) : null,
+    checks: current.map((c) => ({
+      name: c.name,
+      ok: c.ok,
+      required: (c.detail as { required?: boolean } | null)?.required !== false,
+    })),
+    acceptance,
+    thresholds,
+    cycle: task.cycle,
+    maxCycles: task.maxCycles,
+    sameFailureStreak: task.sameFailureStreak,
+  };
+
+  let outcome = decideAct(input);
+  let judgmentId: string | null = acceptance.find((a) => a.judgmentId)?.judgmentId ?? null;
+  let decisionRunId: string | null = run?.id ?? null;
+  if (outcome.kind === 'need' && outcome.need === 'failure_class') {
+    const [last] = await ctx.db
+      .select()
+      .from(decisions)
+      .where(eq(decisions.taskId, task.id))
+      .orderBy(desc(decisions.createdAt))
+      .limit(1);
+    const fc = await ctx.judgments.failureClass({
+      project,
+      item,
+      task,
+      cycle: task.cycle,
+      report: output,
+      checks: current.map((c) => ({
+        name: c.name,
+        ok: c.ok,
+        summary: c.summary,
+        tail: String((c.detail as { tail?: string } | null)?.tail ?? ''),
+      })),
+      diffStat: '',
+      lastDecision: last ? `${last.action}: ${last.reason}` : null,
+    });
+    judgmentId = fc.judgmentId ?? judgmentId;
+    const top = Object.entries(fc.probs).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    const streak = top && top === task.lastFailureClass ? task.sameFailureStreak + 1 : 1;
+    await ctx.db
+      .update(tasks)
+      .set({ lastFailureClass: top, sameFailureStreak: streak })
+      .where(eq(tasks.id, task.id));
+    input.failureClass = fc.probs;
+    outcome = decideAct(input);
+  }
+  if (outcome.kind === 'need' && outcome.need === 'supervisor') {
+    const briefing = [
+      `Task ${task.key}: ${task.title} (cycle ${task.cycle} of ${task.maxCycles})`,
+      `Criteria: ${JSON.stringify(task.acceptance)}`,
+      `Checks: ${current.map((c) => `${c.name}=${c.ok ? 'ok' : 'FAILED'} (${c.summary})`).join('; ')}`,
+      `Acceptance answers: ${acceptance.map((a) => `${a.id}=${a.p.toFixed(2)}`).join(', ')}`,
+      `Failure class probabilities: ${JSON.stringify(input.failureClass)}`,
+      `Report: ${JSON.stringify(output)}`,
+    ].join('\n');
+    const d = await ctx.supervisor.decide(project, item, task, briefing);
+    decisionRunId = d.runId ?? decisionRunId;
+    input.supervisorDecision = d.decision;
+    outcome = decideAct(input);
+  }
+  if (outcome.kind !== 'decision') throw new Error('act: no decision');
+
+  const reason = outcome.questions?.length
+    ? `${outcome.reason} Questions: ${outcome.questions.join(' ')}`
+    : outcome.reason;
+  if (outcome.action === 'accept') {
+    const ws = await ctx.workspace(project);
+    const merged = await ws.mergeTask(
+      item.externalKey,
+      task.key,
+      `factory: merge ${task.key} for ${item.externalKey}`,
+    );
+    if (!merged.ok) {
+      await ctx.db.insert(decisions).values({
+        id: newId(),
+        workItemId: item.id,
+        taskId: task.id,
+        cycle: task.cycle,
+        action: 'rework',
+        ruleId: 'merge_conflict',
+        reason: `Merge conflict in ${merged.conflicts.join(', ')}`,
+        runId: decisionRunId,
+        decidedBy: 'rule',
+      });
+      await ctx.engine.task(task.id, { type: 'merge.conflict', files: merged.conflicts });
+      ctx.notify();
+      return;
+    }
+  }
+  await ctx.db.insert(decisions).values({
+    id: newId(),
+    workItemId: item.id,
+    taskId: task.id,
+    cycle: task.cycle,
+    action: outcome.action,
+    ruleId: outcome.ruleId,
+    reason,
+    judgmentId,
+    runId: decisionRunId,
+    decidedBy: outcome.decidedBy,
+  });
+  await appendEvent(ctx.db, {
+    projectId: project.id,
+    workItemId: item.id,
+    taskId: task.id,
+    type: 'decision.created',
+    data: { action: outcome.action, rule: outcome.ruleId, reason },
+  });
+  await ctx.engine.task(task.id, { type: 'act', action: outcome.action, reason });
+  ctx.notify();
+}
+
+function reviewAsReport(r: Review | null): WorkReport | null {
+  if (!r) return null;
+  return {
+    status: 'done',
+    summary: r.summary,
+    files_changed: [],
+    commands_run: [],
+    acceptance: [],
+    open_questions: [],
+    risks: r.findings.map((f) => `${f.severity}: ${f.title}`),
+    follow_ups: [],
+  };
+}
+
+export { allRequiredOk, tail };

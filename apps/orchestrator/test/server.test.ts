@@ -1,43 +1,76 @@
-import type { Database } from '@factory/db';
-import { resetTestDb } from '@factory/db/testing';
-import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadEnv } from '../src/env';
-import { buildServer } from '../src/http/server';
 import { parseMode } from '../src/main';
+import { ADMIN_TOKEN, type TestApp, createTestApp } from '../src/testing';
 
-let database: Database;
+let app: TestApp;
 beforeAll(async () => {
-  database = await resetTestDb();
+  app = await createTestApp();
+  await app.start('api');
 });
 afterAll(async () => {
-  await database.close();
+  await app.stop();
 });
 
 describe('http server', () => {
   it('GET /health reports ok with a reachable database', async () => {
-    const app = await buildServer({ db: database.db, logger: pino({ level: 'silent' }), version: 'test' });
-    const res = await app.inject({ method: 'GET', url: '/health' });
+    const res = await app.server!.inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ ok: true, version: 'test', db: 'ok' });
-    await app.close();
+    expect(res.json()).toMatchObject({ ok: true, db: 'ok' });
+  });
+
+  it('requires a session or bearer token for /api', async () => {
+    expect((await app.server!.inject({ method: 'GET', url: '/api/projects' })).statusCode).toBe(401);
+    expect(
+      (await app.server!.inject({ method: 'POST', url: '/api/session', payload: { token: 'nope' } }))
+        .statusCode,
+    ).toBe(401);
+    const login = await app.server!.inject({
+      method: 'POST',
+      url: '/api/session',
+      payload: { token: ADMIN_TOKEN },
+    });
+    const cookie = String(login.headers['set-cookie']).split(';')[0]!;
+    expect(String(login.headers['set-cookie'])).toContain('HttpOnly');
+    expect(
+      (await app.server!.inject({ method: 'GET', url: '/api/projects', headers: { cookie } })).statusCode,
+    ).toBe(200);
+  });
+
+  it('creates a project from a config document and rejects an invalid one', async () => {
+    const ok = await app.request('POST', '/api/projects', {
+      config: { project: { slug: 'demo', name: 'Demo' } },
+    });
+    expect(ok.status).toBe(201);
+    expect(
+      await app.request('POST', '/api/projects', { config: { project: { slug: 'demo', name: 'Demo' } } }),
+    ).toMatchObject({ status: 409 });
+    expect(
+      (await app.request('POST', '/api/projects', { config: { project: { slug: 'Bad Slug' } } })).status,
+    ).toBe(400);
+  });
+
+  it('rejects webhooks with a bad signature', async () => {
+    const res = await app.server!.inject({
+      method: 'POST',
+      url: '/webhooks/github',
+      payload: { repository: { full_name: 'o/r' } },
+    });
+    expect(res.statusCode).toBe(404);
   });
 });
 
 describe('env and flags', () => {
   const base = { DATABASE_URL: 'postgres://x', FACTORY_SECRET_KEY: 'k', FACTORY_ADMIN_TOKEN: 't' };
-
   it('defaults to 127.0.0.1:7300 and ~/.factory', () => {
     const env = loadEnv({ ...base, HOME: '/home/u' });
     expect(env.host).toBe('127.0.0.1');
     expect(env.port).toBe(7300);
     expect(env.FACTORY_HOME.endsWith('.factory')).toBe(true);
   });
-
   it('names missing variables', () => {
     expect(() => loadEnv({})).toThrow(/DATABASE_URL/);
   });
-
   it('parses --mode', () => {
     expect(parseMode([])).toBe('all');
     expect(parseMode(['--mode=worker'])).toBe('worker');

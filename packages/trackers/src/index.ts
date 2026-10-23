@@ -4,4 +4,4 @@ export { evaluateTrigger, isBotLogin, type TriggerDecision, type TriggerPolicy }
 export { FACTORY_PREFIX, factoryLabels, isFactoryLabel, mergeLabels } from './labels';
 export * from './render/markdown';
 export * from './types';
-export { hmacHex, verifyGithubSignature, verifyLinearSignature } from './webhook';
+export { hmacHex, safeEqual, verifyGithubSignature, verifyLinearSignature } from './webhook';

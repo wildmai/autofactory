@@ -1,0 +1,163 @@
+import type { Decision, Plan } from '@factory/contracts';
+import { type Database, type Db, type SecretStore, type bindings, eq, projects } from '@factory/db';
+import type { Engine, TaskRow, WorkItemRow } from '@factory/engine';
+import type { HarnessAdapter, HarnessKind } from '@factory/harness';
+import {
+  type FactoryConfig,
+  type McpLibrary,
+  type Playbook,
+  type SkillLibrary,
+  parseFactoryConfig,
+} from '@factory/registry';
+import type { NormalizedComment, Provider, TrackerClient } from '@factory/trackers';
+import type { WorkspaceManager } from '@factory/workspace';
+import type { Env } from './env';
+import type { JobQueue } from './jobs/queue';
+import type { Logger } from './logger';
+
+export type BindingRow = typeof bindings.$inferSelect;
+export type ProjectRow = typeof projects.$inferSelect;
+
+export type TriageResult = {
+  route: 'auto' | 'supervisor' | 'human';
+  kind: 'idea' | 'feature' | 'bug' | 'refactor' | 'docs' | 'ops' | 'question' | 'out_of_scope';
+  readiness: number;
+  size: string | null;
+  highRisk: boolean;
+  areas: string[];
+  duplicateOf: string | null;
+  duplicateAboveAuto: boolean;
+  reason: string;
+  judgmentId: string | null;
+};
+
+export type AcceptanceInput = {
+  project: ProjectRow;
+  item: WorkItemRow;
+  task: TaskRow;
+  cycle: number;
+  report: unknown;
+  checks: Array<{ name: string; ok: boolean; summary: string; tail: string | null }>;
+  diffStat: string;
+};
+
+/** Typed judgments at named checkpoints (section 10). M1 uses SkeletonJudgments; M2 uses Jev. */
+export interface Judgments {
+  triage(project: ProjectRow, item: WorkItemRow): Promise<TriageResult>;
+  /** check.acceptance for one task cycle; the answers are stored and later read with acceptanceFor(). */
+  acceptance(input: AcceptanceInput): Promise<Array<{ id: string; p: number; judgmentId: string | null }>>;
+  acceptanceFor(
+    project: ProjectRow,
+    item: WorkItemRow,
+    task: TaskRow,
+    cycle: number,
+  ): Promise<Array<{ id: string; p: number; judgmentId: string | null }>>;
+  failureClass(
+    input: AcceptanceInput & { lastDecision: string | null },
+  ): Promise<{ probs: Record<string, number>; judgmentId: string | null }>;
+}
+
+export type PlanOutcome =
+  | { ok: true; plan: Plan; runId: string | null }
+  | { ok: false; errors: string[]; runId: string | null };
+
+/** Supervisor decision points (section 11). */
+export interface Supervisor {
+  /** False only for the fixed M1 planner, whose single-task plan does not follow playbooks. */
+  readonly followsPlaybooks: boolean;
+  plan(
+    project: ProjectRow,
+    item: WorkItemRow,
+    mode: 'plan' | 'replan',
+    note: string | null,
+    attempt: number,
+  ): Promise<PlanOutcome>;
+  decide(
+    project: ProjectRow,
+    item: WorkItemRow,
+    task: TaskRow,
+    briefing: string,
+  ): Promise<{ decision: Decision; runId: string | null }>;
+  triage(project: ProjectRow, item: WorkItemRow): Promise<TriageResult>;
+}
+
+/** Abort handles for runs executing in this process (kill on stop, pause and supersede). */
+export class RunRegistry {
+  private readonly runs = new Map<
+    string,
+    { controller: AbortController; workItemId: string; taskId: string | null }
+  >();
+  register(runId: string, workItemId: string, taskId: string | null): AbortController {
+    const controller = new AbortController();
+    this.runs.set(runId, { controller, workItemId, taskId });
+    return controller;
+  }
+  release(runId: string): void {
+    this.runs.delete(runId);
+  }
+  isLive(runId: string): boolean {
+    return this.runs.has(runId);
+  }
+  killAll(): number {
+    for (const r of this.runs.values()) r.controller.abort();
+    return this.runs.size;
+  }
+  kill(filter: { workItemId?: string; taskId?: string }): number {
+    let n = 0;
+    for (const r of this.runs.values()) {
+      if (
+        (filter.workItemId && r.workItemId === filter.workItemId) ||
+        (filter.taskId && r.taskId === filter.taskId)
+      ) {
+        r.controller.abort();
+        n++;
+      }
+    }
+    return n;
+  }
+}
+
+export type Registry = {
+  configDir: string;
+  skills: SkillLibrary;
+  mcp: McpLibrary;
+  playbooks: Map<string, Playbook>;
+};
+
+export type AppContext = {
+  env: Env;
+  logger: Logger;
+  database: Database;
+  db: Db;
+  queue: JobQueue;
+  engine: Engine;
+  secrets: SecretStore;
+  registry: Registry;
+  harnesses: Record<HarnessKind, HarnessAdapter>;
+  harnessVersions: Partial<Record<HarnessKind, string>>;
+  trackers: {
+    forProject(projectId: string, provider: Provider): Promise<TrackerClient | null>;
+    forBinding(binding: BindingRow): Promise<TrackerClient>;
+  };
+  workspace(project: ProjectRow): Promise<WorkspaceManager>;
+  judgments: Judgments;
+  supervisor: Supervisor;
+  runs: RunRegistry;
+  /** Installed, and matching the pin unless allow_unpinned (section 8.4). */
+  harnessAvailable(h: HarnessKind, config: FactoryConfig): boolean;
+  /** A comment on a tracked issue: commands (section 7.5) or new information for needs_info. */
+  handleComment(workItemId: string, comment: NormalizedComment, tracker: TrackerClient): Promise<void>;
+  /** Wakes /api/stream listeners after events rows are written. */
+  notify(): void;
+};
+
+export async function loadProject(
+  db: Db,
+  projectId: string,
+): Promise<{ project: ProjectRow; config: FactoryConfig }> {
+  const [project] = await db.select().from(projects).where(eq(projects.id, projectId));
+  if (!project) throw new Error(`project ${projectId} not found`);
+  return { project, config: parseFactoryConfig(project.config) };
+}
+
+export const configOf = (project: ProjectRow): FactoryConfig => parseFactoryConfig(project.config);

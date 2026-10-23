@@ -1,0 +1,351 @@
+import type { Plan } from '@factory/contracts';
+import {
+  type TxContext,
+  and,
+  appendEvent,
+  desc,
+  eq,
+  inArray,
+  newId,
+  plans,
+  runs,
+  sql,
+  tasks,
+} from '@factory/db';
+import type { EffectSink, TaskRow, WorkItemEffect, WorkItemRow } from '@factory/engine';
+import { currentRoleVersion, parseRoleSpec } from '@factory/registry';
+import { marker, renderDone, renderEscalation, renderPickedUp } from '@factory/trackers';
+import type { Provider } from '@factory/trackers';
+import { type AppContext, configOf, loadProject } from './context';
+import type { QueueName } from './jobs/queue';
+import { enqueueOutbox, linkText } from './outbox';
+
+const ACTIVE_TASK = ['pending', 'ready', 'running', 'checking', 'deciding', 'rework', 'escalated'] as const;
+
+/** The factory's EffectSink: semantic effects → pg-boss jobs, outbox rows and ledger events, in the caller's transaction. */
+export class FactorySink implements EffectSink {
+  constructor(private readonly ctx: AppContext) {}
+
+  private send(tx: TxContext, queue: QueueName, data: object, singletonKey: string): Promise<void> {
+    return this.ctx.queue.send(queue, data, { singletonKey, tx });
+  }
+
+  private async comment(tx: TxContext, item: WorkItemRow, key: string, body: string): Promise<void> {
+    await enqueueOutbox(tx.db, {
+      projectId: item.projectId,
+      provider: item.provider as Provider,
+      op: { op: 'comment.upsert', issue: item.externalId, body },
+      idempotencyKey: `${item.id}:comment:${key}`,
+    });
+  }
+
+  private async attention(
+    tx: TxContext,
+    item: WorkItemRow,
+    open: boolean,
+    reason: string | null,
+  ): Promise<void> {
+    await appendEvent(tx.db, {
+      projectId: item.projectId,
+      workItemId: item.id,
+      type: 'attention.changed',
+      data: { open, reason, state: item.state },
+    });
+  }
+
+  async workItem(
+    tx: TxContext,
+    a: { item: WorkItemRow; from: string; effects: WorkItemEffect[] },
+  ): Promise<void> {
+    const { item } = a;
+    const stamp = item.updatedAt.getTime();
+    for (const e of a.effects) {
+      switch (e.type) {
+        case 'judge':
+          await this.send(
+            tx,
+            'judge',
+            { workItemId: item.id, checkpoint: e.checkpoint },
+            `judge:${item.id}:${e.checkpoint}:${stamp}`,
+          );
+          break;
+        case 'supervisor':
+          await this.send(
+            tx,
+            'supervisor',
+            { workItemId: item.id, mode: e.mode, note: e.note ?? null, attempt: 1 },
+            `supervisor:${item.id}:${e.mode}:${stamp}`,
+          );
+          break;
+        case 'analyst.clarify':
+          await this.send(tx, 'analyst', { workItemId: item.id }, `analyst:${item.id}:${stamp}`);
+          break;
+        case 'comment':
+          await this.renderComment(tx, item, e.template, e.reason ?? null, stamp);
+          break;
+        case 'attention':
+          await this.attention(tx, item, true, e.reason);
+          break;
+        case 'attention.clear':
+          await this.attention(tx, item, false, null);
+          break;
+        case 'plan.apply':
+          await this.applyPlan(tx, item);
+          break;
+        case 'integrate':
+          await this.send(tx, 'integrate', { workItemId: item.id }, `integrate:${item.id}:${stamp}`);
+          break;
+        case 'subissues.close':
+          await this.closeSubIssues(tx, item);
+          break;
+        case 'runs.pause':
+          await this.send(tx, 'kill', { workItemId: item.id }, `kill:${item.id}:${stamp}`);
+          break;
+        case 'runs.kill': {
+          await this.send(tx, 'kill', { workItemId: item.id }, `kill:${item.id}:${stamp}`);
+          const open = await tx.db
+            .select({ id: tasks.id })
+            .from(tasks)
+            .where(and(eq(tasks.workItemId, item.id), inArray(tasks.state, [...ACTIVE_TASK])));
+          for (const t of open) await this.ctx.engine.task(t.id, { type: 'cancel' }, { tx });
+          break;
+        }
+        case 'tasks.retry_escalated': {
+          const esc = await tx.db
+            .select({ id: tasks.id })
+            .from(tasks)
+            .where(and(eq(tasks.workItemId, item.id), eq(tasks.state, 'escalated')));
+          for (const t of esc) await this.ctx.engine.task(t.id, { type: 'command.retry' }, { tx });
+          break;
+        }
+        case 'schedule':
+          await this.send(tx, 'tick', {}, 'tick');
+          break;
+        case 'status.sync':
+          await this.syncStatus(tx, item);
+          break;
+      }
+    }
+  }
+
+  async task(
+    tx: TxContext,
+    a: { task: TaskRow; item: WorkItemRow; effects: Array<{ type: string } & Record<string, unknown>> },
+  ): Promise<void> {
+    const { task, item } = a;
+    const [{ n }] = (
+      await tx.db.execute<{ n: number }>(sql`select count(*)::int as n from runs where task_id = ${task.id}`)
+    ).rows as [{ n: number }];
+    for (const e of a.effects) {
+      switch (e.type) {
+        case 'harness.run':
+          await this.send(
+            tx,
+            'harness',
+            { taskId: task.id, cycle: task.cycle },
+            `harness:${task.id}:${task.cycle}:${n + 1}`,
+          );
+          break;
+        case 'checks.run':
+          await this.send(
+            tx,
+            'checks',
+            { taskId: task.id, cycle: task.cycle },
+            `checks:${task.id}:${task.cycle}:${n}`,
+          );
+          break;
+        case 'act.decide':
+          await this.send(
+            tx,
+            'act',
+            { taskId: task.id, cycle: task.cycle },
+            `act:${task.id}:${task.cycle}:${n}`,
+          );
+          break;
+        case 'comment.escalation': {
+          const reason = String(e.reason);
+          await this.comment(
+            tx,
+            item,
+            `escalation:${task.key}:${task.cycle}:${n}`,
+            renderEscalation({
+              externalKey: item.externalKey,
+              reason,
+              questions: [],
+              stepId: `${task.key}-${task.cycle}`,
+            }),
+          );
+          break;
+        }
+        case 'run.kill':
+          await this.send(
+            tx,
+            'kill',
+            { taskId: task.id },
+            `kill-task:${task.id}:${task.updatedAt.getTime()}`,
+          );
+          break;
+        case 'schedule':
+          await this.send(tx, 'tick', {}, 'tick');
+          break;
+        default:
+          // comment.phase and subissue.close are tracker-sync effects added in M3.
+          break;
+      }
+    }
+  }
+
+  private async renderComment(
+    tx: TxContext,
+    item: WorkItemRow,
+    template: string,
+    reason: string | null,
+    stamp: number,
+  ): Promise<void> {
+    switch (template) {
+      case 'picked_up':
+        return this.comment(tx, item, 'picked_up', renderPickedUp({ externalKey: item.externalKey }));
+      case 'approval':
+        return this.comment(
+          tx,
+          item,
+          `approval:${stamp}`,
+          renderDone({
+            externalKey: item.externalKey,
+            prUrl: linkText('pr', item.id),
+            summary: 'Every task passed its checks and acceptance review.',
+          }),
+        );
+      case 'escalation':
+        return this.comment(
+          tx,
+          item,
+          `escalation:${stamp}`,
+          renderEscalation({
+            externalKey: item.externalKey,
+            reason: reason ?? 'needs a decision',
+            questions: [],
+            stepId: String(stamp),
+          }),
+        );
+      default: {
+        const text: Record<string, string> = {
+          questions: 'needs more detail before work can start. Questions follow.',
+          rejected: `will not work on this: ${reason ?? 'out of scope'}.`,
+          ask_type: `is not sure what kind of work this is (${reason ?? 'low confidence'}). Reply with \`/factory type <feature|bug|refactor|docs|ops|idea|question>\`.`,
+          done: 'is done with this item. Thanks!',
+          paused: 'paused this item. Resume with `/factory resume`.',
+          resumed: 'resumed this item.',
+          cancelled: 'stopped work on this item.',
+        };
+        return this.comment(
+          tx,
+          item,
+          `${template}:${stamp}`,
+          `${marker('status', { item: item.externalKey, step: template })}\n**Factory** ${text[template] ?? template}`,
+        );
+      }
+    }
+  }
+
+  private async syncStatus(tx: TxContext, item: WorkItemRow): Promise<void> {
+    const { config } = await loadProject(tx.db, item.projectId);
+    if (!config.sync.mirror_status) return;
+    const provider = item.provider as Provider;
+    const labels = [
+      item.kind ? `factory:kind/${item.kind}` : null,
+      item.state === 'escalated' ? 'factory:blocked' : null,
+    ].filter((l): l is string => l !== null);
+    await enqueueOutbox(tx.db, {
+      projectId: item.projectId,
+      provider,
+      op: { op: 'issue.labels.set', issue: item.externalId, labels },
+      idempotencyKey: `${item.id}:labels:${item.state}:${item.updatedAt.getTime()}`,
+    });
+    const status =
+      config.status_mapping[provider]?.[item.state as keyof (typeof config.status_mapping)['github']];
+    if (status) {
+      await enqueueOutbox(tx.db, {
+        projectId: item.projectId,
+        provider,
+        op: { op: 'issue.status.set', issue: item.externalId, status },
+        idempotencyKey: `${item.id}:status:${item.state}:${item.updatedAt.getTime()}`,
+      });
+    }
+  }
+
+  private async closeSubIssues(_tx: TxContext, _item: WorkItemRow): Promise<void> {
+    // Sub-issues are created in M3 (tracker as project management).
+  }
+
+  /**
+   * plan.valid: activate the newest plan version, supersede unfinished tasks of older plans, create the
+   * new tasks pinned to each role's current published version, and promote the ones with no dependencies.
+   */
+  private async applyPlan(tx: TxContext, item: WorkItemRow): Promise<void> {
+    const [plan] = await tx.db
+      .select()
+      .from(plans)
+      .where(eq(plans.workItemId, item.id))
+      .orderBy(desc(plans.version))
+      .limit(1);
+    if (!plan) throw new Error(`plan.apply: no plan for ${item.id}`);
+    const old = await tx.db
+      .select({ id: plans.id })
+      .from(plans)
+      .where(and(eq(plans.workItemId, item.id), eq(plans.active, true)));
+    for (const o of old.filter((p) => p.id !== plan.id)) {
+      const unfinished = await tx.db
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(and(eq(tasks.planId, o.id), inArray(tasks.state, [...ACTIVE_TASK])));
+      for (const t of unfinished) await this.ctx.engine.task(t.id, { type: 'supersede' }, { tx });
+    }
+    await tx.db
+      .update(plans)
+      .set({ active: false })
+      .where(and(eq(plans.workItemId, item.id), eq(plans.active, true)));
+    await tx.db.update(plans).set({ active: true }).where(eq(plans.id, plan.id));
+
+    const { project } = await loadProject(tx.db, item.projectId);
+    const config = configOf(project);
+    const body = plan.body as Plan;
+    for (const t of body.tasks) {
+      const role = await currentRoleVersion(tx.db, t.role);
+      if (!role) throw new Error(`plan.apply: role ${t.role} has no published version`);
+      const spec = parseRoleSpec(role.spec);
+      await tx.db.insert(tasks).values({
+        id: newId(),
+        workItemId: item.id,
+        planId: plan.id,
+        key: t.key,
+        title: t.title,
+        roleId: t.role,
+        roleVersion: role.version,
+        harness: t.harness ?? spec.harness,
+        dependsOn: t.depends_on,
+        acceptance: t.acceptance,
+        allowedPaths: t.allowed_paths,
+        maxCycles: Math.min(spec.budget.max_cycles, config.policies.max_cycles_per_task),
+      });
+    }
+    await appendEvent(tx.db, {
+      projectId: item.projectId,
+      workItemId: item.id,
+      type: 'plan.applied',
+      data: { plan_id: plan.id, version: plan.version, tasks: body.tasks.length },
+    });
+    await this.ctx.engine.promoteReady(plan.id, tx);
+  }
+}
+
+/** Latest run of a task, for job handlers. */
+export async function latestRun(tx: Pick<TxContext, 'db'>, taskId: string) {
+  const [r] = await tx.db
+    .select()
+    .from(runs)
+    .where(eq(runs.taskId, taskId))
+    .orderBy(desc(runs.createdAt))
+    .limit(1);
+  return r ?? null;
+}

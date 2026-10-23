@@ -117,6 +117,8 @@ export const FactoryConfigSchema = z.object({
       daily_usd: z.number().min(0).default(60),
       per_work_item_usd: z.number().min(0).default(15),
       task_wall_clock_minutes: z.number().min(1).default(30),
+      /** Section 11.1 "work item budget in minutes"; not in the section 16 example (docs/decisions/0004). */
+      per_work_item_minutes: z.number().min(1).default(480),
     })
     .prefault({}),
   checks: z

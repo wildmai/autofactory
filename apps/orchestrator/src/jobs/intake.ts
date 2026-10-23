@@ -1,0 +1,425 @@
+import { type Plan, validate } from '@factory/contracts';
+import {
+  events,
+  and,
+  appendEvent,
+  bindings,
+  desc,
+  eq,
+  inboundEvents,
+  newId,
+  plans,
+  roleVersions,
+  roles,
+  workItems,
+} from '@factory/db';
+import { validatePlan } from '@factory/engine';
+import { parseRoleSpec } from '@factory/registry';
+import {
+  GithubClient,
+  type NormalizedComment,
+  type NormalizedIssue,
+  evaluateTrigger,
+} from '@factory/trackers';
+import { type AppContext, type BindingRow, type configOf, loadProject } from '../context';
+
+/** Payload stored in inbound_events by the reconcile poll; webhooks store the provider's raw body. */
+export type PolledPayload = {
+  source: 'poll';
+  bindingId: string;
+  issue?: NormalizedIssue;
+  comment?: NormalizedComment;
+};
+
+function fromGithubWebhook(
+  eventType: string,
+  body: Record<string, unknown>,
+): { issue?: NormalizedIssue; comment?: NormalizedComment; repo: string | null } {
+  const repo = (body.repository as { full_name?: string } | undefined)?.full_name ?? null;
+  const raw = body.issue as Parameters<typeof GithubClient.normalize>[0] | undefined;
+  if (!raw || (raw as { pull_request?: unknown }).pull_request) return { repo };
+  const issue = GithubClient.normalize(raw, `https://github.com/${repo}`);
+  if (eventType === 'issue_comment' && body.comment) {
+    const c = body.comment as {
+      id: number;
+      body: string;
+      user: { login: string; type?: string };
+      created_at: string;
+    };
+    return {
+      repo,
+      issue,
+      comment: {
+        id: String(c.id),
+        issue: issue.externalId,
+        author: c.user.login,
+        authorIsBot: c.user.type === 'Bot' || c.user.login.endsWith('[bot]'),
+        body: c.body,
+        createdAt: c.created_at,
+      },
+    };
+  }
+  return { repo, issue };
+}
+
+async function bindingForRepo(ctx: AppContext, repo: string | null): Promise<BindingRow | null> {
+  if (!repo) return null;
+  const all = await ctx.db.select().from(bindings).where(eq(bindings.provider, 'github'));
+  return (
+    all.find((b) => {
+      const r = b.externalRef as { owner: string; repo: string };
+      return `${r.owner}/${r.repo}`.toLowerCase() === repo.toLowerCase();
+    }) ?? null
+  );
+}
+
+export async function intakeJob(ctx: AppContext, data: { inboundEventId: string }): Promise<void> {
+  const [ev] = await ctx.db.select().from(inboundEvents).where(eq(inboundEvents.id, data.inboundEventId));
+  if (!ev || ev.processedAt) return;
+  const done = (error: string | null) =>
+    ctx.db.update(inboundEvents).set({ processedAt: new Date(), error }).where(eq(inboundEvents.id, ev.id));
+
+  let binding: BindingRow | null = null;
+  let issue: NormalizedIssue | undefined;
+  let comment: NormalizedComment | undefined;
+  const payload = ev.payload as PolledPayload & Record<string, unknown>;
+  if (payload.source === 'poll') {
+    binding = (await ctx.db.select().from(bindings).where(eq(bindings.id, payload.bindingId)))[0] ?? null;
+    issue = payload.issue;
+    comment = payload.comment;
+  } else if (ev.provider === 'github') {
+    const parsed = fromGithubWebhook(ev.eventType, payload);
+    binding = await bindingForRepo(ctx, parsed.repo);
+    issue = parsed.issue;
+    comment = parsed.comment;
+  }
+  if (!binding) return void (await done('no binding for this event'));
+  const { project, config } = await loadProject(ctx.db, binding.projectId);
+  const tracker = await ctx.trackers.forBinding(binding);
+
+  if (comment && !issue) issue = await tracker.getIssue(comment.issue);
+  if (!issue) return void (await done('not an issue event'));
+
+  const [existing] = await ctx.db
+    .select()
+    .from(workItems)
+    .where(
+      and(
+        eq(workItems.projectId, project.id),
+        eq(workItems.provider, binding.provider),
+        eq(workItems.externalId, issue.externalId),
+      ),
+    );
+
+  if (existing) {
+    // People own title, body and labels; refresh them for the next briefing (section 7.6).
+    await ctx.db
+      .update(workItems)
+      .set({ title: issue.title, body: issue.body, labels: issue.labels })
+      .where(eq(workItems.id, existing.id));
+    if (issue.state === 'closed') await ctx.engine.workItem(existing.id, { type: 'issue.closed' });
+    if (comment) await ctx.handleComment(existing.id, comment, tracker);
+    ctx.notify();
+    return void (await done(null));
+  }
+  if (comment) return void (await done('comment on an untracked issue'));
+  if (config.policies.intake_paused) return void (await done('intake paused'));
+
+  const botLogin =
+    tracker instanceof GithubClient
+      ? await tracker.botLogin().catch(() => null)
+      : ((tracker as { botLogin?: string }).botLogin ?? null);
+  const decision = evaluateTrigger(issue, config.triggers, {
+    botLogin,
+    authorHasWriteAccess: config.triggers.require_write_access
+      ? await tracker.actorCanCommand(issue.author)
+      : true,
+  });
+  if (!decision.accepted) {
+    ctx.logger.info(
+      { project: project.slug, issue: issue.externalKey, reason: decision.reason },
+      'intake ignored',
+    );
+    return void (await done(`ignored: ${decision.reason}`));
+  }
+
+  const id = newId();
+  const inserted = await ctx.db
+    .insert(workItems)
+    .values({
+      id,
+      projectId: project.id,
+      provider: binding.provider,
+      externalId: issue.externalId,
+      externalKey: issue.externalKey,
+      url: issue.url,
+      title: issue.title,
+      body: issue.body,
+      author: issue.author,
+      labels: issue.labels,
+      budgetUsd: config.budgets.per_work_item_usd.toFixed(4),
+    })
+    .onConflictDoNothing()
+    .returning({ id: workItems.id });
+  if (inserted.length) {
+    await appendEvent(ctx.db, {
+      projectId: project.id,
+      workItemId: id,
+      type: 'work_item.created',
+      data: { key: issue.externalKey, title: issue.title },
+    });
+    await ctx.engine.workItem(id, { type: 'intake.accepted' });
+  }
+  await done(null);
+  ctx.notify();
+}
+
+/** Every 5 minutes per binding (section 7.3): catch issues and comments that webhooks missed. */
+export async function reconcileJob(ctx: AppContext, data: { bindingId: string }): Promise<void> {
+  const [binding] = await ctx.db.select().from(bindings).where(eq(bindings.id, data.bindingId));
+  if (!binding || binding.status !== 'verified') return;
+  const tracker = await ctx.trackers.forBinding(binding);
+  const [last] = await ctx.db
+    .select()
+    .from(events)
+    .where(and(eq(events.projectId, binding.projectId), eq(events.type, 'reconcile.cursor')))
+    .orderBy(desc(events.id))
+    .limit(1);
+  const cursors =
+    (last?.data as { binding: string; issues: string; comments: string } | undefined)?.binding === binding.id
+      ? (last!.data as { issues: string; comments: string })
+      : await latestCursor(ctx, binding);
+
+  const { issues, cursor } = await tracker.listIssuesUpdatedSince(cursors.issues);
+  let ingested = 0;
+  for (const issue of issues)
+    ingested += await ingest(
+      ctx,
+      binding,
+      `poll:${binding.id}:issue:${issue.externalId}:${issue.updatedAt}`,
+      'issue.polled',
+      { source: 'poll', bindingId: binding.id, issue },
+    );
+
+  let commentCursor = cursors.comments;
+  const open = await ctx.db
+    .select()
+    .from(workItems)
+    .where(and(eq(workItems.projectId, binding.projectId), eq(workItems.provider, binding.provider)));
+  for (const wi of open.filter((w) => !['done', 'rejected', 'cancelled', 'failed'].includes(w.state))) {
+    for (const c of await tracker.listCommentsSince(wi.externalId, cursors.comments)) {
+      ingested += await ingest(ctx, binding, `poll:${binding.id}:comment:${c.id}`, 'comment.polled', {
+        source: 'poll',
+        bindingId: binding.id,
+        comment: c,
+      });
+      if (c.createdAt > commentCursor) commentCursor = c.createdAt;
+    }
+  }
+  await appendEvent(ctx.db, {
+    projectId: binding.projectId,
+    type: 'reconcile.cursor',
+    data: { binding: binding.id, issues: cursor, comments: commentCursor, ingested },
+  });
+}
+
+async function latestCursor(
+  ctx: AppContext,
+  binding: BindingRow,
+): Promise<{ issues: string; comments: string }> {
+  const rows = await ctx.db
+    .select()
+    .from(events)
+    .where(and(eq(events.projectId, binding.projectId), eq(events.type, 'reconcile.cursor')))
+    .orderBy(desc(events.id))
+    .limit(50);
+  const mine = rows.find((r) => (r.data as { binding?: string }).binding === binding.id);
+  return (mine?.data as { issues: string; comments: string } | undefined) ?? { issues: '', comments: '' };
+}
+
+async function ingest(
+  ctx: AppContext,
+  binding: BindingRow,
+  deliveryId: string,
+  eventType: string,
+  payload: PolledPayload,
+): Promise<number> {
+  const id = newId();
+  const r = await ctx.db
+    .insert(inboundEvents)
+    .values({ id, provider: binding.provider, deliveryId, eventType, payload })
+    .onConflictDoNothing()
+    .returning({ id: inboundEvents.id });
+  if (!r.length) return 0;
+  await ctx.queue.send('intake', { inboundEventId: id }, { singletonKey: `intake:${id}` });
+  return 1;
+}
+
+/** Binding verification (section 7.2) plus the harness checks shared by both providers. */
+export async function verifyJob(ctx: AppContext, data: { bindingId: string }): Promise<void> {
+  const [binding] = await ctx.db.select().from(bindings).where(eq(bindings.id, data.bindingId));
+  if (!binding) return;
+  const { config } = await loadProject(ctx.db, binding.projectId);
+  const tracker = await ctx.trackers.forBinding(binding);
+  const results = await tracker.verify();
+  for (const h of ['claude_code', 'codex'] as const) {
+    const version = ctx.harnessVersions[h];
+    if (config.harnesses[h].slots === 0) continue;
+    results.push({
+      check: `Harness ${h}`,
+      ok: ctx.harnessAvailable(h, config),
+      warning: h === 'codex' && !version ? true : undefined,
+      detail: version
+        ? `version ${version}${config.harnesses[h].pinned_version ? `, pinned ${config.harnesses[h].pinned_version}` : ''}`
+        : 'not installed',
+      fix: version ? 'Install the pinned version or set allow_unpinned' : 'Sign in or set the API key env',
+    });
+  }
+  const ok = results.every((r) => r.ok || r.warning);
+  await ctx.db
+    .update(bindings)
+    .set({ status: ok ? 'verified' : 'failed', verification: results, verifiedAt: ok ? new Date() : null })
+    .where(eq(bindings.id, binding.id));
+  await appendEvent(ctx.db, {
+    projectId: binding.projectId,
+    type: 'binding.verified',
+    data: { binding: binding.id, ok, failed: results.filter((r) => !r.ok).map((r) => r.check) },
+  });
+  if (ok)
+    await ctx.queue.send('reconcile', { bindingId: binding.id }, { singletonKey: `reconcile:${binding.id}` });
+  ctx.notify();
+}
+
+/** judge job: intake.triage, routed by code (section 10.4). */
+export async function judgeJob(
+  ctx: AppContext,
+  data: { workItemId: string; checkpoint: string },
+): Promise<void> {
+  const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
+  if (!item || item.state !== 'triaging') return;
+  const { project } = await loadProject(ctx.db, item.projectId);
+  const t = await ctx.judgments.triage(project, item);
+  await routeTriage(ctx, item.id, t);
+}
+
+export async function routeTriage(
+  ctx: AppContext,
+  workItemId: string,
+  t: Awaited<ReturnType<AppContext['judgments']['triage']>>,
+): Promise<void> {
+  await ctx.db
+    .update(workItems)
+    .set({ triage: t, size: t.size, riskFlags: t.highRisk ? ['high_risk'] : [] })
+    .where(eq(workItems.id, workItemId));
+  await ctx.engine.workItem(
+    workItemId,
+    {
+      type: 'triage.routed',
+      route: t.route,
+      kind: t.kind,
+      readiness: t.readiness,
+      duplicateOf: t.duplicateOf,
+      reason: t.reason,
+    },
+    { duplicateAboveAuto: t.duplicateAboveAuto },
+  );
+  ctx.notify();
+}
+
+/** supervisor job: plan / replan / triage (section 11). Plans are validated in code before they apply. */
+export async function supervisorJob(
+  ctx: AppContext,
+  data: { workItemId: string; mode: 'plan' | 'replan' | 'triage'; note: string | null; attempt: number },
+): Promise<void> {
+  const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
+  if (!item) return;
+  const { project, config } = await loadProject(ctx.db, item.projectId);
+  if (data.mode === 'triage') {
+    if (item.state !== 'triaging') return;
+    const t = await ctx.supervisor.triage(project, item);
+    // The supervisor's answer is routed as auto (section 6.1, "then re-route as auto").
+    await routeTriage(ctx, item.id, { ...t, route: t.route === 'human' ? 'human' : 'auto' });
+    return;
+  }
+  const expected = data.mode === 'plan' ? 'planning' : 'replanning';
+  if (item.state !== expected) return;
+
+  const errorsOf = async (o: Awaited<ReturnType<typeof ctx.supervisor.plan>>) =>
+    o.ok ? planErrors(ctx, o.plan, config, item) : o.errors;
+  let outcome = await ctx.supervisor.plan(project, item, data.mode, data.note, data.attempt);
+  let finalErrors = await errorsOf(outcome);
+  if (finalErrors.length && data.attempt === 1) {
+    // One repair turn with the errors fed back (section 11.1).
+    const note = `${data.note ? `${data.note}\n\n` : ''}Your last plan was rejected:\n${finalErrors.join('\n')}`;
+    outcome = await ctx.supervisor.plan(project, item, data.mode, note, 2);
+    finalErrors = await errorsOf(outcome);
+  }
+  if (!outcome.ok || finalErrors.length) {
+    await appendEvent(ctx.db, {
+      projectId: project.id,
+      workItemId: item.id,
+      type: 'plan.rejected',
+      data: { errors: finalErrors },
+    });
+    ctx.logger.warn({ work_item: item.id, errors: finalErrors }, 'plan rejected');
+    await ctx.engine.workItem(item.id, { type: 'plan.invalid', attempt: 2, errors: finalErrors });
+    return;
+  }
+  const [last] = await ctx.db
+    .select({ v: plans.version })
+    .from(plans)
+    .where(eq(plans.workItemId, item.id))
+    .orderBy(desc(plans.version))
+    .limit(1);
+  await ctx.db.insert(plans).values({
+    id: newId(),
+    workItemId: item.id,
+    version: (last?.v ?? 0) + 1,
+    body: outcome.plan,
+    runId: outcome.runId,
+    active: false,
+  });
+  await ctx.engine.workItem(item.id, { type: 'plan.valid' });
+  ctx.notify();
+}
+
+async function planErrors(
+  ctx: AppContext,
+  plan: Plan,
+  config: ReturnType<typeof configOf>,
+  item: { kind: string | null; triage: unknown },
+): Promise<string[]> {
+  const schema = validate<Plan>('plan', plan);
+  if (!schema.ok) return schema.errors;
+  const published = await ctx.db
+    .select({ id: roles.id, spec: roleVersions.spec })
+    .from(roles)
+    .innerJoin(
+      roleVersions,
+      and(eq(roleVersions.roleId, roles.id), eq(roleVersions.version, roles.currentVersion)),
+    )
+    .where(and(eq(roles.archived, false), eq(roleVersions.published, true)));
+  const roleMap = new Map(
+    published.map((r) => {
+      const spec = parseRoleSpec(r.spec);
+      return [r.id, { writes: spec.group === 'worker' && spec.output_schema === 'work_report' }];
+    }),
+  );
+  const installed = new Set(
+    (['claude_code', 'codex'] as const).filter((h) => ctx.harnessAvailable(h, config)),
+  );
+  const readiness = (item.triage as { readiness?: number } | null)?.readiness ?? null;
+  return validatePlan(plan, {
+    roles: roleMap,
+    installedHarnesses: installed,
+    playbook:
+      item.kind && ctx.supervisor.followsPlaybooks ? (ctx.registry.playbooks.get(item.kind) ?? null) : null,
+    readiness,
+    budgetMinutes: config.budgets.per_work_item_minutes,
+  });
+}
+
+export async function analystJob(ctx: AppContext, data: { workItemId: string }): Promise<void> {
+  // M2: the analyst `clarify` run posts its questions. Until then the questions comment asks for detail.
+  ctx.logger.info({ work_item: data.workItemId }, 'analyst clarify requested');
+}

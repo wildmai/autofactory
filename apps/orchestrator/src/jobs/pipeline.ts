@@ -1,0 +1,155 @@
+import { join } from 'node:path';
+import { runChecks } from '@factory/checks';
+import { and, appendEvent, asc, eq, plans, sql, tasks, workItems } from '@factory/db';
+import { renderPrBody } from '@factory/trackers';
+import type { Provider } from '@factory/trackers';
+import { integrationBranch } from '@factory/workspace';
+import { type AppContext, configOf, loadProject } from '../context';
+import { enqueueOutbox, linkRef, linkText } from '../outbox';
+import { spendToday } from '../spend';
+
+/**
+ * Section 11.3: when every task is accepted, run the full checks on the integration branch, push it,
+ * open a draft PR, and mark it ready when the checks pass.
+ */
+export async function integrateJob(ctx: AppContext, data: { workItemId: string }): Promise<void> {
+  const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
+  if (!item || item.state !== 'accepting') return;
+  const { project, config } = await loadProject(ctx.db, item.projectId);
+  const ws = await ctx.workspace(project);
+  const checkout = await ws.integrationCheckout(item.externalKey);
+  const results = await runChecks({
+    cwd: checkout,
+    baseRef: `origin/${config.project.default_branch}`,
+    config: { ...config.checks, max_diff_lines: Number.MAX_SAFE_INTEGER, custom: config.checks.custom },
+    allowedPaths: [],
+    forbiddenPaths: config.policies.forbidden_paths,
+    logDir: join(ctx.env.FACTORY_HOME, 'artifacts', `integrate-${item.id}`),
+  });
+  const failed = results.filter((r) => !r.ok && r.required);
+  await appendEvent(ctx.db, {
+    projectId: project.id,
+    workItemId: item.id,
+    type: 'integration.checked',
+    data: {
+      ok: failed.length === 0,
+      checks: results.map((r) => ({ name: r.name, ok: r.ok, summary: r.summary })),
+    },
+  });
+
+  const branch = await ws.pushIntegration(item.externalKey);
+  const provider = item.provider as Provider;
+  const [plan] = await ctx.db
+    .select()
+    .from(plans)
+    .where(and(eq(plans.workItemId, item.id), eq(plans.active, true)));
+  const planTasks = plan
+    ? await ctx.db.select().from(tasks).where(eq(tasks.planId, plan.id)).orderBy(asc(tasks.createdAt))
+    : [];
+  const body = renderPrBody({
+    issueRef: provider === 'github' ? `#${item.externalId}` : item.url,
+    summary: (plan?.body as { summary?: string } | undefined)?.summary ?? item.title,
+    tasks: planTasks.map((t) => ({ title: `${t.key}: ${t.title}`, ref: null })),
+  });
+  const pr = {
+    op: 'pr.upsert' as const,
+    head: branch,
+    base: config.project.default_branch,
+    title: `${item.externalKey}: ${item.title}`,
+    body,
+    issue: item.externalId,
+  };
+  const link = { entityType: 'pr', entityId: item.id };
+  const head = (await ws.head(branch)).slice(0, 12);
+  await enqueueOutbox(ctx.db, {
+    projectId: project.id,
+    provider,
+    op: { ...pr, draft: true },
+    idempotencyKey: `${item.id}:pr:draft:${head}`,
+    link,
+  });
+
+  if (failed.length) {
+    const reason = `Full checks failed on ${integrationBranch(item.externalKey)}: ${failed.map((f) => f.summary).join('; ')}`;
+    await ctx.engine.workItem(item.id, { type: 'integration.failed', reason });
+  } else {
+    await enqueueOutbox(ctx.db, {
+      projectId: project.id,
+      provider,
+      op: { ...pr, draft: false },
+      idempotencyKey: `${item.id}:pr:ready:${head}`,
+      link,
+    });
+    await ctx.engine.workItem(item.id, { type: 'pr.ready' });
+  }
+  ctx.notify();
+}
+
+export { linkRef, linkText };
+
+/**
+ * Section 6.4 scheduler tick: promote pending tasks, then start ready tasks while harness slots and the
+ * per-item parallel limit allow. Risk-flagged items first, then oldest.
+ */
+export async function tickJob(ctx: AppContext): Promise<void> {
+  const active = await ctx.db.execute<{ plan_id: string }>(sql`
+    select p.id as plan_id from plans p join work_items w on w.id = p.work_item_id
+    where p.active and w.state = 'in_progress'`);
+  for (const r of active.rows) await ctx.engine.promoteReady(r.plan_id);
+
+  const ready = await ctx.db.execute<{
+    id: string;
+    harness: 'claude_code' | 'codex';
+    work_item_id: string;
+    project_id: string;
+  }>(sql`
+    select t.id, t.harness, t.work_item_id, w.project_id from tasks t
+    join work_items w on w.id = t.work_item_id
+    join plans p on p.id = t.plan_id and p.active
+    where t.state = 'ready' and w.state = 'in_progress'
+    order by (cardinality(w.risk_flags) > 0) desc, w.created_at, t.created_at`);
+  if (!ready.rows.length) return;
+
+  const busy = await ctx.db.execute<{ harness: string; n: number }>(sql`
+    select harness, count(*)::int as n from tasks where state = 'running' group by harness`);
+  const running: Record<string, number> = Object.fromEntries(busy.rows.map((r) => [r.harness, r.n]));
+  const perItem = await ctx.db.execute<{ work_item_id: string; n: number }>(sql`
+    select work_item_id, count(*)::int as n from tasks where state in ('running', 'checking', 'deciding') group by work_item_id`);
+  const itemActive: Record<string, number> = Object.fromEntries(
+    perItem.rows.map((r) => [r.work_item_id, r.n]),
+  );
+  const projectCache = new Map<string, Awaited<ReturnType<typeof loadProject>> & { capReached: boolean }>();
+
+  for (const t of ready.rows) {
+    let p = projectCache.get(t.project_id);
+    if (!p) {
+      const loaded = await loadProject(ctx.db, t.project_id);
+      const capReached =
+        (await spendToday(ctx.db, t.project_id, loaded.config.project.timezone)) >=
+        loaded.config.budgets.daily_usd;
+      p = { ...loaded, capReached };
+      projectCache.set(t.project_id, p);
+    }
+    if (p.capReached) continue;
+    const slots = p.config.harnesses[t.harness].slots;
+    if ((running[t.harness] ?? 0) >= slots) continue;
+    if ((itemActive[t.work_item_id] ?? 0) >= p.config.policies.max_parallel_tasks) continue;
+    if (!ctx.harnessAvailable(t.harness, p.config)) continue;
+    const moved = await ctx.engine.task(t.id, { type: 'slot.acquired' });
+    if (moved) {
+      running[t.harness] = (running[t.harness] ?? 0) + 1;
+      itemActive[t.work_item_id] = (itemActive[t.work_item_id] ?? 0) + 1;
+    }
+  }
+  ctx.notify();
+}
+
+export async function killJob(
+  ctx: AppContext,
+  data: { workItemId?: string; taskId?: string },
+): Promise<void> {
+  const n = ctx.runs.kill(data);
+  ctx.logger.info({ ...data, killed: n }, 'kill');
+}
+
+export { configOf };

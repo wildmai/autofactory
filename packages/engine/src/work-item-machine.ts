@@ -83,6 +83,7 @@ export type WorkItemEvent =
   | { type: 'task.replan_requested'; reason: string }
   | { type: 'task.escalated'; reason: string }
   | { type: 'pr.ready' }
+  | { type: 'integration.failed'; reason: string }
   | { type: 'pr.merged'; hasWriteAccess: boolean }
   | { type: 'budget.exceeded'; reason: string };
 
@@ -322,6 +323,18 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
       return null;
 
     case 'accepting':
+      // Not in the 6.1 table: full checks on the integration branch can fail (docs/decisions/0004).
+      if (event.type === 'integration.failed') {
+        return {
+          next: 'escalated',
+          pausedFrom: 'in_progress',
+          effects: [
+            { type: 'attention', reason: event.reason },
+            comment('escalation', event.reason),
+            { type: 'status.sync' },
+          ],
+        };
+      }
       if (event.type === 'pr.ready') {
         return {
           next: 'awaiting_approval',

@@ -11,6 +11,10 @@ import {
   plans,
   roleVersions,
   roles,
+  sql,
+  tasks,
+  trackerLinks,
+  withTx,
   workItems,
 } from '@factory/db';
 import { capBriefing, validatePlan } from '@factory/engine';
@@ -21,12 +25,16 @@ import {
   type NormalizedIssue,
   type Provider,
   evaluateTrigger,
+  isFactoryLabel,
   marker,
+  renderEscalation,
 } from '@factory/trackers';
-import { type AppContext, type BindingRow, type configOf, loadProject } from '../context';
-import { enqueueOutbox } from '../outbox';
+import { type AppContext, type BindingRow, type configOf, loadProject, playbookFor } from '../context';
+import { enqueueOutbox, hash } from '../outbox';
+import { SCHEDULED_LABEL, readScheduledMarker } from '../schedules';
 import { runRole } from '../strategies/role-run';
 import { issueSection } from '../strategies/supervisor';
+import { TrackerSync } from '../sync';
 
 /** Payload stored in inbound_events by the reconcile poll; webhooks store the provider's raw body. */
 export type PolledPayload = {
@@ -117,29 +125,53 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
     );
 
   if (existing) {
-    // People own title, body and labels; refresh them for the next briefing (section 7.6).
+    // People own title, body and non-factory labels; refresh them for the next briefing (section 7.6).
     await ctx.db
       .update(workItems)
       .set({ title: issue.title, body: issue.body, labels: issue.labels })
       .where(eq(workItems.id, existing.id));
     if (issue.state === 'closed') await ctx.engine.workItem(existing.id, { type: 'issue.closed' });
+    else if (!comment) await revertFactoryLabels(ctx, existing, issue);
     if (comment) await ctx.handleComment(existing.id, comment, tracker);
     ctx.notify();
     return void (await done(null));
   }
+  // A task's sub-issue: closing it by hand stops that task and escalates the work item (7.6).
+  const [taskLink] = await ctx.db
+    .select()
+    .from(trackerLinks)
+    .where(
+      and(
+        eq(trackerLinks.projectId, project.id),
+        eq(trackerLinks.provider, binding.provider),
+        eq(trackerLinks.entityType, 'task'),
+        eq(trackerLinks.externalId, issue.externalId),
+      ),
+    );
+  if (taskLink) {
+    if (issue.state === 'closed' && !comment) await subIssueClosed(ctx, taskLink.entityId);
+    return void (await done(null));
+  }
   if (comment) return void (await done('comment on an untracked issue'));
-  if (config.policies.intake_paused) return void (await done('intake paused'));
 
   const botLogin =
     tracker instanceof GithubClient
       ? await tracker.botLogin().catch(() => null)
       : ((tracker as { botLogin?: string }).botLogin ?? null);
-  const decision = evaluateTrigger(issue, config.triggers, {
-    botLogin,
-    authorHasWriteAccess: config.triggers.require_write_access
-      ? await tracker.actorCanCommand(issue.author)
-      : true,
-  });
+  // A scheduled job's issue, opened by the factory itself (section 15): trusted only when the bot wrote it.
+  const scheduled =
+    issue.author === botLogin && issue.labels.includes(SCHEDULED_LABEL)
+      ? readScheduledMarker(issue.body)
+      : null;
+  if (config.policies.intake_paused && !scheduled) return void (await done('intake paused'));
+  const decision = scheduled
+    ? { accepted: true as const, reason: 'scheduled' }
+    : evaluateTrigger(issue, config.triggers, {
+        botLogin,
+        authorHasWriteAccess: config.triggers.require_write_access
+          ? await tracker.actorCanCommand(issue.author)
+          : true,
+      });
   if (!decision.accepted) {
     ctx.logger.info(
       { project: project.slug, issue: issue.externalKey, reason: decision.reason },
@@ -163,6 +195,7 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
       author: issue.author,
       labels: issue.labels,
       budgetUsd: config.budgets.per_work_item_usd.toFixed(4),
+      ...(scheduled ? { kind: 'scheduled' as const, triage: { playbook: scheduled.playbook } } : {}),
     })
     .onConflictDoNothing()
     .returning({ id: workItems.id });
@@ -171,11 +204,92 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
       projectId: project.id,
       workItemId: id,
       type: 'work_item.created',
-      data: { key: issue.externalKey, title: issue.title },
+      data: {
+        key: issue.externalKey,
+        title: issue.title,
+        ...(scheduled ? { schedule: scheduled.scheduleId } : {}),
+      },
     });
     await ctx.engine.workItem(id, { type: 'intake.accepted' });
   }
   await done(null);
+  ctx.notify();
+}
+
+/**
+ * Section 7.6: labels starting with `factory:` belong to the factory. A person's edit is reverted with a
+ * comment that names the command to use instead. Skipped while our own label write is still queued.
+ */
+async function revertFactoryLabels(
+  ctx: AppContext,
+  item: typeof workItems.$inferSelect,
+  issue: NormalizedIssue,
+): Promise<void> {
+  const { config } = await loadProject(ctx.db, item.projectId);
+  if (!config.sync.mirror_status) return;
+  const expected = TrackerSync.workItemLabels(item).sort();
+  const actual = issue.labels.filter(isFactoryLabel).sort();
+  if (expected.join(',') === actual.join(',')) return;
+  if (await TrackerSync.labelsOurs({ db: ctx.db }, item, actual)) return;
+  const stamp = hash(`${actual.join(',')}@${issue.updatedAt}`);
+  const provider = item.provider as Provider;
+  await withTx(ctx.database.pool, async (tx) => {
+    await enqueueOutbox(tx.db, {
+      projectId: item.projectId,
+      provider,
+      op: { op: 'issue.labels.set', issue: item.externalId, labels: expected },
+      idempotencyKey: `${item.id}:labels:revert:${stamp}`,
+    });
+    await enqueueOutbox(tx.db, {
+      projectId: item.projectId,
+      provider,
+      op: {
+        op: 'comment.upsert',
+        issue: item.externalId,
+        body: `${marker('status', { item: item.externalKey, step: `labels-${stamp}` })}\n**Factory** put its labels back (${expected.map((l) => `\`${l}\``).join(', ') || 'none'}). Labels starting with \`factory:\` are managed by the factory; steer with \`/factory type <kind>\`, \`/factory pause\` or \`/factory stop\` instead.`,
+      },
+      idempotencyKey: `${item.id}:comment:labels-revert:${stamp}`,
+    });
+    await appendEvent(tx.db, {
+      projectId: item.projectId,
+      workItemId: item.id,
+      type: 'ownership.reverted',
+      data: { field: 'labels', found: actual, restored: expected },
+    });
+  });
+}
+
+/** A task's sub-issue closed by a person: treated as `/factory stop` for that task, which escalates the item. */
+async function subIssueClosed(ctx: AppContext, taskId: string): Promise<void> {
+  const [task] = await ctx.db.select().from(tasks).where(eq(tasks.id, taskId));
+  if (!task || ['accepted', 'failed', 'superseded', 'cancelled'].includes(task.state)) return;
+  const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, task.workItemId));
+  if (!item) return;
+  const reason = `Sub-issue for ${task.key} was closed by hand; the task was stopped.`;
+  await withTx(ctx.database.pool, async (tx) => {
+    const moved = await ctx.engine.task(
+      task.id,
+      { type: 'cancel' },
+      { tx, data: { reason: 'sub-issue closed by hand' } },
+    );
+    if (!moved) return;
+    await ctx.engine.workItem(task.workItemId, { type: 'task.escalated', reason }, { tx });
+    await enqueueOutbox(tx.db, {
+      projectId: item.projectId,
+      provider: item.provider as Provider,
+      op: {
+        op: 'comment.upsert',
+        issue: item.externalId,
+        body: renderEscalation({
+          externalKey: item.externalKey,
+          reason,
+          questions: [],
+          stepId: `closed-${task.id}`,
+        }),
+      },
+      idempotencyKey: `${item.id}:comment:subissue-closed:${task.id}`,
+    });
+  });
   ctx.notify();
 }
 
@@ -207,11 +321,32 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
     );
 
   let commentCursor = cursors.comments;
-  const open = await ctx.db
-    .select()
-    .from(workItems)
-    .where(and(eq(workItems.projectId, binding.projectId), eq(workItems.provider, binding.provider)));
-  for (const wi of open.filter((w) => !['done', 'rejected', 'cancelled', 'failed'].includes(w.state))) {
+  const open = (
+    await ctx.db
+      .select()
+      .from(workItems)
+      .where(and(eq(workItems.projectId, binding.projectId), eq(workItems.provider, binding.provider)))
+  ).filter((w) => !['done', 'rejected', 'cancelled', 'failed'].includes(w.state));
+  // The listing only covers open, labelled issues: re-read tracked items and the sub-issues of unfinished
+  // tasks, so label edits and hand closes are seen without webhooks (7.6). Deduplicated by updatedAt.
+  const listed = new Set(issues.map((i) => i.externalId));
+  const subIssues = await ctx.db.execute<{ external_id: string }>(sql`
+    select l.external_id from tracker_links l join tasks t on t.id = l.entity_id
+    where l.project_id = ${binding.projectId} and l.provider = ${binding.provider} and l.entity_type = 'task'
+      and t.state not in ('accepted', 'failed', 'superseded', 'cancelled')`);
+  const refs = [...open.map((w) => w.externalId), ...subIssues.rows.map((r) => r.external_id)];
+  for (const ref of refs.filter((r) => !listed.has(r))) {
+    const issue = await tracker.getIssue(ref).catch(() => null);
+    if (!issue) continue;
+    ingested += await ingest(
+      ctx,
+      binding,
+      `poll:${binding.id}:issue:${issue.externalId}:${issue.updatedAt}`,
+      'issue.polled',
+      { source: 'poll', bindingId: binding.id, issue },
+    );
+  }
+  for (const wi of open) {
     for (const c of await tracker.listCommentsSince(wi.externalId, cursors.comments)) {
       ingested += await ingest(ctx, binding, `poll:${binding.id}:comment:${c.id}`, 'comment.polled', {
         source: 'poll',
@@ -242,7 +377,7 @@ async function latestCursor(
   return (mine?.data as { issues: string; comments: string } | undefined) ?? { issues: '', comments: '' };
 }
 
-async function ingest(
+export async function ingest(
   ctx: AppContext,
   binding: BindingRow,
   deliveryId: string,
@@ -303,6 +438,23 @@ export async function judgeJob(
   const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
   if (!item || item.state !== 'triaging') return;
   const { project } = await loadProject(ctx.db, item.projectId);
+  if (item.kind === 'scheduled') {
+    // A schedule already says what to do: no Jev question, straight to planning with its playbook.
+    const playbook = (item.triage as { playbook?: string } | null)?.playbook;
+    return routeTriage(ctx, item.id, {
+      route: 'auto',
+      kind: 'scheduled',
+      readiness: 5,
+      size: null,
+      highRisk: false,
+      areas: [],
+      duplicateOf: null,
+      duplicateAboveAuto: false,
+      reason: `scheduled job (playbook ${playbook})`,
+      judgmentId: null,
+      ...(playbook ? { playbook } : {}),
+    });
+  }
   const t = await ctx.judgments.triage(project, item);
   await routeTriage(ctx, item.id, t);
 }
@@ -392,7 +544,7 @@ async function planErrors(
   ctx: AppContext,
   plan: Plan,
   config: ReturnType<typeof configOf>,
-  item: { kind: string | null; triage: unknown },
+  item: Pick<typeof workItems.$inferSelect, 'kind' | 'triage'>,
 ): Promise<string[]> {
   const schema = validate<Plan>('plan', plan);
   if (!schema.ok) return schema.errors;
@@ -417,8 +569,7 @@ async function planErrors(
   return validatePlan(plan, {
     roles: roleMap,
     installedHarnesses: installed,
-    playbook:
-      item.kind && ctx.supervisor.followsPlaybooks ? (ctx.registry.playbooks.get(item.kind) ?? null) : null,
+    playbook: ctx.supervisor.followsPlaybooks ? playbookFor(ctx.registry, item) : null,
     readiness,
     budgetMinutes: config.budgets.per_work_item_minutes,
   });

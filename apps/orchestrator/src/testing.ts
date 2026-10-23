@@ -47,7 +47,7 @@ export async function createTestApp(
     configDir: join(REPO_ROOT, 'config'),
     trackerFactory: async () => tracker,
     queuePollSeconds: 0.5,
-    loops: { outboxMs: 100, tickMs: 500, reconcileMs: 60_000 },
+    loops: { outboxMs: 100, outboxIntervalMs: 100, tickMs: 500, reconcileMs: 60_000 },
     ...o,
   });
   const request = async (method: string, url: string, body?: unknown) => {

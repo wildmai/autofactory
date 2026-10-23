@@ -83,6 +83,9 @@ importers:
       '@factory/workspace':
         specifier: workspace:^
         version: link:../../packages/workspace
+      cron-parser:
+        specifier: 5.10.2
+        version: 5.10.2
       fastify:
         specifier: '5'
         version: 5.12.7

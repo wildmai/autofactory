@@ -18,6 +18,10 @@ import {
 } from './helpers';
 
 const scratch = mkdtempSync(join(tmpdir(), 'e2e-'));
+// M1 predates tracker sync (M3): no plan or phase comments, sub-issues or milestones.
+const M1_SYNC = {
+  sync: { subissues_for_tasks: false, phase_comments: false, schedules_to_milestones: false },
+};
 let app: TestApp | null = null;
 afterEach(async () => {
   await app?.stop();
@@ -32,7 +36,7 @@ describe('M1 walking skeleton', () => {
     const remote = sampleRepo();
     app = await createTestApp(skeleton);
     await app.start('all');
-    const { projectId, bindingId } = await setupProject(app, remote);
+    const { projectId, bindingId } = await setupProject(app, remote, M1_SYNC);
 
     const issue = app.tracker.openIssue({
       title: 'Add a greet function',
@@ -102,7 +106,7 @@ describe('M1 walking skeleton', () => {
     const home = mkdtempSync(join(tmpdir(), 'factory-home-'));
     app = await createTestApp({ ...skeleton, tracker, home });
     await app.start('all');
-    const { projectId, bindingId } = await setupProject(app, remote);
+    const { projectId, bindingId } = await setupProject(app, remote, M1_SYNC);
     const issue = tracker.openIssue({ title: 'Add a greet function', labels: ['factory'], author: 'alice' });
     await app.request('POST', `/api/bindings/${bindingId}/reconcile`);
     await waitFor(

@@ -55,3 +55,22 @@ Status: done in fake mode.
 - Live Jev not run: no Jev key on the build host.
 - Decisions: 0005 (question playbook ends with `answer.posted`; supervisor fallback when no Jev key; analyst
   clarify runs; commands in M2).
+
+## M3 — Tracker as project management
+
+Plan: sub-issues per task with labels and blocked-by text; plan comment and per-phase comments edited in place;
+milestone from estimates; board status mirroring; comment commands with permission checks; ownership and revert
+rules; scheduled jobs and internal issues.
+
+Status: done in fake mode.
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test` (233 tests) and `pnpm e2e:fake` (13 tests) green.
+- `e2e/fake/m3-tracker.test.ts`: a feature run shows three sub-issues (labels, `Blocked by #N`, closed on
+  accept), one milestone with a due date holding parent and sub-issues, one plan comment ticked to completion,
+  do/check/act comments on each sub-issue and board statuses Todo → In progress → In review; a hand edit of
+  `factory:kind/*` is reverted with a comment; `/factory approve` finishes. `/factory pause`, `resume`, `replan`
+  and `stop` from comments work (replan moves the same milestone; stop closes all six sub-issues). Closing a
+  sub-issue by hand stops its task and escalates the item. A schedule opens a bot issue, runs `deps-update`
+  without triage and closes the issue when approved.
+- Live acceptance (sandbox repo) not run: no GitHub token on the build host.
+- Decisions: 0006 (where comments go, sub-issue and milestone rules, ownership detection, schedules).

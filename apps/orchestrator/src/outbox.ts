@@ -13,6 +13,7 @@ import {
   trackerLinks,
 } from '@factory/db';
 import {
+  type ApplyResult,
   type LinkRef,
   type OutboxOp,
   type Provider,
@@ -111,7 +112,16 @@ export class OutboxSender {
     private readonly db: Db,
     private readonly trackers: TrackerResolver,
     private readonly logger: Logger,
-    private readonly opts: { minIntervalMs?: number; now?: () => number } = {},
+    private readonly opts: {
+      minIntervalMs?: number;
+      now?: () => number;
+      /** Called after a row is sent (outside its transaction), e.g. to ingest an issue the factory opened. */
+      onSent?: (
+        row: { projectId: string; provider: Provider },
+        payload: OutboxPayload,
+        result: ApplyResult,
+      ) => Promise<void>;
+    } = {},
   ) {}
 
   /** One pass: sends at most one due row per target. Returns how many rows it sent. */
@@ -193,6 +203,9 @@ export class OutboxSender {
         }
       });
       log.debug({ result }, 'outbox sent');
+      await this.opts
+        .onSent?.(row, payload, result)
+        .catch((err) => log.warn({ err }, 'outbox onSent failed'));
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

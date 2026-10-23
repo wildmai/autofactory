@@ -19,6 +19,7 @@ import {
   plans,
   projects,
   runs,
+  schedules,
   sql,
   tasks,
   trackerLinks,
@@ -36,6 +37,7 @@ import Fastify, {
 import { z } from 'zod';
 import { applyCommand } from '../commands';
 import type { AppContext } from '../context';
+import { syncSchedules, validateSchedules } from '../schedules';
 
 export type ServerDeps = { ctx: AppContext; version: string; listeners: Set<() => void> };
 
@@ -139,6 +141,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     let config: ReturnType<typeof parseFactoryConfig>;
     try {
       config = parseFactoryConfig(body.data.config);
+      validateSchedules(config, ctx.registry.playbooks);
     } catch (err) {
       return bad(reply, (err as Error).message);
     }
@@ -149,6 +152,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       .onConflictDoNothing()
       .returning();
     if (!inserted.length) return bad(reply, `project ${config.project.slug} exists`, 409);
+    await syncSchedules(ctx.db, id, config);
     await appendEvent(ctx.db, {
       projectId: id,
       type: 'project.created',
@@ -170,6 +174,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     let config: ReturnType<typeof parseFactoryConfig>;
     try {
       config = parseFactoryConfig(req.body);
+      validateSchedules(config, ctx.registry.playbooks);
     } catch (err) {
       return bad(reply, (err as Error).message);
     }
@@ -179,6 +184,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       .where(eq(projects.id, id))
       .returning();
     if (!p) return bad(reply, 'not found', 404);
+    await syncSchedules(ctx.db, id, config);
     await appendEvent(ctx.db, { projectId: id, type: 'project.settings', data: {} });
     return p.config;
   });
@@ -250,6 +256,14 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   // Work items ------------------------------------------------------------------------------------------
+  app.get('/api/projects/:id/schedules', async (req) =>
+    ctx.db
+      .select()
+      .from(schedules)
+      .where(eq(schedules.projectId, (req.params as { id: string }).id))
+      .orderBy(asc(schedules.name)),
+  );
+
   app.get('/api/projects/:id/work-items', async (req) => {
     const { id } = req.params as { id: string };
     const q = req.query as { state?: string; source?: string };

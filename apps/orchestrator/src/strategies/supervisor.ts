@@ -15,7 +15,7 @@ import {
 import { LEVEL_P } from '@factory/jev';
 import { parseRoleSpec, thresholdsFor } from '@factory/registry';
 import type { AppContext, PlanOutcome, ProjectRow, Supervisor, TriageResult } from '../context';
-import { configOf } from '../context';
+import { configOf, playbookFor } from '../context';
 import { latestRun } from '../effects';
 import { runRole } from './role-run';
 
@@ -90,7 +90,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     note: string | null,
   ): Promise<PlanOutcome> {
     const config = configOf(project);
-    const playbook = item.kind ? ctx.registry.playbooks.get(item.kind) : undefined;
+    const playbook = playbookFor(ctx.registry, item);
     const triage = item.triage as TriageResult | null;
     const installed = (['claude_code', 'codex'] as const).filter((h) => ctx.harnessAvailable(h, config));
     const sections: BriefingSection[] = [

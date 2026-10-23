@@ -5,147 +5,43 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FakeScenario } from '@factory/fake-harness';
-import { type FakeJev, type FakeJevRule, choice, startFakeJev } from '@factory/fake-jev';
-import { type TestApp, createTestApp, waitFor } from '@factory/orchestrator/testing';
+import { type FakeJev, type FakeJevRule, choice } from '@factory/fake-jev';
+import { type TestApp, waitFor } from '@factory/orchestrator/testing';
 import { afterEach, describe, expect, it } from 'vitest';
+import { greetFiles, remoteFile, report, workItemState } from './helpers';
 import {
-  greetFiles,
-  remoteFile,
-  report,
-  sampleRepo,
-  setupProject,
-  useScenario,
-  workItemState,
-} from './helpers';
+  CLASSES,
+  KINDS,
+  type Stack,
+  brokenGreet,
+  edgeTest,
+  featurePlan,
+  plan,
+  startStack,
+  turns,
+} from './pdca';
 
 const scratch = mkdtempSync(join(tmpdir(), 'e2e-m2-'));
+let stack: Stack | null = null;
 let app: TestApp | null = null;
 let jev: FakeJev | null = null;
 afterEach(async () => {
-  await app?.stop();
-  await jev?.close();
+  await stack?.stop();
+  stack = null;
   app = null;
   jev = null;
 });
 
-const KINDS = ['feature', 'bug', 'idea', 'refactor', 'docs', 'ops', 'question', 'out_of_scope'];
-const CLASSES = ['implementation_bug', 'wrong_plan', 'missing_info', 'flaky_environment', 'out_of_scope'];
-const ac = (text: string) => [{ id: 'AC1', text, verify: 'test' as const }];
-
-type PlanTask = { key: string; role: string; depends_on: string[]; allowed_paths: string[]; title: string };
-function plan(tasks: PlanTask[]) {
-  return {
-    summary: 'Add greet() with tests and a review',
-    assumptions: [],
-    risks: [],
-    needs_human_approval: false,
-    tasks: tasks.map((t) => ({
-      ...t,
-      harness: null,
-      goal: t.title,
-      acceptance: ac(t.title),
-      estimate_minutes: 20,
-    })),
-  };
-}
-
-/** Feature plan: backend → tester → reviewer (the reviewer runs on Codex, its role default). */
-const featurePlan = (suffix = '') =>
-  plan([
-    {
-      key: `be${suffix}`,
-      role: 'backend',
-      title: 'Implement greet()',
-      depends_on: [],
-      allowed_paths: ['src/**', 'tests/**'],
-    },
-    {
-      key: `qa${suffix}`,
-      role: 'tester',
-      title: 'Test greet() edge cases',
-      depends_on: [`be${suffix}`],
-      allowed_paths: ['tests/**'],
-    },
-    {
-      key: `rv${suffix}`,
-      role: 'reviewer',
-      title: 'Review the change',
-      depends_on: [`be${suffix}`, `qa${suffix}`],
-      allowed_paths: [],
-    },
-  ]);
-
-const edgeTest = {
-  'tests/greet-edge.test.js':
-    "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { greet } from '../src/greet.js';\ntest('empty name', () => assert.equal(greet(''), 'Hello, !'));\n",
-};
-const brokenGreet = {
-  ...greetFiles,
-  'src/greet.js': 'export const greet = (name) => `Hi ${name}`;\n',
-};
-const approve = { verdict: 'approve', summary: 'Small, tested change.', findings: [] };
-
-const turns = {
-  plan: (p: object, times = 1) => ({ when: { prompt_includes: 'Mode: plan' }, times, report: p }),
-  replan: (p: object) => ({ when: { prompt_includes: 'Mode: replan' }, report: p }),
-  task: (
-    key: string,
-    files: Record<string, string>,
-    over: Record<string, unknown> = {},
-    extra: object = {},
-  ) => ({
-    when: { prompt_includes: `# Task ${key}:` },
-    files,
-    report: report({ files_changed: Object.keys(files), ...over }),
-    ...extra,
-  }),
-  review: (key: string) => ({ when: { prompt_includes: `# Task ${key}:` }, report: approve }),
-};
-
 async function start(rules: FakeJevRule[], scenario: FakeScenario, over: Record<string, unknown> = {}) {
-  // Scenario rules first: the fake answers with the first rule that matches.
-  jev = await startFakeJev({
-    rules: [...rules, { checkpoint: 'intake.triage', answers: { high_risk: { noul: 0.05 } } }],
-  });
-  useScenario(scratch, scenario);
-  const remote = sampleRepo();
-  app = await createTestApp({ env: { FACTORY_FAKE_JEV_URL: jev.url } });
-  await app.start('all');
-  const { projectId, bindingId } = await setupProject(app, remote, over);
-  return { remote, projectId, bindingId };
+  stack = await startStack(scratch, rules, scenario, over);
+  app = stack.app;
+  jev = stack.jev;
+  return stack;
 }
-
-async function openIssue(bindingId: string, title = 'Add a greet function') {
-  const issue = app!.tracker.openIssue({
-    title,
-    body: 'greet(name) returns "Hello, <name>!". A test proves it.',
-    labels: ['factory'],
-    author: 'alice',
-  });
-  await app!.request('POST', `/api/bindings/${bindingId}/reconcile`);
-  return issue;
-}
-
-type Detail = {
-  item: { id: string; state: string; kind: string | null };
-  tasks: Array<{ key: string; state: string; cycle: number }>;
-  decisions: Array<{ ruleId: string | null; action: string; decidedBy: string }>;
-  judgments: Array<{ checkpoint: string; source: string }>;
-  runs: Array<{ kind: string; roleId: string; status: string; harness: string }>;
-  plan: { version: number } | null;
-};
-
-async function detail(projectId: string, key: string): Promise<Detail> {
-  const items = (await app!.request('GET', `/api/projects/${projectId}/work-items`)).json as Array<{
-    id: string;
-    externalKey: string;
-  }>;
-  const id = items.find((i) => i.externalKey === key)!.id;
-  return (await app!.request('GET', `/api/work-items/${id}`)).json as Detail;
-}
-
-const reach = (projectId: string, key: string, state: string, timeoutMs = 120_000) =>
-  waitFor(async () => (await workItemState(app!, projectId, key)) === state, { what: state, timeoutMs });
+const openIssue = (_bindingId: string, title?: string) => stack!.openIssue(title);
+const detail = (_projectId: string, key: string) => stack!.detail(key);
+const reach = (_projectId: string, key: string, state: string, timeoutMs?: number) =>
+  stack!.reach(key, state, timeoutMs);
 
 describe('M2 triage, supervisor and PDCA (fake)', () => {
   it('accepts every task on cycle 1 and opens a ready PR', async () => {

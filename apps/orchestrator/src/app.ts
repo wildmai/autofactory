@@ -9,6 +9,7 @@ import {
   eq,
   inArray,
   migrateUp,
+  projects,
   runs,
   sql,
   tasks,
@@ -33,12 +34,21 @@ import {
 import { FactorySink } from './effects';
 import type { Env } from './env';
 import { buildServer } from './http/server';
-import { analystJob, intakeJob, judgeJob, reconcileJob, supervisorJob, verifyJob } from './jobs/intake';
+import {
+  analystJob,
+  ingest,
+  intakeJob,
+  judgeJob,
+  reconcileJob,
+  supervisorJob,
+  verifyJob,
+} from './jobs/intake';
 import { integrateJob, killJob, tickJob } from './jobs/pipeline';
 import { type JobQueue, PgBossQueue } from './jobs/queue';
 import { actJob, checksJob, harnessJob } from './jobs/work';
 import { type Logger, createLogger } from './logger';
 import { OutboxSender } from './outbox';
+import { schedulesJob, syncSchedules } from './schedules';
 import { createJevJudgments, jevClientFor } from './strategies/jev';
 import { createAgentSupervisor } from './strategies/supervisor';
 
@@ -52,7 +62,13 @@ export type AppOverrides = {
   supervisor?: (ctx: AppContext) => Supervisor;
   harnesses?: Partial<Record<HarnessKind, HarnessAdapter>>;
   queuePollSeconds?: number;
-  loops?: { outboxMs?: number; tickMs?: number; reconcileMs?: number };
+  loops?: {
+    outboxMs?: number;
+    outboxIntervalMs?: number;
+    tickMs?: number;
+    reconcileMs?: number;
+    schedulesMs?: number;
+  };
   version?: string;
 };
 
@@ -259,7 +275,24 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       wrap('kill', (d: { workItemId?: string; taskId?: string }) => killJob(ctx, d)),
     );
 
-    const sender = new OutboxSender(database.db, ctx.trackers.forProject, logger);
+    const sender = new OutboxSender(database.db, ctx.trackers.forProject, logger, {
+      minIntervalMs: o.loops?.outboxIntervalMs,
+      // A scheduled job's issue becomes a work item right away instead of at the next reconcile.
+      onSent: async (row, payload, result) => {
+        if (payload.link?.entityType !== 'schedule_run' || !result.externalId) return;
+        const [b] = await database.db
+          .select()
+          .from(bindings)
+          .where(and(eq(bindings.projectId, row.projectId), eq(bindings.provider, row.provider)));
+        if (!b) return;
+        const issue = await (await forBinding(b)).getIssue(result.externalId);
+        await ingest(ctx, b, `schedule:${b.id}:${issue.externalId}`, 'issue.scheduled', {
+          source: 'poll',
+          bindingId: b.id,
+          issue,
+        });
+      },
+    });
     const every = (ms: number, fn: () => Promise<unknown>) => {
       let busy = false;
       timers.push(
@@ -278,6 +311,9 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       if ((await sender.pass()) > 0) ctx.notify();
     });
     every(o.loops?.tickMs ?? 5_000, () => queue.send('tick', {}, { singletonKey: 'tick' }));
+    every(o.loops?.schedulesMs ?? 30_000, async () => {
+      if ((await schedulesJob(ctx)) > 0) ctx.notify();
+    });
     every(o.loops?.reconcileMs ?? 5 * 60_000, async () => {
       const verified = await database.db
         .select({ id: bindings.id })
@@ -296,6 +332,10 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     async start(mode: Mode) {
       await migrateUp(database.db);
       await seedRoles(database.db, configDir);
+      for (const p of await database.db.select().from(projects))
+        await syncSchedules(database.db, p.id, configOf(p)).catch((err) =>
+          logger.error({ err, project: p.slug }, 'schedules not synced'),
+        );
       // Section 10.4: the Jev key is read from the environment once and kept encrypted from then on.
       if (env.JEV_API_KEY && (await secrets.get('jev-api-key')) !== env.JEV_API_KEY)
         await secrets.put('jev-api-key', env.JEV_API_KEY);

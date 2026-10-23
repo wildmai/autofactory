@@ -19,6 +19,7 @@
     "@factory/registry": "workspace:^",
     "@factory/trackers": "workspace:^",
     "@factory/workspace": "workspace:^",
+    "cron-parser": "5.10.2",
     "fastify": "5",
     "pg-boss": "^12.38.0",
     "pino": "^10.4.0",

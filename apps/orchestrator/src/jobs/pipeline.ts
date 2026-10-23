@@ -7,6 +7,7 @@ import { integrationBranch } from '@factory/workspace';
 import { type AppContext, configOf, loadProject } from '../context';
 import { latestRun } from '../effects';
 import { enqueueOutbox, linkRef, linkText } from '../outbox';
+import { openInternalIssue } from '../schedules';
 import { spendToday } from '../spend';
 
 /**
@@ -170,6 +171,23 @@ export async function tickJob(ctx: AppContext): Promise<void> {
         loaded.config.budgets.daily_usd;
       p = { ...loaded, capReached };
       projectCache.set(t.project_id, p);
+      if (capReached) {
+        // Section 7.4: budget alerts are internal work, filed once per project day.
+        const day = new Intl.DateTimeFormat('en-CA', { timeZone: loaded.config.project.timezone }).format(
+          new Date(),
+        );
+        await openInternalIssue(
+          ctx,
+          { db: ctx.db },
+          {
+            projectId: t.project_id,
+            config: loaded.config,
+            key: `daily-cap:${day}`,
+            title: `Daily budget reached for ${loaded.project.name} (${day})`,
+            body: `Spend today reached the daily cap of $${loaded.config.budgets.daily_usd.toFixed(2)}. Ready tasks wait until tomorrow, or raise \`budgets.daily_usd\` in Settings.`,
+          },
+        );
+      }
     }
     if (p.capReached) continue;
     const slots = p.config.harnesses[t.harness].slots;

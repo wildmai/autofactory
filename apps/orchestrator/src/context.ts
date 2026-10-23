@@ -20,7 +20,7 @@ export type ProjectRow = typeof projects.$inferSelect;
 
 export type TriageResult = {
   route: 'auto' | 'supervisor' | 'human';
-  kind: 'idea' | 'feature' | 'bug' | 'refactor' | 'docs' | 'ops' | 'question' | 'out_of_scope';
+  kind: 'idea' | 'feature' | 'bug' | 'refactor' | 'docs' | 'ops' | 'question' | 'out_of_scope' | 'scheduled';
   readiness: number;
   size: string | null;
   highRisk: boolean;
@@ -29,6 +29,8 @@ export type TriageResult = {
   duplicateAboveAuto: boolean;
   reason: string;
   judgmentId: string | null;
+  /** Scheduled items: the schedule's playbook (section 9.3, "the schedule's own playbook"). */
+  playbook?: string;
 };
 
 export type AcceptanceInput = {
@@ -161,3 +163,13 @@ export async function loadProject(
 }
 
 export const configOf = (project: ProjectRow): FactoryConfig => parseFactoryConfig(project.config);
+
+/** The playbook a work item follows: its kind's, or for scheduled items the schedule's own. */
+export function playbookFor(
+  registry: Pick<Registry, 'playbooks'>,
+  item: Pick<WorkItemRow, 'kind' | 'triage'>,
+): Playbook | null {
+  const name =
+    item.kind === 'scheduled' ? (item.triage as { playbook?: string } | null)?.playbook : item.kind;
+  return name ? (registry.playbooks.get(name) ?? null) : null;
+}

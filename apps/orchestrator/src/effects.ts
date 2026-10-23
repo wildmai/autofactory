@@ -19,12 +19,17 @@ import type { Provider } from '@factory/trackers';
 import { type AppContext, configOf, loadProject } from './context';
 import type { QueueName } from './jobs/queue';
 import { enqueueOutbox, linkText } from './outbox';
+import { TrackerSync } from './sync';
 
 const ACTIVE_TASK = ['pending', 'ready', 'running', 'checking', 'deciding', 'rework', 'escalated'] as const;
+const TERMINAL_ITEM = ['done', 'rejected', 'cancelled', 'failed'];
 
 /** The factory's EffectSink: semantic effects → pg-boss jobs, outbox rows and ledger events, in the caller's transaction. */
 export class FactorySink implements EffectSink {
-  constructor(private readonly ctx: AppContext) {}
+  private readonly sync: TrackerSync;
+  constructor(private readonly ctx: AppContext) {
+    this.sync = new TrackerSync(ctx);
+  }
 
   private send(tx: TxContext, queue: QueueName, data: object, singletonKey: string): Promise<void> {
     return this.ctx.queue.send(queue, data, { singletonKey, tx });
@@ -96,7 +101,7 @@ export class FactorySink implements EffectSink {
           await this.send(tx, 'integrate', { workItemId: item.id }, `integrate:${item.id}:${stamp}`);
           break;
         case 'subissues.close':
-          await this.closeSubIssues(tx, item);
+          await this.sync.closeAll(tx, item);
           break;
         case 'runs.pause':
           await this.send(tx, 'kill', { workItemId: item.id }, `kill:${item.id}:${stamp}`);
@@ -126,6 +131,21 @@ export class FactorySink implements EffectSink {
           break;
       }
     }
+    // Settled without an explicit close (stop, reject): the remaining sub-issues close as not planned.
+    if (TERMINAL_ITEM.includes(item.state) && !a.effects.some((e) => e.type === 'subissues.close'))
+      await this.sync.closeAll(tx, item);
+    // A scheduled job's issue closes when its run settles (7.4).
+    if (TERMINAL_ITEM.includes(item.state) && item.kind === 'scheduled')
+      await enqueueOutbox(tx.db, {
+        projectId: item.projectId,
+        provider: item.provider as Provider,
+        op: {
+          op: 'issue.close',
+          issue: item.externalId,
+          reason: item.state === 'done' ? 'completed' : 'not_planned',
+        },
+        idempotencyKey: `${item.id}:close`,
+      });
   }
 
   async task(
@@ -188,11 +208,16 @@ export class FactorySink implements EffectSink {
         case 'schedule':
           await this.send(tx, 'tick', {}, 'tick');
           break;
-        default:
-          // comment.phase and subissue.close are tracker-sync effects added in M3.
+        case 'comment.phase':
+          await this.sync.phaseComment(tx, item, task, e.phase as 'do' | 'check' | 'act');
+          break;
+        case 'subissue.close':
+          await this.sync.taskSettled(tx, item, task);
           break;
       }
     }
+    // Failed, cancelled or superseded tasks close their sub-issue too (idempotent with subissue.close).
+    if (!a.effects.some((e) => e.type === 'subissue.close')) await this.sync.taskSettled(tx, item, task);
   }
 
   private async renderComment(
@@ -274,10 +299,6 @@ export class FactorySink implements EffectSink {
     }
   }
 
-  private async closeSubIssues(_tx: TxContext, _item: WorkItemRow): Promise<void> {
-    // Sub-issues are created in M3 (tracker as project management).
-  }
-
   /**
    * plan.valid: activate the newest plan version, supersede unfinished tasks of older plans, create the
    * new tasks pinned to each role's current published version, and promote the ones with no dependencies.
@@ -294,12 +315,16 @@ export class FactorySink implements EffectSink {
       .select({ id: plans.id })
       .from(plans)
       .where(and(eq(plans.workItemId, item.id), eq(plans.active, true)));
+    const superseded: string[] = [];
     for (const o of old.filter((p) => p.id !== plan.id)) {
       const unfinished = await tx.db
         .select({ id: tasks.id })
         .from(tasks)
         .where(and(eq(tasks.planId, o.id), inArray(tasks.state, [...ACTIVE_TASK])));
-      for (const t of unfinished) await this.ctx.engine.task(t.id, { type: 'supersede' }, { tx });
+      for (const t of unfinished) {
+        await this.ctx.engine.task(t.id, { type: 'supersede' }, { tx });
+        superseded.push(t.id);
+      }
     }
     await tx.db
       .update(plans)
@@ -336,6 +361,7 @@ export class FactorySink implements EffectSink {
       data: { plan_id: plan.id, version: plan.version, tasks: body.tasks.length },
     });
     await this.ctx.engine.promoteReady(plan.id, tx);
+    await this.sync.planApplied(tx, item, superseded);
   }
 }
 

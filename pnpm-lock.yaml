@@ -23,6 +23,9 @@ importers:
       '@factory/fake-jev':
         specifier: workspace:^
         version: link:tools/fake-jev
+      '@factory/harness':
+        specifier: workspace:^
+        version: link:packages/harness
       '@factory/orchestrator':
         specifier: workspace:^
         version: link:apps/orchestrator
@@ -214,6 +217,9 @@ importers:
       execa:
         specifier: ^10.2.0
         version: 10.2.0
+      smol-toml:
+        specifier: ^1
+        version: 1.9.1
     devDependencies:
       '@factory/fake-harness':
         specifier: workspace:^
@@ -1795,6 +1801,10 @@ packages:
     resolution: {integrity: sha512-bzyZ1e88w9O1iNJbKnOlvYTrWPDl46O1bG0D3XInv+9tkPrxrN8jUUTiFlDkkmKWgn1M6CfIA13SuGqOa9Korw==}
     engines: {node: '>=14'}
 
+  smol-toml@1.9.1:
+    resolution: {integrity: sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ==}
+    engines: {node: '>= 18'}
+
   sonic-boom@4.2.1:
     resolution: {integrity: sha512-w6AxtubXa2wTXAUsZMMWERrsIRAdrK0Sc+FUytWvYAhBJLyuI4llrMIC1DtlNSdI99EI86KZum2MMq3EAZlF9Q==}
 
@@ -3233,6 +3243,8 @@ snapshots:
   siginfo@2.0.0: {}
 
   signal-exit@4.1.0: {}
+
+  smol-toml@1.9.1: {}
 
   sonic-boom@4.2.1:
     dependencies:

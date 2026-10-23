@@ -6,6 +6,7 @@ import {
   type TurnState,
   readJsonFile,
 } from './cli-adapter';
+import { codexEnvKeys, operatorCodexHome, readCodexConfig } from './local-config';
 import { type RunPaths, type SecretResolver, materializeCodex } from './materialize';
 import type { RunRequest, Usage } from './types';
 
@@ -108,11 +109,27 @@ export class CodexAdapter extends CliAdapter {
   }
 
   protected materialize(req: RunRequest, paths: RunPaths, resolve: SecretResolver): Promise<void> {
-    return materializeCodex(req, paths, resolve, { operatorAuthPath: this.opts.operatorAuthPath });
+    return materializeCodex(req, paths, resolve, {
+      operatorAuthPath: this.opts.operatorAuthPath,
+      operator: this.opts.operator,
+    });
   }
 
   protected buildArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[] {
     return buildCodexArgv(req, paths, resumeSessionId);
+  }
+
+  /** Provider keys the operator's config.toml names by `env_key` pass through to codex. */
+  protected override extraEnvNames(): string[] {
+    try {
+      return codexEnvKeys(readCodexConfig(this.opts.operator?.codexHome ?? operatorCodexHome()));
+    } catch {
+      return [];
+    }
+  }
+
+  protected override extraMounts(paths: RunPaths): string[] {
+    return [paths.codexSessions];
   }
 
   protected childEnv(req: RunRequest, paths: RunPaths): Record<string, string> {

@@ -104,14 +104,6 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   const adapterOpts = {
     factoryHome: env.FACTORY_HOME,
     resolveSecret: async (name: string) => (await secrets.get(name)) ?? '',
-    container: env.FACTORY_RUNNER_IMAGE
-      ? {
-          image: env.FACTORY_RUNNER_IMAGE,
-          network: env.FACTORY_RUNNER_NETWORK,
-          proxy: env.FACTORY_RUNNER_PROXY,
-          runtime: env.FACTORY_CONTAINER_RUNTIME,
-        }
-      : undefined,
   };
   const harnesses: Record<HarnessKind, HarnessAdapter> = {
     claude_code:

@@ -9,6 +9,7 @@
     "tools/*/src",
     "tools/*/test",
     "e2e",
+    "scripts",
     "vitest.config.ts"
   ]
 }

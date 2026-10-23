@@ -19,6 +19,7 @@ const SECTIONS = [
   ['bindings', 'Project and bindings'],
   ['pm-sync', 'Project management sync'],
   ['harnesses', 'Harnesses'],
+  ['sandbox', 'Sandbox'],
   ['jev', 'Jev judgments'],
   ['policies', 'Policies and budgets'],
 ] as const;
@@ -540,6 +541,72 @@ export function Settings() {
               onChange={(v) => set('harnesses.allow_unpinned', v)}
               title="Allow runs when the installed version is not the pinned one"
             />
+            <span className="small muted">
+              Both CLIs use the login and settings already on this host (~/.claude/settings.json,
+              ~/.codex/config.toml); no model API key is needed.
+            </span>
+          </section>
+
+          <section id="sandbox" aria-labelledby="sb-h" className="card" style={{ gap: 14 }}>
+            <h2 id="sb-h">Sandbox</h2>
+            <fieldset style={{ margin: 0, padding: 0, border: 0 }}>
+              <legend className="s13 strong" style={{ marginBottom: 8 }}>
+                Where worker agents run
+              </legend>
+              <div className="row">
+                {(
+                  [
+                    ['local', 'Local git worktree'],
+                    ['docker', 'Docker container'],
+                  ] as const
+                ).map(([mode, text]) => (
+                  <label key={mode} className="radio">
+                    <input
+                      type="radio"
+                      name="sandbox-mode"
+                      checked={(c.sandbox?.mode ?? 'local') === mode}
+                      onChange={() => set('sandbox.mode', mode)}
+                    />
+                    {text}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <span className="s13 ink-2">
+              {(c.sandbox?.mode ?? 'local') === 'local'
+                ? 'Each task gets its own git worktree on this host. The CLIs run as you, with your login and settings.'
+                : 'Each run starts the runner image with the worktree mounted, a read-only root filesystem and copies of your Claude and Codex config and login. Build the image with `pnpm runner:build`.'}
+            </span>
+            {c.sandbox?.mode === 'docker' && (
+              <div className="row-16">
+                <label className="field" style={{ flex: '1 1 240px' }}>
+                  Runner image
+                  <input
+                    className="input mono"
+                    placeholder="factory-runner:local"
+                    value={c.sandbox?.image ?? ''}
+                    onChange={(e) => set('sandbox.image', e.target.value || null)}
+                  />
+                </label>
+                <label className="field" style={{ flex: '1 1 200px' }}>
+                  Network
+                  <input
+                    className="input mono"
+                    value={c.sandbox?.network ?? 'bridge'}
+                    onChange={(e) => set('sandbox.network', e.target.value)}
+                  />
+                </label>
+                <label className="field" style={{ flex: '1 1 240px' }}>
+                  Egress proxy
+                  <input
+                    className="input mono"
+                    placeholder="http://egress:3128"
+                    value={c.sandbox?.proxy ?? ''}
+                    onChange={(e) => set('sandbox.proxy', e.target.value || null)}
+                  />
+                </label>
+              </div>
+            )}
           </section>
 
           <section id="jev" aria-labelledby="jev-h" className="card" style={{ gap: 16 }}>

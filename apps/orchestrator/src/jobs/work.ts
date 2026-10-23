@@ -27,7 +27,7 @@ import {
 import { type HarnessEvent, throttleEvents } from '@factory/harness';
 import { getRoleVersion, loadSkills, parseRoleSpec, resolveRole, thresholdsFor } from '@factory/registry';
 import { integrationBranch } from '@factory/workspace';
-import { type AppContext, configOf, loadProject } from '../context';
+import { type AppContext, configOf, loadProject, sandboxFor } from '../context';
 import { latestRun } from '../effects';
 import { refreshSpent, spendToday } from '../spend';
 
@@ -210,6 +210,7 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
         timeoutMs: Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000,
         maxTurns: role.budget.max_turns,
         env: agentEnv(ctx),
+        container: sandboxFor(ctx.env, config, role),
       },
       publish,
       controller.signal,

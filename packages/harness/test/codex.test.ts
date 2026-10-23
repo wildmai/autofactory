@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakeBin } from '@factory/fake-harness';
+import { parse as parseToml } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
 import {
   CodexAdapter,
@@ -49,11 +50,43 @@ describe('codex config and prompt', () => {
       [{ name: 'docs', command: 'docs-mcp', args: ['--x'], env: { K: 'v' } }],
       'gpt-x',
     );
-    expect(toml).toContain('[sandbox_workspace_write]\nnetwork_access = false');
-    expect(toml).toContain('[mcp_servers."docs"]');
-    expect(toml).toContain('args = ["--x"]');
-    expect(toml).toContain('env = { "K" = "v" }');
-    expect(toml).toContain('model = "gpt-x"');
+    expect(parseToml(toml)).toEqual({
+      model: 'gpt-x',
+      sandbox_mode: 'workspace-write',
+      approval_policy: 'never',
+      sandbox_workspace_write: { network_access: false },
+      mcp_servers: { docs: { command: 'docs-mcp', args: ['--x'], env: { K: 'v' } } },
+    });
+  });
+
+  it("starts from the operator's config.toml and layers only the factory's safety settings on it", () => {
+    const base = parseToml(`
+model = "o4-mini"
+model_provider = "gateway"
+approval_policy = "on-request"
+sandbox_mode = "danger-full-access"
+[model_providers.gateway]
+name = "Gateway"
+base_url = "https://llm.internal/v1"
+env_key = "GATEWAY_KEY"
+[sandbox_workspace_write]
+network_access = true
+writable_roots = ["/tmp/x"]
+[mcp_servers.personal]
+command = "my-mcp"
+`) as Record<string, unknown>;
+    const merged = parseToml(codexConfigToml(role(), [], null, base)) as Record<string, unknown>;
+    expect(merged).toMatchObject({
+      model: 'o4-mini',
+      model_provider: 'gateway',
+      model_providers: { gateway: { base_url: 'https://llm.internal/v1', env_key: 'GATEWAY_KEY' } },
+      approval_policy: 'never',
+      sandbox_mode: 'workspace-write',
+      sandbox_workspace_write: { network_access: false, writable_roots: ['/tmp/x'] },
+      mcp_servers: {},
+    });
+    // A role's model wins over the operator's default.
+    expect(parseToml(codexConfigToml(role(), [], 'gpt-5', base)).model).toBe('gpt-5');
   });
 
   it('caps inlined skills at 20,000 characters', () => {

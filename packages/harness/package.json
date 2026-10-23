@@ -8,7 +8,8 @@
   },
   "dependencies": {
     "@factory/contracts": "workspace:^",
-    "execa": "^10.2.0"
+    "execa": "^10.2.0",
+    "smol-toml": "^1"
   },
   "devDependencies": {
     "@factory/fake-harness": "workspace:^"

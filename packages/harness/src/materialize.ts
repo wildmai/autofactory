@@ -8,10 +8,18 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { harnessSchema } from '@factory/contracts';
 import { execa } from 'execa';
+import { stringify as stringifyToml } from 'smol-toml';
+import {
+  copyLogin,
+  operatorClaudeDir,
+  operatorClaudeJson,
+  operatorCodexHome,
+  readCodexConfig,
+  writeBackLogin,
+} from './local-config';
 import type { McpServerSpec, ResolvedRole, RunRequest } from './types';
 
 export type SecretResolver = (name: string) => Promise<string>;
@@ -27,6 +35,10 @@ export type RunPaths = {
   mcpPath: string;
   settingsPath: string;
   codexHome: string;
+  /** Shared by every Codex run, so a rework cycle can resume the session an earlier run started. */
+  codexSessions: string;
+  /** Container runs only: a copy of the operator's Claude config and login (CLAUDE_CONFIG_DIR). */
+  claudeConfigDir: string;
   lastMessagePath: string;
 };
 
@@ -43,6 +55,8 @@ export function runPaths(factoryHome: string, runId: string): RunPaths {
     mcpPath: join(runDir, 'mcp.json'),
     settingsPath: join(runDir, 'settings.json'),
     codexHome: join(runDir, 'codex-home'),
+    codexSessions: join(factoryHome, 'codex', 'sessions'),
+    claudeConfigDir: join(runDir, 'claude-config'),
     lastMessagePath: join(runDir, 'last-message.json'),
   };
 }
@@ -95,11 +109,15 @@ export async function excludeSkillsFromGit(cwd: string): Promise<void> {
   appendFileSync(exclude, `${current && !current.endsWith('\n') ? '\n' : ''}${SKILL_EXCLUDE}\n`);
 }
 
+/** Where the operator's own config lives; overridable for tests. */
+export type OperatorConfig = { claudeDir?: string; claudeJson?: string; codexHome?: string };
+
 export async function materializeClaude(
   req: RunRequest,
   paths: RunPaths,
   resolve: SecretResolver,
   rolePrompt: string = req.role.prompt,
+  operator: OperatorConfig = {},
 ): Promise<void> {
   mkdirSync(paths.artifactDir, { recursive: true });
   writeFile(paths.schemaPath, JSON.stringify(harnessSchema(req.outputSchema as Record<string, unknown>)));
@@ -111,6 +129,19 @@ export async function materializeClaude(
   );
   writeFile(paths.mcpPath, JSON.stringify({ mcpServers }, null, 2));
   writeFile(paths.settingsPath, JSON.stringify({ permissions: { deny: SECRET_READ_DENIES } }, null, 2));
+  // Locally the CLI reads ~/.claude and ~/.claude.json itself (HOME is passed). A container cannot see them, so it
+  // gets copies: user settings, instructions, account state and the login (written back if refreshed).
+  if (req.container) {
+    const dir = operator.claudeDir ?? operatorClaudeDir();
+    mkdirSync(paths.claudeConfigDir, { recursive: true, mode: 0o700 });
+    for (const f of ['settings.json', 'CLAUDE.md'])
+      if (existsSync(join(dir, f)))
+        writeFile(join(paths.claudeConfigDir, f), readFileSync(join(dir, f), 'utf8'));
+    const state = operator.claudeJson ?? operatorClaudeJson();
+    if (existsSync(state))
+      writeFile(join(paths.claudeConfigDir, '.claude.json'), readFileSync(state, 'utf8'));
+    copyLogin(join(dir, '.credentials.json'), join(paths.claudeConfigDir, '.credentials.json'));
+  }
 
   for (const skill of req.role.skills) {
     const dir = join(req.cwd, '.claude', 'skills', `factory-${skill.name}`);
@@ -134,53 +165,81 @@ export function codexPromptHeader(role: ResolvedRole): string {
   return `${parts.join('\n\n')}\n\n---\n\n`;
 }
 
-function tomlString(s: string): string {
-  return JSON.stringify(s);
-}
-
-export function codexConfigToml(role: ResolvedRole, servers: McpServerSpec[], model: string | null): string {
-  const lines: string[] = [];
-  if (model) lines.push(`model = ${tomlString(model)}`);
-  lines.push(`sandbox_mode = ${tomlString(role.permissions.codex.sandbox)}`);
-  lines.push('approval_policy = "never"');
-  lines.push('', '[sandbox_workspace_write]', 'network_access = false');
-  for (const s of servers) {
-    lines.push('', `[mcp_servers.${tomlString(s.name)}]`);
-    lines.push(`command = ${tomlString(s.command)}`);
-    lines.push(`args = [${s.args.map(tomlString).join(', ')}]`);
-    if (Object.keys(s.env).length > 0) {
-      lines.push(
-        `env = { ${Object.entries(s.env)
-          .map(([k, v]) => `${tomlString(k)} = ${tomlString(v)}`)
-          .join(', ')} }`,
-      );
-    }
-  }
-  return `${lines.join('\n')}\n`;
+/**
+ * The run's config.toml: the operator's own (model, providers, profiles, auth method) with the factory's safety
+ * settings on top — sandbox, no approvals, no network in workspace-write, and only the role's MCP servers.
+ */
+export function codexConfigToml(
+  role: ResolvedRole,
+  servers: McpServerSpec[],
+  model: string | null,
+  base: Record<string, unknown> = {},
+): string {
+  const config: Record<string, unknown> = {
+    ...base,
+    ...(model ? { model } : {}),
+    sandbox_mode: role.permissions.codex.sandbox,
+    approval_policy: 'never',
+    sandbox_workspace_write: {
+      ...((base.sandbox_workspace_write as object | undefined) ?? {}),
+      network_access: false,
+    },
+    mcp_servers: Object.fromEntries(
+      servers.map((s) => [
+        s.name,
+        { command: s.command, args: s.args, ...(Object.keys(s.env).length ? { env: s.env } : {}) },
+      ]),
+    ),
+  };
+  return `${stringifyToml(config)}\n`;
 }
 
 export async function materializeCodex(
   req: RunRequest,
   paths: RunPaths,
   resolve: SecretResolver,
-  opts: { operatorAuthPath?: string } = {},
+  opts: { operatorAuthPath?: string; operator?: OperatorConfig } = {},
 ): Promise<void> {
   mkdirSync(paths.artifactDir, { recursive: true });
   mkdirSync(paths.codexHome, { recursive: true, mode: 0o700 });
   writeFile(paths.schemaPath, JSON.stringify(harnessSchema(req.outputSchema as Record<string, unknown>)));
   writeFile(paths.promptPath, req.resumeSessionId ? req.prompt : codexPromptHeader(req.role) + req.prompt);
   const servers = await resolveServers(req.role.mcpServers, resolve);
-  writeFile(join(paths.codexHome, 'config.toml'), codexConfigToml(req.role, servers, req.role.model));
+  const home = opts.operator?.codexHome ?? operatorCodexHome();
+  writeFile(
+    join(paths.codexHome, 'config.toml'),
+    codexConfigToml(req.role, servers, req.role.model, readCodexConfig(home)),
+  );
+  mkdirSync(paths.codexSessions, { recursive: true, mode: 0o700 });
+  const sessions = join(paths.codexHome, 'sessions');
+  if (!existsSync(sessions)) symlinkSync(paths.codexSessions, sessions);
 
-  // Subscription login instead of CODEX_API_KEY: link the operator's auth.json, mode 600.
+  // The operator's login (ChatGPT sign-in or stored key) unless CODEX_API_KEY is set: linked locally, copied into
+  // a container (a symlink would point outside it) and written back if Codex refreshed it.
   if (!req.env.CODEX_API_KEY) {
-    const auth = opts.operatorAuthPath ?? join(homedir(), '.codex', 'auth.json');
+    const auth = opts.operatorAuthPath ?? join(home, 'auth.json');
     const link = join(paths.codexHome, 'auth.json');
     if (existsSync(auth) && !existsSync(link)) {
       chmodSync(auth, 0o600);
-      symlinkSync(auth, link);
+      if (req.container) copyLogin(auth, link);
+      else symlinkSync(auth, link);
     }
   }
+}
+
+/** After a container run: logins the CLI refreshed go back to the operator's files (see writeBackLogin). */
+export function writeBackLogins(
+  paths: RunPaths,
+  operator: OperatorConfig & { codexAuth?: string } = {},
+): void {
+  writeBackLogin(
+    join(paths.claudeConfigDir, '.credentials.json'),
+    join(operator.claudeDir ?? operatorClaudeDir(), '.credentials.json'),
+  );
+  writeBackLogin(
+    join(paths.codexHome, 'auth.json'),
+    operator.codexAuth ?? join(operator.codexHome ?? operatorCodexHome(), 'auth.json'),
+  );
 }
 
 /** Deletes per-run config that may contain resolved secrets (section 9, MCP servers). */
@@ -188,4 +247,6 @@ export function cleanupRunSecrets(paths: RunPaths): void {
   rmSync(paths.mcpPath, { force: true });
   rmSync(join(paths.codexHome, 'config.toml'), { force: true });
   rmSync(join(paths.codexHome, 'auth.json'), { force: true });
+  rmSync(join(paths.codexHome, 'auth.json.sha256'), { force: true });
+  rmSync(paths.claudeConfigDir, { recursive: true, force: true });
 }

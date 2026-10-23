@@ -1,4 +1,5 @@
 import type { SchemaName } from '@factory/contracts';
+import type { ContainerOptions } from './container';
 
 export type HarnessKind = 'claude_code' | 'codex';
 
@@ -36,6 +37,8 @@ export type RunRequest = {
   timeoutMs: number;
   maxTurns: number;
   env: Record<string, string>;
+  /** Run inside this container (the project's Docker sandbox); absent means the local worktree. */
+  container?: ContainerOptions;
 };
 
 export type Usage = {

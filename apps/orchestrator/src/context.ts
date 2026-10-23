@@ -1,7 +1,7 @@
 import type { Decision, Plan } from '@factory/contracts';
 import { type Database, type Db, type SecretStore, type bindings, eq, projects } from '@factory/db';
 import type { Engine, TaskRow, WorkItemRow } from '@factory/engine';
-import type { HarnessAdapter, HarnessKind } from '@factory/harness';
+import type { ContainerOptions, HarnessAdapter, HarnessKind } from '@factory/harness';
 import {
   type FactoryConfig,
   type McpLibrary,
@@ -154,6 +154,24 @@ export type AppContext = {
   /** Wakes /api/stream listeners after events rows are written. */
   notify(): void;
 };
+
+/**
+ * The container a worker run uses: the project's Docker sandbox, or a role that asks for `workspace: container`.
+ * Undefined means the local worktree (the default).
+ */
+export function sandboxFor(
+  env: Pick<Env, 'FACTORY_RUNNER_IMAGE' | 'FACTORY_CONTAINER_RUNTIME'>,
+  config: FactoryConfig,
+  role: { workspace: string },
+): ContainerOptions | undefined {
+  if (config.sandbox.mode !== 'docker' && role.workspace !== 'container') return undefined;
+  return {
+    image: config.sandbox.image ?? env.FACTORY_RUNNER_IMAGE,
+    network: config.sandbox.network,
+    proxy: config.sandbox.proxy ?? undefined,
+    runtime: env.FACTORY_CONTAINER_RUNTIME,
+  };
+}
 
 export async function loadProject(
   db: Db,

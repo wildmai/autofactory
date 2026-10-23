@@ -2,7 +2,15 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path';
 import { validateAgainst } from '@factory/contracts';
 import { type ContainerOptions, containerCommand } from './container';
-import { type RunPaths, type SecretResolver, cleanupRunSecrets, runPaths } from './materialize';
+import { passthroughEnv } from './local-config';
+import {
+  type OperatorConfig,
+  type RunPaths,
+  type SecretResolver,
+  cleanupRunSecrets,
+  runPaths,
+  writeBackLogins,
+} from './materialize';
 import { capture, spawnStreaming } from './process';
 import { redactArgv, secretValues } from './redact';
 import {
@@ -33,8 +41,10 @@ export type CliAdapterOptions = {
   /** Base env passed to every run; PATH and HOME are needed for the CLIs to work. */
   baseEnv?: Record<string, string>;
   killGraceMs?: number;
-  /** Runtime for roles with `workspace: container`; without it those runs fail with a clear error. */
+  /** Runtime for roles with `workspace: container` when the request names none; else those runs fail clearly. */
   container?: ContainerOptions;
+  /** Where the operator's Claude and Codex config live (defaults: ~/.claude, ~/.claude.json, ~/.codex). */
+  operator?: OperatorConfig;
 };
 
 export const REPAIR_PROMPT_HEADER =
@@ -62,16 +72,24 @@ export abstract class CliAdapter implements HarnessAdapter {
     return parseVersion(out);
   }
 
+  /** The operator's environment as far as the CLIs need it (local-config passthroughEnv), never factory secrets. */
   protected baseEnv(): Record<string, string> {
-    const env: Record<string, string> = {};
-    for (const k of ['PATH', 'HOME', 'LANG', 'TMPDIR', 'USER']) {
-      const v = process.env[k];
-      if (v !== undefined) env[k] = v;
-    }
-    return { ...env, ...this.opts.baseEnv };
+    return { ...passthroughEnv(process.env, this.extraEnvNames()), ...this.opts.baseEnv };
   }
 
-  async run(req: RunRequest, onEvent: (e: HarnessEvent) => void, signal: AbortSignal): Promise<RunResult> {
+  protected extraEnvNames(): string[] {
+    return [];
+  }
+
+  /** Host paths a container run needs besides the worktree, run directory and git directory. */
+  protected extraMounts(_paths: RunPaths): string[] {
+    return [];
+  }
+
+  async run(input: RunRequest, onEvent: (e: HarnessEvent) => void, signal: AbortSignal): Promise<RunResult> {
+    const container =
+      input.container ?? (input.role.workspace === 'container' ? this.opts.container : undefined);
+    const req: RunRequest = container ? { ...input, container } : input;
     const paths = runPaths(this.opts.factoryHome, req.runId);
     const resolve: SecretResolver =
       this.opts.resolveSecret ??
@@ -98,6 +116,8 @@ export abstract class CliAdapter implements HarnessAdapter {
     });
 
     try {
+      if (req.role.workspace === 'container' && !req.container)
+        throw new Error('role needs workspace: container, but no runner image is configured (sandbox.image)');
       mkdirSync(paths.runDir, { recursive: true });
       await this.materialize(req, paths, resolve);
       mkdirSync(dirname(paths.transcriptPath), { recursive: true });
@@ -157,6 +177,7 @@ export abstract class CliAdapter implements HarnessAdapter {
     } catch (err) {
       return fail('failed', err instanceof Error ? err.message : String(err));
     } finally {
+      if (req.container) writeBackLogins(paths, this.opts.operator);
       cleanupRunSecrets(paths);
     }
   }
@@ -174,17 +195,14 @@ export abstract class CliAdapter implements HarnessAdapter {
     let env = childEnv;
     let bin = this.opts.bin;
     let argv = this.buildArgv(req, paths, resumeSessionId);
-    if (req.role.workspace === 'container') {
-      if (!this.opts.container)
-        throw new Error(
-          'role needs workspace: container, but no runner image is configured (FACTORY_RUNNER_IMAGE)',
-        );
-      const wrapped = containerCommand(this.opts.container, {
+    if (req.container) {
+      const wrapped = containerCommand(req.container, {
         bin,
         argv,
         cwd: req.cwd,
         runDir: paths.runDir,
         env,
+        mounts: this.extraMounts(paths),
       });
       bin = wrapped.bin;
       argv = wrapped.argv;

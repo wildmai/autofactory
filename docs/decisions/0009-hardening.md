@@ -1,6 +1,6 @@
 # 0009 — Hardening: internal jobs, notifications, containers (M6)
 
-Status: accepted (M6)
+Status: accepted (M6); container authentication and default network superseded by 0010
 
 ## Internal jobs are built-in schedules
 

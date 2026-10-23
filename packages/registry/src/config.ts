@@ -65,6 +65,20 @@ export const FactoryConfigSchema = z.object({
       comment_commands: z.boolean().default(true),
     })
     .prefault({}),
+  /**
+   * Where worker agents run (docs/decisions/0010): `local` is a git worktree on this host with the operator's own
+   * claude/codex login and config; `docker` runs the same CLIs in the runner image with copies of that config.
+   */
+  sandbox: z
+    .object({
+      mode: z.enum(['local', 'docker']).default('local'),
+      /** Runner image; null uses FACTORY_RUNNER_IMAGE, else factory-runner:local (pnpm runner:build). */
+      image: nullableString,
+      /** Docker network; `factory-egress` (docker compose --profile runner) limits egress to an allowlist. */
+      network: z.string().default('bridge'),
+      proxy: nullableString,
+    })
+    .prefault({}),
   harnesses: z
     .object({
       claude_code: z

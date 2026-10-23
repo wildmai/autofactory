@@ -7,7 +7,7 @@ import { getSchema } from '@factory/contracts';
 import { appendEvent } from '@factory/db';
 import { throttleEvents } from '@factory/harness';
 import { getRoleVersion, loadSkills, resolveRole } from '@factory/registry';
-import { type AppContext, loadProject } from '../context';
+import { type AppContext, loadProject, sandboxFor } from '../context';
 import { agentEnv } from '../jobs/work';
 
 export const SAMPLE_TASK = {
@@ -72,6 +72,7 @@ export async function roleTestJob(
         timeoutMs: role.budget.max_minutes * 60_000,
         maxTurns: role.budget.max_turns,
         env: agentEnv(ctx),
+        container: sandboxFor(ctx.env, config, role),
       },
       publish,
       controller.signal,

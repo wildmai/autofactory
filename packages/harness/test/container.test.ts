@@ -74,6 +74,6 @@ describe('ClaudeCodeAdapter with workspace: container', () => {
       new AbortController().signal,
     );
     expect(r.status).toBe('failed');
-    expect(r.error).toMatch(/FACTORY_RUNNER_IMAGE/);
+    expect(r.error).toMatch(/no runner image is configured/);
   });
 });

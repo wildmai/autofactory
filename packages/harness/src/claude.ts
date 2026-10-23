@@ -95,15 +95,20 @@ export class ClaudeCodeAdapter extends CliAdapter {
   protected readonly costSource = 'reported' as const;
 
   protected materialize(req: RunRequest, paths: RunPaths, resolve: SecretResolver): Promise<void> {
-    return materializeClaude(req, paths, resolve);
+    return materializeClaude(req, paths, resolve, req.role.prompt, this.opts.operator);
   }
 
   protected buildArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[] {
     return buildClaudeArgv(req, paths, resumeSessionId);
   }
 
-  protected childEnv(req: RunRequest): Record<string, string> {
-    return { ...this.baseEnv(), ...req.env };
+  protected childEnv(req: RunRequest, paths: RunPaths): Record<string, string> {
+    // In a container the operator's ~/.claude is not there; the run's copy is (materializeClaude).
+    return {
+      ...this.baseEnv(),
+      ...req.env,
+      ...(req.container ? { CLAUDE_CONFIG_DIR: paths.claudeConfigDir } : {}),
+    };
   }
 
   protected parseLine(line: string): LineInfo {

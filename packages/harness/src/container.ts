@@ -32,9 +32,18 @@ export function worktreeGitDir(cwd: string): string | null {
  */
 export function containerCommand(
   o: ContainerOptions,
-  a: { bin: string; argv: string[]; cwd: string; runDir: string; env: Record<string, string> },
+  a: {
+    bin: string;
+    argv: string[];
+    cwd: string;
+    runDir: string;
+    env: Record<string, string>;
+    mounts?: string[];
+  },
 ): { bin: string; argv: string[]; env: Record<string, string> } {
-  const mounts = [a.cwd, a.runDir, worktreeGitDir(a.cwd)].filter((p): p is string => p !== null);
+  const mounts = [a.cwd, a.runDir, worktreeGitDir(a.cwd), ...(a.mounts ?? [])].filter(
+    (p): p is string => p !== null,
+  );
   const env: Record<string, string> = { ...a.env, HOME: '/tmp/home' };
   if (o.proxy)
     Object.assign(env, { HTTPS_PROXY: o.proxy, HTTP_PROXY: o.proxy, NO_PROXY: 'localhost,127.0.0.1' });

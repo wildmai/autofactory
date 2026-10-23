@@ -6,7 +6,9 @@ import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const args = process.argv.slice(2);
-appendFileSync(process.env.FAKE_DOCKER_LOG, `${JSON.stringify(args)}\n`);
+// `version` and `image inspect` are what the sandbox verification check calls.
+if (args[0] === 'version' || (args[0] === 'image' && args[1] === 'inspect')) process.exit(0);
+if (process.env.FAKE_DOCKER_LOG) appendFileSync(process.env.FAKE_DOCKER_LOG, `${JSON.stringify(args)}\n`);
 const withValue = new Set([
   '--tmpfs',
   '--cap-drop',

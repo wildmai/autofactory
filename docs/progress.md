@@ -139,3 +139,16 @@ Status: done in fake mode; live sign-off partial (see below).
   Linear live tests and the by-hand sandbox runs are not done: no `codex` binary, GitHub token or Linear key on the
   build host. Docker is not installed, so containers are tested with a stand-in runtime only.
 - Decisions: 0009 (internal jobs, calibration outcome rules, retro, notifications, triage comment, containers).
+
+## Local-first sandbox (after M6)
+
+- Claude Code and Codex use the operator's own login and `~/.claude/settings.json` / `~/.codex/config.toml`; no
+  model API key is needed. Codex config is the operator's file plus the factory's safety overlay; Codex sessions are
+  shared across runs so rework can resume. The CLIs get an env allowlist (provider settings, proxies, Codex
+  `env_key` names), never factory secrets.
+- `sandbox.mode`: `local` git worktrees (default) or `docker` (runner image from `pnpm runner:build`, copies of the
+  operator config and login, refreshed logins written back). Settings has a Sandbox section; verification checks it.
+- `pnpm lint`, `pnpm typecheck`, `pnpm test` (278), `pnpm e2e:fake` (26, incl. a Docker-sandbox run through a
+  stand-in runtime), `pnpm e2e:console` (4) and the live Claude Code and Jev contracts green. Docker itself is not
+  installed on the build host.
+- Decision: 0010.

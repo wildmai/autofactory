@@ -19,7 +19,8 @@
     "start": "tsx --env-file-if-exists=.env apps/orchestrator/src/main.ts --mode=all",
     "e2e:fake": "vitest run --project e2e",
     "e2e:live": "FACTORY_LIVE_TESTS=1 vitest run --project e2e-live",
-    "e2e:console": "playwright test"
+    "e2e:console": "playwright test",
+    "runner:build": "tsx scripts/build-runner.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",
@@ -27,6 +28,7 @@
     "@factory/db": "workspace:^",
     "@factory/fake-harness": "workspace:^",
     "@factory/fake-jev": "workspace:^",
+    "@factory/harness": "workspace:^",
     "@factory/orchestrator": "workspace:^",
     "@factory/trackers": "workspace:^",
     "@factory/workspace": "workspace:^",

@@ -10,6 +10,7 @@ match names and rules exactly.
 - pnpm dev               (orchestrator :7300, console :7310)
 - pnpm e2e:fake          (no network)
 - pnpm e2e:console       (Playwright against the fake stack; resets factory_test)
+- pnpm runner:build      (Docker sandbox image with the host's CLI versions; optional)
 - FACTORY_LIVE_TESTS=1 pnpm test:live   (real CLIs, needs secrets)
 
 ## Rules

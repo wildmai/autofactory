@@ -32,6 +32,7 @@ import {
 } from '@factory/trackers';
 import { type AppContext, type BindingRow, type configOf, loadProject, playbookFor } from '../context';
 import { enqueueOutbox, hash } from '../outbox';
+import { sandboxCheck } from '../sandbox';
 import { SCHEDULED_LABEL, readScheduledMarker } from '../schedules';
 import { runRole } from '../strategies/role-run';
 import { issueSection } from '../strategies/supervisor';
@@ -446,9 +447,12 @@ export async function verifyJob(ctx: AppContext, data: { bindingId: string }): P
       detail: version
         ? `version ${version}${config.harnesses[h].pinned_version ? `, pinned ${config.harnesses[h].pinned_version}` : ''}`
         : 'not installed',
-      fix: version ? 'Install the pinned version or set allow_unpinned' : 'Sign in or set the API key env',
+      fix: version
+        ? 'Install the pinned version or set allow_unpinned'
+        : `Install the CLI and sign in once (\`${h === 'codex' ? 'codex login' : 'claude'}\`); the factory uses that login and your ${h === 'codex' ? '~/.codex/config.toml' : '~/.claude/settings.json'}`,
     });
   }
+  results.push(await sandboxCheck(ctx.env, config));
   const ok = results.every((r) => r.ok || r.warning);
   await ctx.db
     .update(bindings)

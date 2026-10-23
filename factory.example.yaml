@@ -31,6 +31,15 @@ sync:
   internal_work_as_issues: true
   comment_commands: true
 
+# Where worker agents run. local (default): a git worktree per task on this host, using your own claude/codex
+# login and ~/.claude/settings.json, ~/.codex/config.toml. docker: the same CLIs in the runner image
+# (pnpm runner:build) with copies of that config; network factory-egress limits egress (compose profile runner).
+sandbox:
+  mode: local
+  image: null            # null = FACTORY_RUNNER_IMAGE or factory-runner:local
+  network: bridge
+  proxy: null
+
 harnesses:
   claude_code: { pinned_version: "2.1.128", slots: 4, model: null }
   codex:       { pinned_version: null, slots: 4, model: null }

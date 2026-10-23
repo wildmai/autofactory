@@ -16,6 +16,7 @@ import type { EffectSink, TaskRow, WorkItemEffect, WorkItemRow } from '@factory/
 import { currentRoleVersion, parseRoleSpec } from '@factory/registry';
 import { marker, renderDone, renderEscalation, renderPickedUp } from '@factory/trackers';
 import type { Provider } from '@factory/trackers';
+import { integrationBranch } from '@factory/workspace';
 import { type AppContext, configOf, loadProject } from './context';
 import type { QueueName } from './jobs/queue';
 import { enqueueOutbox, linkText } from './outbox';
@@ -230,17 +231,25 @@ export class FactorySink implements EffectSink {
     switch (template) {
       case 'picked_up':
         return this.comment(tx, item, 'picked_up', renderPickedUp({ externalKey: item.externalKey }));
-      case 'approval':
+      case 'approval': {
+        // Only reference the PR when one was queued; otherwise the pushed branch is the deliverable.
+        const pr = await tx.db.execute<{ n: number }>(sql`
+          select count(*)::int as n from outbox where op = 'pr.upsert'
+            and payload->'link'->>'entityType' = 'pr' and payload->'link'->>'entityId' = ${item.id}`);
+        const hasPr = (pr.rows[0]?.n ?? 0) > 0;
         return this.comment(
           tx,
           item,
           `approval:${stamp}`,
           renderDone({
             externalKey: item.externalKey,
-            prUrl: linkText('pr', item.id),
-            summary: 'Every task passed its checks and acceptance review.',
+            prUrl: hasPr ? linkText('pr', item.id) : null,
+            summary: hasPr
+              ? 'Every task passed its checks and acceptance review.'
+              : `Every task passed its checks and acceptance review. The work is on branch \`${integrationBranch(item.externalKey)}\`.`,
           }),
         );
+      }
       case 'escalation':
         return this.comment(
           tx,
@@ -335,10 +344,15 @@ export class FactorySink implements EffectSink {
     const { project } = await loadProject(tx.db, item.projectId);
     const config = configOf(project);
     const body = plan.body as Plan;
-    for (const t of body.tasks) {
+    const chosen = new Map<string, 'claude_code' | 'codex'>();
+    // Rows created in one transaction share now(); spread created_at by 1 ms so lists keep plan order.
+    const base = Date.now();
+    for (const [index, t] of body.tasks.entries()) {
       const role = await currentRoleVersion(tx.db, t.role);
       if (!role) throw new Error(`plan.apply: role ${t.role} has no published version`);
       const spec = parseRoleSpec(role.spec);
+      const harness = t.harness ?? pickHarness(t, spec, chosen, (h) => this.ctx.harnessAvailable(h, config));
+      chosen.set(t.key, harness);
       await tx.db.insert(tasks).values({
         id: newId(),
         workItemId: item.id,
@@ -347,11 +361,12 @@ export class FactorySink implements EffectSink {
         title: t.title,
         roleId: t.role,
         roleVersion: role.version,
-        harness: t.harness ?? spec.harness,
+        harness,
         dependsOn: t.depends_on,
         acceptance: t.acceptance,
         allowedPaths: t.allowed_paths,
         maxCycles: Math.min(spec.budget.max_cycles, config.policies.max_cycles_per_task),
+        createdAt: new Date(base + index),
       });
     }
     await appendEvent(tx.db, {
@@ -363,6 +378,28 @@ export class FactorySink implements EffectSink {
     await this.ctx.engine.promoteReady(plan.id, tx);
     await this.sync.planApplied(tx, item, superseded);
   }
+}
+
+/**
+ * Harness for a task the plan left at null. A reviewer runs on the other harness from most of the work it
+ * reviews, so a second model looks at the change (M4); other roles use their default. When the preferred
+ * harness is not available, the other one is used, so a host without Codex still finishes the plan.
+ */
+export function pickHarness(
+  t: Plan['tasks'][number],
+  spec: { id: string; harness: 'claude_code' | 'codex' },
+  chosen: Map<string, 'claude_code' | 'codex'>,
+  available: (h: 'claude_code' | 'codex') => boolean,
+): 'claude_code' | 'codex' {
+  const flip = (h: 'claude_code' | 'codex') => (h === 'codex' ? 'claude_code' : 'codex');
+  let preferred = spec.harness;
+  if (spec.id === 'reviewer') {
+    const reviewed = t.depends_on.map((k) => chosen.get(k)).filter((h): h is 'claude_code' | 'codex' => !!h);
+    const claude = reviewed.filter((h) => h === 'claude_code').length;
+    if (reviewed.length) preferred = claude * 2 >= reviewed.length ? 'codex' : 'claude_code';
+  }
+  if (available(preferred)) return preferred;
+  return available(flip(preferred)) ? flip(preferred) : preferred;
 }
 
 /** Latest run of a task, for job handlers. */

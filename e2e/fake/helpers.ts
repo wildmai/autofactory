@@ -57,11 +57,21 @@ export function projectConfig(remote: string, over: Record<string, unknown> = {}
 }
 
 /** Creates the project and a verified GitHub binding against the app's fake tracker. */
-export async function setupProject(app: TestApp, remote: string, over: Record<string, unknown> = {}) {
-  const project = (await app.request('POST', '/api/projects', { config: projectConfig(remote, over) }))
-    .json as { id: string };
+export async function setupProject(
+  app: TestApp,
+  remote: string,
+  over: Record<string, unknown> = {},
+  provider: 'github' | 'linear' = 'github',
+) {
+  const config =
+    provider === 'github'
+      ? projectConfig(remote, over)
+      : projectConfig(remote, { bindings: { linear: { team_key: 'FAKE' }, repo_url: remote }, ...over });
+  const project = (await app.request('POST', '/api/projects', { config })).json as { id: string };
   const binding = (
-    await app.request('POST', `/api/projects/${project.id}/bindings/github`, { token: 'ghp_test' })
+    await app.request('POST', `/api/projects/${project.id}/bindings/${provider}`, {
+      token: provider === 'github' ? 'ghp_test' : 'lin_api_test',
+    })
   ).json as { id: string };
   await waitFor(
     async () => {

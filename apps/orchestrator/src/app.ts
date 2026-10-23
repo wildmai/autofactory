@@ -18,7 +18,14 @@ import {
 import { Engine } from '@factory/engine';
 import { ClaudeCodeAdapter, CodexAdapter, type HarnessAdapter, type HarnessKind } from '@factory/harness';
 import { type FactoryConfig, loadMcpServers, loadPlaybooks, loadSkills, seedRoles } from '@factory/registry';
-import { GithubClient, type TrackerClient, ghExec } from '@factory/trackers';
+import {
+  GithubClient,
+  LinearClient,
+  type LinearRef,
+  type TrackerClient,
+  ghExec,
+  linearTransport,
+} from '@factory/trackers';
 import { WorkspaceManager } from '@factory/workspace';
 import type { FastifyInstance } from 'fastify';
 import { handleTrackerComment } from './commands';
@@ -123,7 +130,20 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
         publicUrl: env.FACTORY_PUBLIC_URL ?? null,
         waitForPing: (hookId, ms) => waitForEvent(database, 'webhook.ping', (d) => d.hook_id === hookId, ms),
       });
-    } else throw new Error('Linear bindings arrive in M4');
+    } else {
+      const token = binding.secretId ? await secrets.getById(binding.secretId) : null;
+      if (!token) throw new Error(`binding ${binding.id} has no token`);
+      const [p] = await database.db.select().from(projects).where(eq(projects.id, binding.projectId));
+      const config = p ? configOf(p) : null;
+      client = new LinearClient({
+        ref: binding.externalRef as LinearRef,
+        gql: linearTransport(token),
+        webhookSecret: binding.webhookSecretId ? await secrets.getById(binding.webhookSecretId) : null,
+        publicUrl: env.FACTORY_PUBLIC_URL ?? null,
+        triggerLabel: config?.triggers.label,
+        statusMapping: config?.status_mapping.linear as Record<string, string> | undefined,
+      });
+    }
     trackerCache.set(binding.id, client);
     return client;
   };

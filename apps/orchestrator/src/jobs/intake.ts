@@ -21,6 +21,7 @@ import { capBriefing, validatePlan } from '@factory/engine';
 import { parseRoleSpec } from '@factory/registry';
 import {
   GithubClient,
+  LinearClient,
   type NormalizedComment,
   type NormalizedIssue,
   type Provider,
@@ -75,6 +76,17 @@ function fromGithubWebhook(
   return { repo, issue };
 }
 
+/** Linear webhook body: `{ type: 'Issue' | 'Comment', action, data }`. */
+export function fromLinearWebhook(
+  body: Record<string, unknown>,
+): { issueId: string; commentId: string | null } | null {
+  const data = (body.data ?? {}) as { id?: string; issueId?: string; issue?: { id?: string } };
+  if (body.type === 'Issue' && data.id) return { issueId: data.id, commentId: null };
+  const issueId = data.issueId ?? data.issue?.id;
+  if (body.type === 'Comment' && data.id && issueId) return { issueId, commentId: data.id };
+  return null;
+}
+
 async function bindingForRepo(ctx: AppContext, repo: string | null): Promise<BindingRow | null> {
   if (!repo) return null;
   const all = await ctx.db.select().from(bindings).where(eq(bindings.provider, 'github'));
@@ -95,7 +107,11 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
   let binding: BindingRow | null = null;
   let issue: NormalizedIssue | undefined;
   let comment: NormalizedComment | undefined;
-  const payload = ev.payload as PolledPayload & Record<string, unknown>;
+  const payload = ev.payload as (
+    | PolledPayload
+    | { source: 'linear-webhook'; bindingId: string; body: unknown }
+  ) &
+    Record<string, unknown>;
   if (payload.source === 'poll') {
     binding = (await ctx.db.select().from(bindings).where(eq(bindings.id, payload.bindingId)))[0] ?? null;
     issue = payload.issue;
@@ -105,10 +121,28 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
     binding = await bindingForRepo(ctx, parsed.repo);
     issue = parsed.issue;
     comment = parsed.comment;
+  } else if (payload.source === 'linear-webhook') {
+    binding =
+      (
+        await ctx.db
+          .select()
+          .from(bindings)
+          .where(eq(bindings.id, String(payload.bindingId)))
+      )[0] ?? null;
   }
   if (!binding) return void (await done('no binding for this event'));
   const { project, config } = await loadProject(ctx.db, binding.projectId);
   const tracker = await ctx.trackers.forBinding(binding);
+  if (payload.source === 'linear-webhook') {
+    // The webhook only says what changed; the issue and its comments are read back through GraphQL.
+    const parsed = fromLinearWebhook(payload.body as Record<string, unknown>);
+    if (!parsed) return void (await done('not an issue or comment event'));
+    issue = await tracker.getIssue(parsed.issueId);
+    if (parsed.commentId) {
+      comment = issue.comments.find((c) => c.id === parsed.commentId);
+      if (!comment) return void (await done('comment not found'));
+    }
+  }
 
   if (comment && !issue) issue = await tracker.getIssue(comment.issue);
   if (!issue) return void (await done('not an issue event'));
@@ -155,7 +189,7 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
   if (comment) return void (await done('comment on an untracked issue'));
 
   const botLogin =
-    tracker instanceof GithubClient
+    tracker instanceof GithubClient || tracker instanceof LinearClient
       ? await tracker.botLogin().catch(() => null)
       : ((tracker as { botLogin?: string }).botLogin ?? null);
   // A scheduled job's issue, opened by the factory itself (section 15): trusted only when the bot wrote it.

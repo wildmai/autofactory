@@ -71,6 +71,8 @@ export type OutboxOp =
       body: string;
       draft: boolean;
       issue: Ref;
+      /** Linear only: the code host's PR URL, attached to the issue as a link. */
+      url?: string;
       existing?: string;
     };
 

@@ -11,7 +11,7 @@ import type {
   Provider,
   TrackerClient,
 } from './types';
-import { verifyGithubSignature } from './webhook';
+import { verifyGithubSignature, verifyLinearSignature } from './webhook';
 
 type FakeIssue = NormalizedIssue & { subIssues: string[]; milestone: string | null; isPr: false };
 export type FakePr = {
@@ -177,7 +177,9 @@ export class FakeTracker implements TrackerClient {
 
   verifyWebhook(headers: Headers, rawBody: Buffer) {
     if (!this.webhookSecret) return { ok: false, deliveryId: '', eventType: '' };
-    return verifyGithubSignature(this.webhookSecret, headers, rawBody);
+    return this.provider === 'github'
+      ? verifyGithubSignature(this.webhookSecret, headers, rawBody)
+      : verifyLinearSignature(this.webhookSecret, headers, rawBody);
   }
 
   async apply(op: OutboxOp): Promise<ApplyResult> {
@@ -215,7 +217,9 @@ export class FakeTracker implements TrackerClient {
           author: this.botLogin,
         });
         if (op.parent) this.mustIssue(s(op.parent)).subIssues.push(created.externalId);
-        return { externalId: created.externalId, number: created.externalId, url: created.url };
+        // GitHub refers to issues by number, Linear by identifier (FAKE-12).
+        const number = this.provider === 'github' ? created.externalId : created.externalKey;
+        return { externalId: created.externalId, number, url: created.url };
       }
       case 'subissue.link':
         this.mustIssue(s(op.parent)).subIssues.push(s(op.child));

@@ -7,6 +7,14 @@ export {
   parseCommands,
 } from './commands';
 export { FakeTracker, type FakePr } from './fake';
+export {
+  LINEAR_API,
+  type GraphqlTransport,
+  LinearClient,
+  type LinearClientOptions,
+  type LinearRef,
+  linearTransport,
+} from './linear/client';
 export { GithubClient, type GhExec, type GithubClientOptions, type GithubRef, ghExec } from './github/client';
 export { evaluateTrigger, isBotLogin, type TriggerDecision, type TriggerPolicy } from './intake';
 export { FACTORY_PREFIX, factoryLabels, isFactoryLabel, mergeLabels } from './labels';

@@ -65,6 +65,7 @@ export function isAuthorized(req: FastifyRequest, adminToken: string): boolean {
 }
 
 const ProjectBody = z.object({ config: z.union([z.string(), z.record(z.string(), z.unknown())]) });
+const LinearBindingBody = z.object({ token: z.string().min(1), team_key: z.string().min(1).optional() });
 const GithubBindingBody = z.object({
   token: z.string().min(1),
   owner: z.string().optional(),
@@ -190,11 +191,45 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   // Bindings (section 7.2) ------------------------------------------------------------------------------
+  async function bindLinear(project: typeof projects.$inferSelect, raw: unknown, reply: FastifyReply) {
+    const body = LinearBindingBody.safeParse(raw);
+    if (!body.success) return bad(reply, 'body must be { token, team_key? }');
+    const cfg = parseFactoryConfig(project.config);
+    const teamKey = body.data.team_key ?? cfg.bindings.linear?.team_key;
+    if (!teamKey) return bad(reply, 'team_key is required (in the body or the project config)');
+    const secretId = await ctx.secrets.put(`binding:${project.id}:linear:token`, body.data.token);
+    const webhookSecretId = await ctx.secrets.put(
+      `binding:${project.id}:linear:webhook`,
+      randomBytes(24).toString('hex'),
+    );
+    const externalRef = { teamKey, teamId: null };
+    const [b] = await ctx.db
+      .insert(bindings)
+      .values({
+        id: newId(),
+        projectId: project.id,
+        provider: 'linear',
+        externalRef,
+        secretId,
+        webhookSecretId,
+        isStatusSource: cfg.bindings.status_source === 'linear' || !cfg.bindings.github,
+      })
+      .onConflictDoUpdate({
+        target: [bindings.projectId, bindings.provider],
+        set: { externalRef, secretId, webhookSecretId, status: 'pending' },
+      })
+      .returning();
+    await ctx.queue.send('verify', { bindingId: b!.id }, { singletonKey: `verify:${b!.id}` });
+    return reply.code(202).send(publicBinding(b!));
+  }
+
   app.post('/api/projects/:id/bindings/:provider', async (req, reply) => {
     const { id, provider } = req.params as { id: string; provider: string };
-    if (provider !== 'github') return bad(reply, 'only github is supported until M4', 400);
+    if (provider !== 'github' && provider !== 'linear')
+      return bad(reply, 'provider must be github or linear', 400);
     const [project] = await ctx.db.select().from(projects).where(eq(projects.id, id));
     if (!project) return bad(reply, 'project not found', 404);
+    if (provider === 'linear') return bindLinear(project, req.body, reply);
     const body = GithubBindingBody.safeParse(req.body);
     if (!body.success) return bad(reply, 'body must be { token, owner?, repo?, project_number? }');
     const cfg = parseFactoryConfig(project.config);
@@ -495,6 +530,46 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         deliveryId: check.deliveryId || id,
         eventType: check.eventType,
         payload,
+      })
+      .onConflictDoNothing()
+      .returning({ id: inboundEvents.id });
+    if (inserted.length)
+      await ctx.queue.send('intake', { inboundEventId: id }, { singletonKey: `intake:${id}` });
+    return { ok: true, duplicate: inserted.length === 0 };
+  });
+
+  // Linear has no repository in the payload: the binding is the one whose webhook secret signed it.
+  app.post('/webhooks/linear', async (req, reply) => {
+    const raw = req.body as Buffer;
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(raw.toString('utf8'));
+    } catch {
+      return bad(reply, 'invalid json');
+    }
+    const headers = new Headers(
+      Object.entries(req.headers).flatMap(([k, v]) =>
+        typeof v === 'string' ? [[k, v] as [string, string]] : [],
+      ),
+    );
+    let match: { binding: typeof bindings.$inferSelect; deliveryId: string; eventType: string } | null = null;
+    for (const b of await ctx.db.select().from(bindings).where(eq(bindings.provider, 'linear'))) {
+      const check = (await ctx.trackers.forBinding(b)).verifyWebhook(headers, raw);
+      if (check.ok) {
+        match = { binding: b, deliveryId: check.deliveryId, eventType: check.eventType };
+        break;
+      }
+    }
+    if (!match) return bad(reply, 'bad signature or stale payload', 401);
+    const id = newId();
+    const inserted = await ctx.db
+      .insert(inboundEvents)
+      .values({
+        id,
+        provider: 'linear',
+        deliveryId: match.deliveryId || id,
+        eventType: match.eventType,
+        payload: { source: 'linear-webhook', bindingId: match.binding.id, body: payload },
       })
       .onConflictDoNothing()
       .returning({ id: inboundEvents.id });

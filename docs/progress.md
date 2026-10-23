@@ -74,3 +74,22 @@ Status: done in fake mode.
   without triage and closes the issue when approved.
 - Live acceptance (sandbox repo) not run: no GitHub token on the build host.
 - Decisions: 0006 (where comments go, sub-issue and milestone rules, ownership detection, schedules).
+
+## M4 — Multi-agent, Codex and Linear
+
+Plan: parallel tasks within the per-item limit with merge-on-accept; Codex workers with a per-run `CODEX_HOME`;
+reviewer on the other harness; Linear binding, webhooks, child issues, relations, cycles and commands.
+
+Status: done in fake mode.
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test` (247 tests) and `pnpm e2e:fake` (15 tests) green.
+- `e2e/fake/m4-multi-agent.test.ts`: architect contract → frontend (Codex) and backend (Claude Code) running at
+  the same time (overlapping run intervals) → tester → reviewer on Codex; everything merges into `factory/<key>`.
+  The same scenario passes from a Linear issue (`FAKE-1`): child issues, eight `blocks` relations, a cycle
+  assignment, no milestone, no PR (no GitHub bound; the approval comment names the branch) and `/factory approve`
+  from a Linear comment.
+- `LinearClient` (GraphQL, injectable transport) with unit tests; `/webhooks/linear` with signature, 60 s window
+  and delivery-id dedupe.
+- Live Linear and Codex not run: no Linear key and no `codex` on the build host. Linear field names are from the
+  public schema until the live introspection test runs (decision 0007).
+- Decisions: 0007 (Linear details, GitHub as code host, harness choice, task order).

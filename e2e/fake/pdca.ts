@@ -120,6 +120,7 @@ export async function startStack(
   scenario: FakeScenario,
   over: Record<string, unknown> = {},
   appOver: Parameters<typeof createTestApp>[0] = {},
+  provider: 'github' | 'linear' = 'github',
 ): Promise<Stack> {
   const jev = await startFakeJev({
     rules: [...rules, { checkpoint: 'intake.triage', answers: { high_risk: { noul: 0.05 } } }],
@@ -128,7 +129,7 @@ export async function startStack(
   const remote = sampleRepo();
   const app = await createTestApp({ env: { FACTORY_FAKE_JEV_URL: jev.url }, ...appOver });
   await app.start('all');
-  const { projectId, bindingId } = await setupProject(app, remote, over);
+  const { projectId, bindingId } = await setupProject(app, remote, over, provider);
   const reconcile = () => app.request('POST', `/api/bindings/${bindingId}/reconcile`);
   const detail = async (key: string): Promise<Detail> => {
     const items = (await app.request('GET', `/api/projects/${projectId}/work-items`)).json as Array<{

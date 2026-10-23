@@ -65,17 +65,18 @@ async function resolveRefs(db: Db, projectId: string, provider: Provider, op: Ou
   const resolveOne = async (v: unknown): Promise<unknown> => {
     if (!v || typeof v !== 'object' || !('$link' in v)) return v;
     const ref = v as LinkRef;
-    const [l] = await db
+    // Same provider first; a PR on GitHub or a Linear sub-issue may be referenced from the other tracker.
+    const rows = await db
       .select()
       .from(trackerLinks)
       .where(
         and(
           eq(trackerLinks.projectId, projectId),
-          eq(trackerLinks.provider, provider),
           eq(trackerLinks.entityType, ref.$link.entityType),
           eq(trackerLinks.entityId, ref.$link.entityId),
         ),
       );
+    const l = rows.find((r) => r.provider === provider) ?? rows[0];
     if (!l) throw new Unresolved(`${ref.$link.entityType}:${ref.$link.entityId} not yet created`);
     const field = ref.field ?? 'external_id';
     return field === 'external_number'

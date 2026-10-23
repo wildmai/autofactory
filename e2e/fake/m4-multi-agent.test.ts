@@ -1,0 +1,131 @@
+// M4 acceptance (section 17), fake mode: a feature with frontend and backend tasks runs them at the same time on
+// different harnesses and merges cleanly; the same scenario passes when the issue comes from Linear.
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { waitFor } from '@factory/orchestrator/testing';
+import { FakeTracker } from '@factory/trackers';
+import { integrationBranch } from '@factory/workspace';
+import { afterEach, describe, expect, it } from 'vitest';
+import { greetFiles, remoteFile } from './helpers';
+import { type Stack, edgeTest, plan, startStack, turns } from './pdca';
+
+const scratch = mkdtempSync(join(tmpdir(), 'e2e-m4-'));
+let stack: Stack | null = null;
+afterEach(async () => {
+  await stack?.stop();
+  stack = null;
+});
+
+const contract = {
+  'docs/contracts/greet.md': '# greet\n\n`greet(name: string): string` returns `Hello, <name>!`.\n',
+};
+const page = { 'web/greet.html': '<!doctype html><title>Greet</title><p id="greeting"></p>\n' };
+
+const parallelPlan = () =>
+  plan([
+    {
+      key: 'ar',
+      role: 'architect',
+      title: 'Write the greet contract',
+      depends_on: [],
+      allowed_paths: ['docs/contracts/**'],
+    },
+    { key: 'fe', role: 'frontend', title: 'Greeting page', depends_on: ['ar'], allowed_paths: ['web/**'] },
+    {
+      key: 'be',
+      role: 'backend',
+      title: 'Implement greet()',
+      depends_on: ['ar'],
+      allowed_paths: ['src/**', 'tests/greet.test.js'],
+    },
+    {
+      key: 'qa',
+      role: 'tester',
+      title: 'Edge cases',
+      depends_on: ['fe', 'be'],
+      allowed_paths: ['tests/greet-edge.test.js'],
+    },
+    { key: 'rv', role: 'reviewer', title: 'Review', depends_on: ['ar', 'fe', 'be', 'qa'], allowed_paths: [] },
+  ]);
+
+const parallelTurns = () => ({
+  turns: [
+    turns.plan(parallelPlan()),
+    turns.task('ar', contract),
+    turns.task('fe', page, {}, { sleep_ms: 2500 }),
+    turns.task('be', greetFiles, {}, { sleep_ms: 2500 }),
+    turns.task('qa', edgeTest),
+    turns.review('rv'),
+  ],
+});
+
+type Run = { roleId: string; harness: string; startedAt: string; endedAt: string; kind: string };
+
+async function expectParallelRun(s: Stack, key: string) {
+  await s.reach(key, 'awaiting_approval', 180_000);
+  const d = await s.detail(key);
+  expect(d.tasks.map((t) => [t.key, t.state])).toEqual([
+    ['ar', 'accepted'],
+    ['fe', 'accepted'],
+    ['be', 'accepted'],
+    ['qa', 'accepted'],
+    ['rv', 'accepted'],
+  ]);
+  const runs = d.runs as unknown as Run[];
+  const fe = runs.find((r) => r.roleId === 'frontend')!;
+  const be = runs.find((r) => r.roleId === 'backend')!;
+  expect([fe.harness, be.harness]).toEqual(['codex', 'claude_code']);
+  // The two runs overlapped in time.
+  expect(Date.parse(fe.startedAt)).toBeLessThan(Date.parse(be.endedAt));
+  expect(Date.parse(be.startedAt)).toBeLessThan(Date.parse(fe.endedAt));
+  // Most of the reviewed work ran on Claude Code, so the reviewer ran on Codex.
+  expect(runs.find((r) => r.roleId === 'reviewer')!.harness).toBe('codex');
+  // Everything merged into the integration branch.
+  const branch = integrationBranch(key);
+  expect(remoteFile(s.remote, branch, 'web/greet.html')).toContain('greeting');
+  expect(remoteFile(s.remote, branch, 'src/greet.js')).toContain('Hello');
+  expect(remoteFile(s.remote, branch, 'docs/contracts/greet.md')).toContain('greet(name');
+  return d;
+}
+
+describe('M4 multi-agent, Codex and Linear (fake)', () => {
+  it('runs frontend and backend at the same time on different harnesses and merges cleanly (GitHub)', async () => {
+    stack = await startStack(scratch, [], parallelTurns());
+    const issue = await stack.openIssue();
+    await expectParallelRun(stack, issue.externalKey);
+    await waitFor(async () => stack!.app.tracker.prs.size === 1, { what: 'PR' });
+  });
+
+  it('runs the same scenario when the issue comes from Linear', async () => {
+    const tracker = new FakeTracker('linear');
+    stack = await startStack(scratch, [], parallelTurns(), {}, { tracker }, 'linear');
+    const s = stack;
+    const issue = await s.openIssue();
+    expect(issue.externalKey).toBe('FAKE-1');
+    await expectParallelRun(s, issue.externalKey);
+
+    // Child issues with blocks relations, a cycle for the due date, no milestone and no PR (no GitHub bound).
+    await waitFor(async () => tracker.issues.get(issue.externalId)!.subIssues.length === 5, {
+      what: 'child issues',
+    });
+    const ops = tracker.ops;
+    const blocks = ops.filter((o) => o.op === 'relation.blocks');
+    expect(blocks).toHaveLength(8);
+    expect(ops.some((o) => o.op === 'cycle.assign')).toBe(true);
+    expect(ops.some((o) => o.op === 'milestone.upsert')).toBe(false);
+    expect(tracker.prs.size).toBe(0);
+    const qa = tracker.issues.get(tracker.issues.get(issue.externalId)!.subIssues[3]!)!;
+    expect(qa.body).toContain('Blocked by FAKE-');
+    await waitFor(
+      async () =>
+        tracker.commentsOn(issue.externalId).some((c) => c.body.includes('on branch `factory/fake-1`')),
+      { what: 'approval comment naming the branch' },
+    );
+
+    // Commands work from Linear comments too.
+    tracker.comment(issue.externalId, '/factory approve', 'alice');
+    await s.reconcile();
+    await s.reach(issue.externalKey, 'done');
+  });
+});

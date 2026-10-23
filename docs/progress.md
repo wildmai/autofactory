@@ -111,3 +111,31 @@ Status: done in fake mode.
 - Jev live contract green with a real key (`FACTORY_LIVE_TESTS=1 pnpm test:live`, key in `.env`). The live API
   does not list pinned versions; `JevClient.hasModel` handles it (decision 0008).
 - Decisions: 0008 (console API additions, role test runs, static serving, Jev model check).
+
+## M6 — Hardening and scenario sign-off
+
+Plan: containers for workers, budgets and daily cap, harness health, cleanup, calibration and retro jobs,
+notifications; the ten section 2 scenarios as fake e2e tests, and live checks where credentials exist.
+
+Status: done in fake mode; live sign-off partial (see below).
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test` (267 tests), `pnpm e2e:fake` (25 tests) and `pnpm e2e:console`
+  (4 tests) green.
+- `e2e/fake/m6-scenarios.test.ts`, one test per section 2 scenario: (1) binding verified, a failing check names its
+  fix, fixing it re-verifies; (2) a signed webhook creates the work item in under 10 s, a forged one is refused, the
+  poll picks up the rest; (3) triage judgment stored, routed auto and shown in the picked-up comment; (4) architect →
+  frontend ∥ backend → tester → reviewer with overlapping runs; (5) a role edited (prompt, skill, tool, MCP server,
+  harness, budget), published and used by the next task; (6) every task cycle has a report, checks and a decision;
+  (7) accept, rework, replan and escalate in one item; (8) triage, acceptance and failure class through Jev, then
+  the supervisor fallback when Jev is down; (9) no LLM SDK in any manifest, no LLM API host in source, Jev the only
+  HTTP host during a run and every agent process `claude` or `codex`; (10) plan comment, sub-issues, milestone,
+  scheduled-job issue and an internal calibration issue in the tracker.
+- Internal jobs (`factory:*` built-in schedules → `maintenance` queue): harness health with attention items and
+  internal issues, workspace cleanup, Jev calibration (outcomes nightly, report issue on Mondays), role retro
+  (draft version + internal issue). Notifications by webhook and/or SMTP. Container workspaces (`docker run`
+  wrapping, `docker/factory-runner`, egress proxy profile in Compose).
+- Budgets and the daily cap were already enforced (R1, scheduler); retro and test-run costs now count too.
+- Live: `FACTORY_LIVE_TESTS=1 pnpm test:live` passes for Claude Code (2.1.309) and Jev (real key). Codex, GitHub and
+  Linear live tests and the by-hand sandbox runs are not done: no `codex` binary, GitHub token or Linear key on the
+  build host. Docker is not installed, so containers are tested with a stand-in runtime only.
+- Decisions: 0009 (internal jobs, calibration outcome rules, retro, notifications, triage comment, containers).

@@ -14,7 +14,7 @@ import {
 } from '@factory/db';
 import type { EffectSink, TaskRow, WorkItemEffect, WorkItemRow } from '@factory/engine';
 import { currentRoleVersion, parseRoleSpec } from '@factory/registry';
-import { marker, renderDone, renderEscalation, renderPickedUp } from '@factory/trackers';
+import { type TriageSummary, marker, renderDone, renderEscalation, renderPickedUp } from '@factory/trackers';
 import type { Provider } from '@factory/trackers';
 import { integrationBranch } from '@factory/workspace';
 import { type AppContext, configOf, loadProject } from './context';
@@ -36,12 +36,19 @@ export class FactorySink implements EffectSink {
     return this.ctx.queue.send(queue, data, { singletonKey, tx });
   }
 
-  private async comment(tx: TxContext, item: WorkItemRow, key: string, body: string): Promise<void> {
+  private async comment(
+    tx: TxContext,
+    item: WorkItemRow,
+    key: string,
+    body: string,
+    link?: { entityType: string; entityId: string },
+  ): Promise<void> {
     await enqueueOutbox(tx.db, {
       projectId: item.projectId,
       provider: item.provider as Provider,
       op: { op: 'comment.upsert', issue: item.externalId, body },
       idempotencyKey: `${item.id}:comment:${key}`,
+      ...(link ? { link } : {}),
     });
   }
 
@@ -57,6 +64,14 @@ export class FactorySink implements EffectSink {
       type: 'attention.changed',
       data: { open, reason, state: item.state },
     });
+    // The job reads the project's notification settings; only states someone asked to hear about qualify.
+    if (open && (item.state === 'escalated' || item.state === 'awaiting_approval'))
+      await this.send(
+        tx,
+        'notify',
+        { workItemId: item.id, state: item.state, reason },
+        `notify:${item.id}:${item.state}:${item.updatedAt.getTime()}`,
+      );
   }
 
   async workItem(
@@ -230,7 +245,19 @@ export class FactorySink implements EffectSink {
   ): Promise<void> {
     switch (template) {
       case 'picked_up':
-        return this.comment(tx, item, 'picked_up', renderPickedUp({ externalKey: item.externalKey }));
+        return this.comment(tx, item, 'picked_up', renderPickedUp({ externalKey: item.externalKey }), {
+          entityType: 'status_comment',
+          entityId: item.id,
+        });
+      case 'triaged':
+        // Same link as picked_up, so the outbox edits that comment in place (scenario 3).
+        return this.comment(
+          tx,
+          item,
+          `triaged:${stamp}`,
+          renderPickedUp({ externalKey: item.externalKey, triage: item.triage as TriageSummary | null }),
+          { entityType: 'status_comment', entityId: item.id },
+        );
       case 'approval': {
         // Only reference the PR when one was queued; otherwise the pushed branch is the deliverable.
         const pr = await tx.db.execute<{ n: number }>(sql`

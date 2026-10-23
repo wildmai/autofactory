@@ -137,6 +137,8 @@ export type AppContext = {
   registry: Registry;
   harnesses: Record<HarnessKind, HarnessAdapter>;
   harnessVersions: Partial<Record<HarnessKind, string>>;
+  /** Jev model check results by `base_url|model` (section 10.1); false means judgments use the fallback. */
+  jevModels: Map<string, boolean>;
   trackers: {
     forProject(projectId: string, provider: Provider): Promise<TrackerClient | null>;
     forBinding(binding: BindingRow): Promise<TrackerClient>;

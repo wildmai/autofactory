@@ -14,5 +14,19 @@ services:
       test: ["CMD-SHELL", "pg_isready -U factory"]
       interval: 2s
       retries: 30
+  # Container workspaces only (`docker compose --profile runner up -d`): runner containers join the internal
+  # factory-egress network, whose only way out is this allowlist proxy.
+  egress:
+    profiles: ["runner"]
+    image: ubuntu/squid:6.10-24.10_beta
+    volumes:
+      - ./docker/egress/squid.conf:/etc/squid/squid.conf:ro
+    networks:
+      - factory-egress
+      - default
 volumes:
   pgdata:
+networks:
+  factory-egress:
+    name: factory-egress
+    internal: true

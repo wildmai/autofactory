@@ -18,6 +18,7 @@ export const QUEUES = [
   'schedules',
   'maintenance',
   'role-test',
+  'notify',
 ] as const;
 export type QueueName = (typeof QUEUES)[number];
 

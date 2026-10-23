@@ -17,12 +17,14 @@ export async function refreshSpent(
   return { spent, budget: Number(row?.budget ?? 0) };
 }
 
-/** Sum of run and judgment cost since local midnight in the project timezone (section 15). */
+/** Run, judgment, role test-run and retro cost since local midnight in the project timezone (section 15). */
 export async function spendToday(db: DbOrTx, projectId: string, timeZone: string): Promise<number> {
   const r = await db.execute<{ spent: string }>(sql`
     with midnight as (select (date_trunc('day', now() at time zone ${timeZone}) at time zone ${timeZone}) as t)
     select coalesce((select sum((r.usage->>'cost_usd')::numeric) from runs r join work_items w on w.id = r.work_item_id
                      where w.project_id = ${projectId} and r.created_at >= (select t from midnight)), 0)
-         + coalesce((select sum(j.cost_usd) from judgments j where j.project_id = ${projectId} and j.created_at >= (select t from midnight)), 0) as spent`);
+         + coalesce((select sum(j.cost_usd) from judgments j where j.project_id = ${projectId} and j.created_at >= (select t from midnight)), 0)
+         + coalesce((select sum((e.data->>'cost_usd')::numeric) from events e where e.project_id = ${projectId}
+                     and e.type in ('role.test_run', 'role.retro') and e.created_at >= (select t from midnight)), 0) as spent`);
   return Number(r.rows[0]?.spent ?? 0);
 }

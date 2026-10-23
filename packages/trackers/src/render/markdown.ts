@@ -23,10 +23,36 @@ export function parseMarker(body: string): { kind: string; attrs: Record<string,
 const PHASE_LABEL = { plan: 'Plan', do: 'Do', check: 'Check', act: 'Act' } as const;
 export type Phase = keyof typeof PHASE_LABEL;
 
-export function renderPickedUp(p: { externalKey: string; consoleUrl?: string | null }): string {
+export type TriageSummary = {
+  kind: string;
+  readiness: number;
+  size: string | null;
+  highRisk: boolean;
+  route: 'auto' | 'supervisor' | 'human';
+  reason: string;
+};
+
+const ROUTED = {
+  auto: 'routed automatically',
+  supervisor: 'routed by the supervisor',
+  human: 'waiting for a person to confirm the type',
+} as const;
+
+/** The picked-up comment; after triage (scenario 3) the same comment is edited to show the result. */
+export function renderPickedUp(p: {
+  externalKey: string;
+  consoleUrl?: string | null;
+  triage?: TriageSummary | null;
+}): string {
+  const t = p.triage;
   return [
     marker('status', { item: p.externalKey, step: 'picked_up' }),
-    `**Factory:** picked up ${p.externalKey}. Triage and a plan follow here.`,
+    t
+      ? `**Factory:** picked up ${p.externalKey}. A plan follows here.`
+      : `**Factory:** picked up ${p.externalKey}. Triage and a plan follow here.`,
+    t
+      ? `\n**Triage:** ${t.kind} · readiness ${t.readiness}/5${t.size ? ` · size ${t.size}` : ''} · ${t.highRisk ? 'high risk' : 'no risk flags'} (${ROUTED[t.route]})\n> ${t.reason.replace(/\n+/g, ' ').slice(0, 400)}`
+      : '',
     p.consoleUrl ? `\n[Open in the console](${p.consoleUrl})` : '',
     '',
     'Steer with `/factory pause`, `/factory replan <note>` or `/factory stop`.',

@@ -127,7 +127,12 @@ export async function startFakeJev(table: FakeJevTable = { rules: [] }, port = 0
     url: `http://127.0.0.1:${addr.port}`,
     requests,
     table,
-    close: () => new Promise((r) => server.close(() => r())),
+    // Drop keep-alive sockets too, so a closed fake really is down for the next request.
+    close: () =>
+      new Promise((r) => {
+        server.close(() => r());
+        server.closeAllConnections();
+      }),
   };
 }
 

@@ -40,7 +40,7 @@ describe('work item transitions (section 6.1)', () => {
       w('triaging'),
       routed({ readiness: 3 }),
       'planning',
-      ['supervisor:plan', 'status.sync'],
+      ['supervisor:plan', 'comment:triaged', 'status.sync'],
     ],
     ['triage auto, question kind', w('triaging'), routed({ kind: 'question' }), 'planning'],
     [
@@ -48,7 +48,7 @@ describe('work item transitions (section 6.1)', () => {
       w('triaging'),
       routed({ readiness: 2 }),
       'needs_info',
-      ['analyst.clarify', 'comment:questions', 'status.sync'],
+      ['analyst.clarify', 'comment:triaged', 'comment:questions', 'status.sync'],
     ],
     [
       'triage auto, out of scope',
@@ -75,7 +75,7 @@ describe('work item transitions (section 6.1)', () => {
       w('triaging'),
       routed({ route: 'human' }),
       'awaiting_human',
-      ['attention', 'comment:ask_type', 'status.sync'],
+      ['attention', 'comment:triaged', 'comment:ask_type', 'status.sync'],
     ],
     [
       'needs_info + human comment',

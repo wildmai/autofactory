@@ -18,6 +18,17 @@ import { type AppContext, loadProject } from './context';
 import { enqueueOutbox } from './outbox';
 
 export const SCHEDULED_LABEL = 'factory:scheduled';
+
+export const MAINTENANCE_JOBS = ['harness-health', 'cleanup', 'calibration', 'retro'] as const;
+export type MaintenanceJob = (typeof MAINTENANCE_JOBS)[number];
+/** Section 15 internal jobs as built-in per-project schedules; their playbook column is `internal:<job>`. */
+export const BUILTIN_SCHEDULES: ReadonlyArray<{ name: string; cron: string; job: MaintenanceJob }> = [
+  { name: 'factory:harness-health', cron: '0 * * * *', job: 'harness-health' },
+  { name: 'factory:cleanup', cron: '0 3 * * *', job: 'cleanup' },
+  { name: 'factory:calibration', cron: '0 4 * * *', job: 'calibration' },
+  { name: 'factory:retro', cron: '0 9 * * 1', job: 'retro' },
+];
+const INTERNAL_PLAYBOOK = 'internal:';
 export const INTERNAL_LABEL = 'factory:internal';
 
 export function nextRun(cron: string, timezone: string, after: Date): Date {
@@ -27,6 +38,8 @@ export function nextRun(cron: string, timezone: string, after: Date): Date {
 /** Throws with a readable message when a schedule in the config cannot run. */
 export function validateSchedules(config: FactoryConfig, playbooks: Map<string, unknown>): void {
   for (const s of config.schedules) {
+    if (s.name.startsWith('factory:'))
+      throw new Error(`schedule "${s.name}": names starting with factory: are reserved`);
     try {
       nextRun(s.cron, s.timezone ?? config.project.timezone, new Date());
     } catch (err) {
@@ -45,7 +58,16 @@ export async function syncSchedules(
 ): Promise<void> {
   const existing = await db.select().from(schedules).where(eq(schedules.projectId, projectId));
   const seen = new Set<string>();
-  for (const s of config.schedules) {
+  const all = [
+    ...config.schedules,
+    ...BUILTIN_SCHEDULES.map((b) => ({
+      name: b.name,
+      cron: b.cron,
+      playbook: `${INTERNAL_PLAYBOOK}${b.job}`,
+      timezone: undefined,
+    })),
+  ];
+  for (const s of all) {
     seen.add(s.name);
     const timezone = s.timezone ?? config.project.timezone;
     const row = existing.find((e) => e.name === s.name);
@@ -102,6 +124,18 @@ export async function schedulesJob(ctx: AppContext, now = new Date()): Promise<n
         .where(and(eq(schedules.id, s.id), eq(schedules.nextRunAt, runAt)))
         .returning({ id: schedules.id });
       if (!claimed.length) return;
+      if (s.playbook.startsWith(INTERNAL_PLAYBOOK)) {
+        await ctx.queue.send(
+          'maintenance',
+          {
+            job: s.playbook.slice(INTERNAL_PLAYBOOK.length),
+            projectId: project.id,
+            runAt: runAt.toISOString(),
+          },
+          { singletonKey: `maintenance:${s.id}:${runAt.toISOString()}`, tx: { exec: tx.exec } },
+        );
+        return;
+      }
       const template = s.issueTemplate as { title: string; body: string };
       const date = runAt.toISOString().slice(0, 10);
       await enqueueOutbox(tx.db, {

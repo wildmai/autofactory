@@ -56,13 +56,16 @@ export function createJevJudgments(
   const catalog = loadCatalog(ctx.registry.configDir);
   const services = new Map<string, JudgmentService>();
   const serviceFor = async (project: ProjectRow): Promise<JudgmentService> => {
-    const cached = services.get(project.id);
-    if (cached) return cached;
+    // Keyed by the Jev settings too, so a Settings change or a failed model check (10.1) takes effect.
     const config = configOf(project);
+    const client = await opts.client(project);
+    const key = `${project.id}|${client ? 'jev' : 'none'}|${JSON.stringify([config.jev, config.pricing.jev])}`;
+    const cached = services.get(key);
+    if (cached) return cached;
     const s = new JudgmentService({
       db: ctx.db,
       catalog,
-      client: await opts.client(project),
+      client,
       model: config.jev.model,
       pricePerMillion: async () => config.pricing.jev.input,
       onError: (err, checkpoint) =>
@@ -90,7 +93,7 @@ export function createJevJudgments(
           }
         : null,
     });
-    services.set(project.id, s);
+    services.set(key, s);
     return s;
   };
 
@@ -268,6 +271,8 @@ export function createJevJudgments(
 export async function jevClientFor(ctx: AppContext, project: ProjectRow): Promise<JevClient | null> {
   const key = (await ctx.secrets.get('jev-api-key')) ?? (ctx.env.FACTORY_FAKE_JEV_URL ? 'fake' : null);
   if (!key) return null;
-  const baseUrl = ctx.env.FACTORY_FAKE_JEV_URL ?? configOf(project).jev.base_url;
+  const config = configOf(project);
+  const baseUrl = ctx.env.FACTORY_FAKE_JEV_URL ?? config.jev.base_url;
+  if (ctx.jevModels.get(`${baseUrl}|${config.jev.model}`) === false) return null;
   return new JevClient({ baseUrl, apiKey: key });
 }

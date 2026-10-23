@@ -14,6 +14,7 @@ export {
   estimateCost,
   parseCodexLine,
 } from './codex';
+export { type ContainerOptions, containerCommand, worktreeGitDir } from './container';
 export * from './materialize';
 export { spawnStreaming } from './process';
 export { redactArgv } from './redact';

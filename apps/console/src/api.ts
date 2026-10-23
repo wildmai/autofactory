@@ -209,7 +209,8 @@ export type Metrics = {
   }>;
 };
 export type Attention = {
-  kind: 'work_item' | 'outbox';
+  kind: 'work_item' | 'outbox' | 'harness';
+  harness?: 'claude_code' | 'codex';
   workItemId?: string;
   projectId: string;
   key?: string;

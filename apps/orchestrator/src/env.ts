@@ -15,6 +15,16 @@ const EnvSchema = z.object({
   FACTORY_FAKE_HARNESS: z.string().optional(),
   FACTORY_FAKE_JEV_URL: z.string().optional(),
   FACTORY_CONSOLE_DIR: z.string().optional(),
+  /** Container workspaces (section 14): runner image, its egress-only network and proxy, docker or podman. */
+  FACTORY_RUNNER_IMAGE: z.string().optional(),
+  FACTORY_RUNNER_NETWORK: z.string().default('factory-egress'),
+  FACTORY_RUNNER_PROXY: z.string().optional(),
+  FACTORY_CONTAINER_RUNTIME: z.string().default('docker'),
+  /** Notifications (section 16): a webhook taking JSON `{ text }`, and/or SMTP with one recipient. */
+  FACTORY_NOTIFY_WEBHOOK: z.string().url().optional(),
+  FACTORY_SMTP_URL: z.string().optional(),
+  FACTORY_NOTIFY_EMAIL: z.string().optional(),
+  FACTORY_NOTIFY_FROM: z.string().optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 

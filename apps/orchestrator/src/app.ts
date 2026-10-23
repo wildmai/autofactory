@@ -54,6 +54,8 @@ import { integrateJob, killJob, tickJob } from './jobs/pipeline';
 import { type JobQueue, PgBossQueue } from './jobs/queue';
 import { actJob, checksJob, harnessJob } from './jobs/work';
 import { type Logger, createLogger } from './logger';
+import { type MaintenanceData, jevHealth, maintenanceJob } from './maintenance';
+import { type NotifyData, notifyJob } from './notify';
 import { OutboxSender } from './outbox';
 import { schedulesJob, syncSchedules } from './schedules';
 import { createJevJudgments, jevClientFor } from './strategies/jev';
@@ -102,6 +104,14 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   const adapterOpts = {
     factoryHome: env.FACTORY_HOME,
     resolveSecret: async (name: string) => (await secrets.get(name)) ?? '',
+    container: env.FACTORY_RUNNER_IMAGE
+      ? {
+          image: env.FACTORY_RUNNER_IMAGE,
+          network: env.FACTORY_RUNNER_NETWORK,
+          proxy: env.FACTORY_RUNNER_PROXY,
+          runtime: env.FACTORY_CONTAINER_RUNTIME,
+        }
+      : undefined,
   };
   const harnesses: Record<HarnessKind, HarnessAdapter> = {
     claude_code:
@@ -165,6 +175,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     },
     harnesses,
     harnessVersions: {},
+    jevModels: new Map(),
     trackers: {
       forBinding,
       async forProject(projectId, provider) {
@@ -291,6 +302,18 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       wrap('tick', () => tickJob(ctx)),
     );
     await queue.work(
+      'notify',
+      { concurrency: 2 },
+      wrap('notify', async (d: NotifyData) => {
+        await notifyJob(ctx, d);
+      }),
+    );
+    await queue.work(
+      'maintenance',
+      { concurrency: 1 },
+      wrap('maintenance', (d: MaintenanceData) => maintenanceJob(ctx, d)),
+    );
+    await queue.work(
       'role-test',
       { concurrency: 1 },
       wrap('role-test', (d: Parameters<typeof roleTestJob>[1]) => roleTestJob(ctx, d)),
@@ -370,6 +393,11 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
         ctx.harnessVersions[h] = await harnesses[h].version().catch(() => undefined);
       }
       logger.info({ harnesses: ctx.harnessVersions }, 'harness versions');
+      // Section 10.1: check the pinned Jev model per project in the background; until it answers, calls proceed.
+      void (async () => {
+        for (const p of await database.db.select().from(projects))
+          await jevHealth(ctx, p).catch((err) => logger.warn({ err, project: p.slug }, 'Jev check failed'));
+      })();
       if (mode !== 'api') {
         await recover(ctx);
         await startWorkers();

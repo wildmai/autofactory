@@ -10,6 +10,7 @@ import {
   mergeLabels,
   parseMarker,
   renderPhaseComment,
+  renderPickedUp,
   renderPlanComment,
   verifyGithubSignature,
   verifyLinearSignature,
@@ -81,6 +82,25 @@ describe('labels and renderers', () => {
     expect(parseMarker(body)).toEqual({ kind: 'phase', attrs: { task: 'be', cycle: '2', phase: 'check' } });
     expect(parseMarker('no marker')).toBeNull();
     expect(marker('x', { a: 'two words' })).toBe('<!-- factory:v1 kind=x a=two_words -->');
+  });
+  it('edits the picked-up comment in place with the triage result', () => {
+    const before = renderPickedUp({ externalKey: 'GH #7' });
+    const after = renderPickedUp({
+      externalKey: 'GH #7',
+      triage: {
+        kind: 'bug',
+        readiness: 4,
+        size: 'S',
+        highRisk: false,
+        route: 'auto',
+        reason: 'A crash\nwith steps.',
+      },
+    });
+    expect(after.split('\n')[0]).toBe(before.split('\n')[0]);
+    expect(after).toContain(
+      '**Triage:** bug · readiness 4/5 · size S · no risk flags (routed automatically)',
+    );
+    expect(after).toContain('> A crash with steps.');
   });
   it('renders the plan checklist with dependencies', () => {
     const md = renderPlanComment({

@@ -425,7 +425,24 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       .where(eq(outbox.status, 'dead'))
       .orderBy(desc(outbox.createdAt))
       .limit(50);
+    // Section 8.4: a harness whose latest health check failed (pinned but missing, or a version mismatch).
+    const health = await ctx.db.execute<{
+      project_id: string;
+      data: { harness: string; version: string | null; pinned: string | null; ok: boolean; reason: string };
+      created_at: string;
+    }>(sql`
+      select distinct on (project_id, data->>'harness') project_id, data, created_at from events
+      where type = 'harness.health' order by project_id, data->>'harness', id desc`);
     return [
+      ...health.rows
+        .filter((h) => !h.data.ok && (h.data.version || h.data.pinned))
+        .map((h) => ({
+          kind: 'harness',
+          projectId: h.project_id,
+          harness: h.data.harness,
+          reason: h.data.reason,
+          since: h.created_at,
+        })),
       ...waiting.map((w) => ({
         kind: 'work_item',
         workItemId: w.id,

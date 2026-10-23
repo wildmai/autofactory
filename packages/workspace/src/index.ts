@@ -223,7 +223,8 @@ export class WorkspaceManager {
   }
 
   /** Removes every worktree of a work item (cleanup job, section 15). */
-  async removeWorkItem(externalKey: string): Promise<void> {
+  async removeWorkItem(externalKey: string): Promise<boolean> {
+    let removed = false;
     for (const dir of [
       join(this.root, 'worktrees', slugKey(externalKey)),
       join(this.root, 'merge', slugKey(externalKey)),
@@ -231,8 +232,10 @@ export class WorkspaceManager {
       if (existsSync(dir)) {
         await this.g(this.repoDir, ['worktree', 'remove', '--force', dir], true);
         rmSync(dir, { recursive: true, force: true });
+        removed = true;
       }
     }
     await this.g(this.repoDir, ['worktree', 'prune'], true);
+    return removed;
   }
 }

@@ -26,6 +26,11 @@ export const STREAM_TYPES = [
   'role.test_run.log',
   'role.test_run',
   'ownership.reverted',
+  'jev.health',
+  'cleanup.finished',
+  'calibration.filled',
+  'retro.finished',
+  'notification.sent',
 ] as const;
 
 function apply(e: FactoryEvent): void {

@@ -96,6 +96,7 @@ export type WorkItemEffect =
       type: 'comment';
       template:
         | 'picked_up'
+        | 'triaged'
         | 'questions'
         | 'rejected'
         | 'ask_type'
@@ -204,6 +205,7 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
           next: 'awaiting_human',
           effects: [
             { type: 'attention', reason: `Triage is unsure: ${event.reason}` },
+            comment('triaged'),
             comment('ask_type', event.reason),
             { type: 'status.sync' },
           ],
@@ -222,14 +224,19 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
         return {
           next: 'needs_info',
           kind: event.kind,
-          effects: [{ type: 'analyst.clarify' }, comment('questions'), { type: 'status.sync' }],
+          effects: [
+            { type: 'analyst.clarify' },
+            comment('triaged'),
+            comment('questions'),
+            { type: 'status.sync' },
+          ],
         };
       }
       if (BUILDABLE_KINDS.has(event.kind) && event.readiness >= 3) {
         return {
           next: 'planning',
           kind: event.kind,
-          effects: [{ type: 'supervisor', mode: 'plan' }, { type: 'status.sync' }],
+          effects: [{ type: 'supervisor', mode: 'plan' }, comment('triaged'), { type: 'status.sync' }],
         };
       }
       return null;

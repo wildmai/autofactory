@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { validateAgainst } from '@factory/contracts';
+import { type ContainerOptions, containerCommand } from './container';
 import { type RunPaths, type SecretResolver, cleanupRunSecrets, runPaths } from './materialize';
 import { capture, spawnStreaming } from './process';
 import { redactArgv, secretValues } from './redact';
@@ -32,6 +33,8 @@ export type CliAdapterOptions = {
   /** Base env passed to every run; PATH and HOME are needed for the CLIs to work. */
   baseEnv?: Record<string, string>;
   killGraceMs?: number;
+  /** Runtime for roles with `workspace: container`; without it those runs fail with a clear error. */
+  container?: ContainerOptions;
 };
 
 export const REPAIR_PROMPT_HEADER =
@@ -161,19 +164,37 @@ export abstract class CliAdapter implements HarnessAdapter {
   private async turn(
     req: RunRequest,
     paths: RunPaths,
-    env: Record<string, string>,
+    childEnv: Record<string, string>,
     resumeSessionId: string | null,
     deadline: number,
     onEvent: (e: HarnessEvent) => void,
     signal: AbortSignal,
     argvLog: string[],
   ) {
-    const argv = this.buildArgv(req, paths, resumeSessionId);
+    let env = childEnv;
+    let bin = this.opts.bin;
+    let argv = this.buildArgv(req, paths, resumeSessionId);
+    if (req.role.workspace === 'container') {
+      if (!this.opts.container)
+        throw new Error(
+          'role needs workspace: container, but no runner image is configured (FACTORY_RUNNER_IMAGE)',
+        );
+      const wrapped = containerCommand(this.opts.container, {
+        bin,
+        argv,
+        cwd: req.cwd,
+        runDir: paths.runDir,
+        env,
+      });
+      bin = wrapped.bin;
+      argv = wrapped.argv;
+      env = wrapped.env;
+    }
     // runs.argv holds every turn; a literal '&&' separates the repair turn from the first.
     if (argvLog.length > 0) argvLog.push('&&');
-    argvLog.push(...redactArgv([this.opts.bin, ...argv], secretValues(env)));
+    argvLog.push(...redactArgv([bin, ...argv], secretValues(env)));
     const state: TurnState = { sessionId: null, usage: emptyUsage(this.costSource), final: null };
-    const res = await spawnStreaming(this.opts.bin, argv, {
+    const res = await spawnStreaming(bin, argv, {
       cwd: req.cwd,
       env,
       stdinFile: paths.promptPath,

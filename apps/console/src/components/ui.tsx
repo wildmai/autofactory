@@ -78,6 +78,16 @@ export function describeEvent(e: FactoryEvent): string {
       return `schedule ${s(d.name)} fired`;
     case 'ownership.reverted':
       return 'factory labels restored after a hand edit';
+    case 'harness.health':
+      return `${s(d.harness) === 'codex' ? 'Codex' : 'Claude Code'} ${d.ok ? `healthy (${s(d.version)})` : `check failed: ${s(d.reason)}`}`;
+    case 'jev.health':
+      return `Jev model ${s(d.model)} ${d.ok ? 'served' : 'not served; using fallback'}`;
+    case 'cleanup.finished':
+      return `cleanup removed ${s(d.removed)} workspaces`;
+    case 'calibration.filled':
+      return `calibration filled ${s(d.filled)} outcomes`;
+    case 'retro.finished':
+      return `role retro: ${(d.proposed as string[] | undefined)?.length ? `proposed ${(d.proposed as string[]).join(', ')}` : 'no proposals'}`;
     case 'binding.verified':
       return `binding ${d.ok ? 'verified' : 'failed verification'}`;
     default:

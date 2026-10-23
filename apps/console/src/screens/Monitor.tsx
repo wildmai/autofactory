@@ -60,6 +60,19 @@ function Card({ item }: { item: WorkItem }) {
 const KINDS = ['feature', 'bug', 'idea', 'refactor', 'docs', 'ops', 'question'] as const;
 
 function AttentionCard({ a }: { a: Attention }) {
+  if (a.kind === 'harness')
+    return (
+      <div className="card inner" data-testid={`attention-harness-${a.harness}`}>
+        <span className="tag tone-fail">Harness check failed</span>
+        <span className="strong">{a.harness === 'codex' ? 'Codex CLI' : 'Claude Code'}</span>
+        <span className="s13 ink-2">{a.reason}. New runs on it wait.</span>
+        <div className="row" style={{ marginTop: 4 }}>
+          <Link to="/settings" hash="harnesses" className="btn">
+            Open settings
+          </Link>
+        </div>
+      </div>
+    );
   if (a.kind === 'outbox')
     return (
       <div className="card inner">
@@ -272,7 +285,7 @@ export function Monitor() {
             </div>
             {waiting.length === 0 && <p className="s13 muted">Nothing waits on you.</p>}
             {waiting.map((a) => (
-              <AttentionCard key={a.workItemId ?? a.op ?? a.since} a={a} />
+              <AttentionCard key={a.workItemId ?? a.harness ?? a.op ?? a.since} a={a} />
             ))}
           </section>
 

@@ -9,6 +9,7 @@ match names and rules exactly.
 - docker compose up -d   (Postgres on 5432; or a local Postgres 16, see docs/decisions/0002)
 - pnpm dev               (orchestrator :7300, console :7310)
 - pnpm e2e:fake          (no network)
+- pnpm e2e:console       (Playwright against the fake stack; resets factory_test)
 - FACTORY_LIVE_TESTS=1 pnpm test:live   (real CLIs, needs secrets)
 
 ## Rules

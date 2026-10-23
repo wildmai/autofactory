@@ -127,7 +127,7 @@ export async function startStack(
   });
   useScenario(scratch, scenario);
   const remote = sampleRepo();
-  const app = await createTestApp({ env: { FACTORY_FAKE_JEV_URL: jev.url }, ...appOver });
+  const app = await createTestApp({ ...appOver, env: { FACTORY_FAKE_JEV_URL: jev.url, ...appOver.env } });
   await app.start('all');
   const { projectId, bindingId } = await setupProject(app, remote, over, provider);
   const reconcile = () => app.request('POST', `/api/bindings/${bindingId}/reconcile`);

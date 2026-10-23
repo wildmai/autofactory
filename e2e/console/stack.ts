@@ -1,0 +1,54 @@
+// The fake stack behind the console Playwright specs: orchestrator on :7399 serving apps/console/dist, fake Jev,
+// fake harness and fake tracker. A small control server on :7398 lets a spec open an issue in the fake tracker.
+import { mkdtempSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { greetFiles } from '../fake/helpers';
+import { featurePlan, startStack, turns } from '../fake/pdca';
+
+export const APP_PORT = 7399;
+export const CONTROL_PORT = 7398;
+
+const scratch = mkdtempSync(join(tmpdir(), 'e2e-console-'));
+const consoleDir = join(import.meta.dirname, '../../apps/console/dist');
+const stack = await startStack(
+  scratch,
+  [],
+  {
+    turns: [
+      turns.plan(featurePlan(), 5),
+      // Slow enough that the board shows the item in Do before it moves on.
+      { ...turns.task('be', greetFiles), sleep_ms: 4000 },
+      turns.task('qa', {
+        'tests/greet-edge.test.js':
+          "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { greet } from '../src/greet.js';\ntest('empty', () => assert.equal(greet(''), 'Hello, !'));\n",
+      }),
+      turns.review('rv'),
+      turns.task('sample', { 'README.md': '# sample\n\nRun `npm test` to run the tests.\n' }),
+    ],
+  },
+  {},
+  { port: APP_PORT, env: { FACTORY_CONSOLE_DIR: consoleDir } },
+);
+
+createServer(async (req, res) => {
+  try {
+    if (req.method === 'POST' && req.url === '/open-issue') {
+      const issue = await stack.openIssue();
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(issue));
+      return;
+    }
+    res.writeHead(404).end();
+  } catch (err) {
+    res.writeHead(500).end(String(err));
+  }
+}).listen(CONTROL_PORT, '127.0.0.1');
+
+const stop = async () => {
+  await stack.stop();
+  process.exit(0);
+};
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);
+console.log(`console stack on http://127.0.0.1:${APP_PORT}`);

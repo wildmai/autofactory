@@ -1,0 +1,569 @@
+// Run detail (`/runs/:workItemId`): PDCA cycles, the task plan by stage with sub-issue keys, the selected task's
+// agent, session, worktree, budget and live log, check results, Jev answers, supervisor note and tracker mirror.
+import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { useState } from 'react';
+import {
+  type Check,
+  type Decision,
+  type FactoryEvent,
+  HARNESS_NAME,
+  type Judgment,
+  type Run,
+  type Task,
+  type WorkItemDetail,
+  api,
+  clock,
+  command,
+  money,
+  since,
+  useRoles,
+  useWorkItem,
+} from '../api';
+import { useProject } from '../components/Layout';
+import { act } from '../components/Toast';
+import { Bar, KindPill, StateTag, label, taskTone } from '../components/ui';
+
+const PAUSABLE = ['triaging', 'planning', 'in_progress', 'replanning', 'needs_info', 'awaiting_human'];
+const OPEN = [...PAUSABLE, 'received', 'accepting', 'awaiting_approval', 'escalated', 'paused'];
+
+/** Groups tasks into stages by dependency depth (stage 1 has no dependencies). */
+function stagesOf(tasks: Task[]): Task[][] {
+  const depth = new Map<string, number>();
+  const byKey = new Map(tasks.map((t) => [t.key, t]));
+  const d = (t: Task, seen = new Set<string>()): number => {
+    if (depth.has(t.key)) return depth.get(t.key)!;
+    if (seen.has(t.key)) return 0;
+    seen.add(t.key);
+    const v = Math.max(0, ...t.dependsOn.map((k) => (byKey.get(k) ? d(byKey.get(k)!, seen) + 1 : 0)));
+    depth.set(t.key, v);
+    return v;
+  };
+  const out: Task[][] = [];
+  for (const t of tasks) {
+    const depth = d(t);
+    out[depth] = [...(out[depth] ?? []), t];
+  }
+  return out.filter(Boolean);
+}
+
+function refOf(detail: WorkItemDetail, taskId: string): string | null {
+  const l = detail.trackerLinks.find((x) => x.entityType === 'task' && x.entityId === taskId);
+  if (!l) return null;
+  return detail.item.provider === 'github'
+    ? `#${l.externalNumber ?? l.externalId}`
+    : (l.externalNumber ?? l.externalId);
+}
+
+const minutes = (a: string | null, b: string | null) =>
+  a ? Math.max(0, Math.round(((b ? Date.parse(b) : Date.now()) - Date.parse(a)) / 60_000)) : 0;
+
+type Phase = { name: string; cls: string; sub: string; state: 'done' | 'current' | 'pending' | 'failed' };
+
+function cyclesOf(task: Task, runs: Run[], checks: Check[], decisions: Decision[]): Phase[][] {
+  const out: Phase[][] = [];
+  for (let c = 1; c <= task.cycle; c++) {
+    const run = runs.filter((r) => r.taskId === task.id && r.cycle === c)[0];
+    const cyc = checks.filter((x) => x.taskId === task.id && x.cycle === c);
+    const failed = cyc.filter((x) => !x.ok);
+    const decision = decisions.filter((x) => x.taskId === task.id && x.cycle === c).at(-1);
+    const doing = run?.status === 'running';
+    const plan: Phase = { name: 'Plan', cls: 'ph-plan', sub: c === 1 ? 'Done' : 'Reused', state: 'done' };
+    const doP: Phase = run
+      ? {
+          name: 'Do',
+          cls: 'ph-do',
+          sub: doing
+            ? `Running · ${minutes(run.startedAt, null)}m`
+            : `${label(run.status)} · ${minutes(run.startedAt, run.endedAt)}m`,
+          state: doing ? 'current' : run.status === 'succeeded' ? 'done' : 'failed',
+        }
+      : { name: 'Do', cls: 'ph-do', sub: 'Pending', state: 'pending' };
+    const check: Phase = cyc.length
+      ? {
+          name: 'Check',
+          cls: 'ph-check',
+          sub: failed.length ? `Failed · ${failed.map((f) => f.name).join(', ')}` : 'Passed',
+          state: failed.length ? 'failed' : 'done',
+        }
+      : {
+          name: 'Check',
+          cls: 'ph-check',
+          sub: task.state === 'checking' && c === task.cycle ? 'Running' : 'Pending',
+          state: task.state === 'checking' && c === task.cycle ? 'current' : 'pending',
+        };
+    const actP: Phase = decision
+      ? {
+          name: 'Act',
+          cls: 'ph-act',
+          sub: `${label(decision.action)}${decision.ruleId ? ` (${decision.ruleId})` : ''}`,
+          state: 'done',
+        }
+      : {
+          name: 'Act',
+          cls: 'ph-act',
+          sub: task.state === 'deciding' && c === task.cycle ? 'Deciding' : 'Pending',
+          state: task.state === 'deciding' && c === task.cycle ? 'current' : 'pending',
+        };
+    out.push([plan, doP, check, actP]);
+  }
+  return out;
+}
+
+function AgentLog({ run }: { run: Run | undefined }) {
+  const log = useQuery({
+    queryKey: ['run-log', run?.id],
+    queryFn: async () =>
+      (await api<FactoryEvent[]>('GET', `/api/events?run=${run!.id}&type=run.log&limit=500`)).reverse(),
+    enabled: !!run,
+  });
+  const lines = log.data ?? [];
+  return (
+    <div className="card" style={{ gap: 10 }}>
+      <div className="spread" style={{ alignItems: 'center' }}>
+        <h3>Agent log</h3>
+        <span className="small muted">
+          {run?.status === 'running'
+            ? `Streaming from ${run.harness === 'codex' ? 'codex exec --json' : 'claude -p --output-format stream-json'}`
+            : run
+              ? 'Final transcript'
+              : 'No run yet'}
+        </span>
+      </div>
+      <div role="log" aria-label="Agent log" className="log" data-testid="agent-log">
+        {lines.length === 0 && <div className="line t">{run ? 'Waiting for output…' : 'Queued'}</div>}
+        {lines.map((e) => {
+          const d = e.data as { ts?: string; kind?: string; text?: string };
+          return (
+            <div key={e.id} className="line">
+              <span className="t">{new Date(d.ts ?? e.createdAt).toLocaleTimeString()}</span>
+              <span className={d.kind ?? ''}>{d.text}</span>
+            </div>
+          );
+        })}
+      </div>
+      {run && (
+        <a className="small" href={`/api/runs/${run.id}/transcript`}>
+          Download the raw transcript
+        </a>
+      )}
+    </div>
+  );
+}
+
+function noul(j: Judgment, q: string): number | null {
+  const a = j.answers[q];
+  return a && typeof a.noul === 'number' ? a.noul : null;
+}
+
+function CheckPanel({ detail, task }: { detail: WorkItemDetail; task: Task }) {
+  const cyc = detail.checks.filter((c) => c.taskId === task.id);
+  const cycle = cyc.length ? Math.max(...cyc.map((c) => c.cycle)) : task.cycle;
+  const latest = new Map(cyc.filter((c) => c.cycle === cycle).map((c) => [c.name, c]));
+  const judg = detail.judgments.filter((j) => j.taskId === task.id);
+  const acceptance = new Map<string, { text: string; p: number }>();
+  for (const j of [...judg].reverse()) {
+    if (j.checkpoint !== 'check.acceptance') continue;
+    const crit = j.request.state?.criterion;
+    const met = noul(j, 'met');
+    if (crit && met !== null) acceptance.set(crit.id, { text: crit.text, p: met });
+    const rc = noul(j, 'report_consistent');
+    if (rc !== null) acceptance.set('report', { text: 'Report matches the evidence', p: rc });
+  }
+  const fc = judg.find((j) => j.checkpoint === 'act.failure_class');
+  const probs = (fc?.answers.class?.probabilities ?? {}) as Record<string, number>;
+  const decision = detail.decisions.filter((d) => d.taskId === task.id).at(-1);
+  const model = judg[0]?.modelRequested;
+  return (
+    <section aria-labelledby="chk-h" className="card" style={{ gap: 14 }}>
+      <div className="stack" style={{ gap: 2 }}>
+        <h2 id="chk-h">Cycle {cycle} check</h2>
+        <span className="small muted">
+          {decision ? `${clock(decision.createdAt)} · decision: ${decision.action}` : 'No decision yet'}
+        </span>
+      </div>
+      <div className="stack" style={{ gap: 6 }}>
+        <h3 className="s13 ink-2">Deterministic checks</h3>
+        {latest.size === 0 && <span className="s13 muted">Not run yet</span>}
+        {[...latest.values()].map((c) => (
+          <div key={c.name} className="spread s13" data-testid={`check-${c.name}`}>
+            <span>{label(c.name)}</span>
+            <span className={c.ok ? 'pass' : 'fail'}>
+              {c.ok ? 'Pass' : 'Fail'} · {c.summary}
+            </span>
+          </div>
+        ))}
+      </div>
+      <div className="stack-8 divider">
+        <div className="spread">
+          <h3 className="s13 ink-2">Jev acceptance gate</h3>
+          {model && <span className="mono small muted">{model}</span>}
+        </div>
+        {acceptance.size === 0 && <span className="s13 muted">No answers yet</span>}
+        {[...acceptance.entries()].map(([id, a]) => (
+          <div key={id} className="stack" style={{ gap: 4 }}>
+            <div className="spread s13">
+              <span>
+                {id === 'report' ? '' : `${id} · `}
+                {a.text}
+              </span>
+              <span className={a.p >= 0.5 ? 'pass bold' : 'fail bold'} style={{ flex: 'none' }}>
+                {a.p >= 0.5 ? 'Met' : 'Not met'} {a.p.toFixed(2)}
+              </span>
+            </div>
+            <Bar pct={a.p * 100} tone={a.p >= 0.5 ? 'good' : 'bad'} />
+          </div>
+        ))}
+      </div>
+      {Object.keys(probs).length > 0 && (
+        <div className="stack divider" style={{ gap: 6 }}>
+          <h3 className="s13 ink-2">Failure class</h3>
+          {Object.entries(probs)
+            .sort((a, b) => b[1] - a[1])
+            .map(([k, p], i) => (
+              <div key={k} className="row s13" style={{ flexWrap: 'nowrap', gap: 10 }}>
+                <span style={{ width: 140, flex: 'none' }}>{label(k)}</span>
+                <div style={{ flex: 1 }}>
+                  <Bar pct={p * 100} tone={i === 0 ? undefined : 'grey'} />
+                </div>
+                <span style={{ width: 36, textAlign: 'right', fontWeight: i === 0 ? 600 : 400 }}>
+                  {p.toFixed(2)}
+                </span>
+              </div>
+            ))}
+        </div>
+      )}
+      {decision && (
+        <div className="card inner ph-act" style={{ border: 0 }}>
+          <span className="small bold">Rule applied{decision.ruleId ? ` · ${decision.ruleId}` : ''}</span>
+          <span className="s13">{decision.reason}</span>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function RunDetail({ workItemId }: { workItemId: string }) {
+  const { project } = useProject();
+  const q = useWorkItem(workItemId);
+  const roles = useRoles();
+  const [sel, setSel] = useState<string | null>(null);
+  if (q.isLoading) return <p className="muted">Loading…</p>;
+  if (!q.data) return <p className="fail">This work item was not found.</p>;
+  const d = q.data;
+  const item = d.item;
+  const task = d.tasks.find((t) => t.id === sel) ?? d.tasks.find((t) => t.state === 'running') ?? d.tasks[0];
+  const taskRuns = task ? d.runs.filter((r) => r.taskId === task.id) : [];
+  const run = taskRuns[0];
+  const role = roles.data?.find((r) => r.id === task?.roleId);
+  const triageJ = d.judgments.find((j) => j.checkpoint === 'intake.triage');
+  const kindP = triageJ?.answers.kind?.probabilities as Record<string, number> | undefined;
+  const supervisorNote = d.decisions.filter((x) => x.decidedBy === 'supervisor').at(-1) ?? null;
+  const isOpen = OPEN.includes(item.state);
+  const spend = taskRuns.reduce((a, r) => a + Number(r.usage?.cost_usd ?? 0), 0);
+  const budgetMin = role?.current.spec.budget.max_minutes ?? 30;
+  const ranMin = run ? minutes(run.startedAt, run.endedAt) : 0;
+  const subIssues = d.trackerLinks.filter((l) => l.entityType === 'task');
+  const milestone = d.trackerLinks.find((l) => l.entityType === 'milestone');
+  const pr = d.trackerLinks.find((l) => l.entityType === 'pr');
+
+  const replan = () => {
+    const note = window.prompt('What should the new plan change?');
+    if (note !== null) void act('Replan requested', () => command(item.id, 'replan', note ? [note] : []));
+  };
+
+  return (
+    <>
+      <nav aria-label="Breadcrumb" className="row s13 muted">
+        <Link to="/">Monitor</Link>
+        <span aria-hidden="true">/</span>
+        <span>{project?.slug}</span>
+        <span aria-hidden="true">/</span>
+        <span style={{ color: 'var(--ink)' }}>{item.externalKey}</span>
+      </nav>
+
+      <div className="page-head" style={{ alignItems: 'flex-start' }}>
+        <div className="stack" style={{ gap: 10, flex: '1 1 520px', minWidth: 0 }}>
+          <h1>{item.title}</h1>
+          <div className="row">
+            <span className="chip" style={{ background: '#fff', border: '1px solid var(--line-2)' }}>
+              {item.externalKey}
+            </span>
+            <KindPill
+              kind={item.kind}
+              extra={kindP && item.kind ? `Jev ${(kindP[item.kind] ?? 0).toFixed(2)}` : undefined}
+            />
+            {item.size && <span className="pill tone-idle">Size {item.size}</span>}
+            <span className="pill tone-idle">
+              {item.riskFlags.length
+                ? `Risk: ${item.riskFlags.join(', ').replace(/_/g, ' ')}`
+                : 'No risk flags'}
+            </span>
+            <span
+              className={`pill ${item.state === 'escalated' ? 'tone-fail' : item.state === 'done' ? 'tone-ok' : 'tone-run'}`}
+              data-testid="item-state"
+            >
+              {label(item.state)}
+            </span>
+            <span className="s13 muted">
+              {since(item.createdAt)} · {money(item.spentUsd)} of {money(item.budgetUsd)} issue cap
+            </span>
+          </div>
+        </div>
+        <div className="row">
+          <a className="btn" href={item.url} target="_blank" rel="noreferrer">
+            Open in {item.provider === 'github' ? 'GitHub' : 'Linear'}
+          </a>
+          {item.state === 'awaiting_approval' && (
+            <button
+              type="button"
+              className="btn dark"
+              onClick={() => act('Approved', () => command(item.id, 'approve'))}
+            >
+              Approve
+            </button>
+          )}
+          {item.state === 'escalated' && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => act('Retrying', () => command(item.id, 'retry'))}
+            >
+              Retry
+            </button>
+          )}
+          {item.state === 'paused' ? (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => act('Resumed', () => command(item.id, 'resume'))}
+            >
+              Resume
+            </button>
+          ) : (
+            PAUSABLE.includes(item.state) && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => act('Paused', () => command(item.id, 'pause'))}
+              >
+                Pause
+              </button>
+            )
+          )}
+          {isOpen && (
+            <button type="button" className="btn" onClick={replan}>
+              Request replan
+            </button>
+          )}
+          {isOpen && (
+            <button
+              type="button"
+              className="btn danger"
+              onClick={() =>
+                window.confirm('Stop this run and cancel its tasks?') &&
+                act('Stopped', () => command(item.id, 'stop'))
+              }
+            >
+              Stop run
+            </button>
+          )}
+        </div>
+      </div>
+
+      {task && (
+        <section aria-labelledby="pdca-h" className="card">
+          <div className="spread">
+            <h2 id="pdca-h">PDCA cycles · {task.key}</h2>
+            <span className="small muted">
+              Each phase change is posted as a comment on {refOf(d, task.id) ?? item.externalKey}
+            </span>
+          </div>
+          {cyclesOf(task, d.runs, d.checks, d.decisions).map((phases, i) => (
+            <div key={`c${i + 1}`} className="row">
+              <span className="s13 strong ink-2" style={{ width: 72 }}>
+                Cycle {i + 1}
+              </span>
+              {phases.map((p, j) => (
+                <span key={p.name} className="row" style={{ gap: 8 }}>
+                  {j > 0 && (
+                    <span aria-hidden="true" className="arrow">
+                      →
+                    </span>
+                  )}
+                  <span
+                    className={`phase ${p.state === 'pending' ? 'pending' : p.state === 'failed' ? 'failed' : p.cls} ${p.state === 'current' ? 'current' : ''}`}
+                  >
+                    <span className="name">
+                      {p.state === 'current' && <span aria-hidden="true" className="dot" />}
+                      {p.name}
+                    </span>
+                    <span className="sub">{p.sub}</span>
+                  </span>
+                </span>
+              ))}
+            </div>
+          ))}
+        </section>
+      )}
+
+      <section aria-labelledby="plan-h" className="stack-12">
+        <div className="spread">
+          <h2 id="plan-h">Task plan{d.plan ? ` · v${d.plan.version}` : ''}</h2>
+          <span className="small muted">
+            {d.tasks.length} tasks{subIssues.length ? ', each mirrored as a sub-issue' : ''}. Select one to
+            inspect its agent.
+          </span>
+        </div>
+        {d.plan && <p className="ink-2">{d.plan.body.summary}</p>}
+        {d.tasks.length === 0 && <p className="muted">No plan yet.</p>}
+        <div className="scroll-x">
+          <div
+            className="board"
+            style={{
+              gridTemplateColumns: `repeat(${Math.max(1, stagesOf(d.tasks).length)}, minmax(220px, 1fr))`,
+              minWidth: 0,
+            }}
+          >
+            {stagesOf(d.tasks).map((stage, i) => (
+              <div key={stage.map((t) => t.key).join()} className="lane" style={{ minHeight: 0, gap: 8 }}>
+                <span className="small bold ink-2">
+                  {i + 1} · {[...new Set(stage.map((t) => label(t.roleId)))].join(', ')}
+                </span>
+                {stage.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="item-card"
+                    aria-pressed={t.id === task?.id}
+                    onClick={() => setSel(t.id)}
+                    data-testid={`task-${t.key}`}
+                  >
+                    <span className="spread" style={{ width: '100%', alignItems: 'center' }}>
+                      <span className="key">{refOf(d, t.id) ?? t.key}</span>
+                      <span className={`tag ${taskTone(t.state)}`}>{label(t.state)}</span>
+                    </span>
+                    <span className="title">
+                      {t.key}: {t.title}
+                    </span>
+                    <span className="small ink-2">
+                      {label(t.roleId)} · {HARNESS_NAME[t.harness]}
+                    </span>
+                    <span className="small ink-2">
+                      Cycle {t.cycle} of {t.maxCycles}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {task && (
+        <div className="columns">
+          <section aria-labelledby="task-h" className="wide stack-16">
+            <div className="card" style={{ gap: 14 }}>
+              <div className="row" style={{ gap: 10 }}>
+                <h2 id="task-h" style={{ fontSize: 18 }}>
+                  {role?.current.spec.name ?? label(task.roleId)}
+                </h2>
+                <span className="pill tone-dark">{HARNESS_NAME[task.harness]}</span>
+                <StateTag state={task.state} />
+              </div>
+              <p className="ink-2">{task.title}</p>
+              <div className="facts">
+                <div className="fact">
+                  <span>Tracker item</span>
+                  <span className="mono s13">{refOf(d, task.id) ?? '–'}</span>
+                </div>
+                <div className="fact">
+                  <span>Session</span>
+                  <span className="mono s13">{run?.sessionId?.slice(0, 13) ?? 'not started'}</span>
+                </div>
+                <div className="fact" style={{ flexBasis: 200 }}>
+                  <span>Worktree</span>
+                  <span className="mono s13">{task.branch ?? 'not created'}</span>
+                </div>
+                <div className="fact" style={{ flexBasis: 110 }}>
+                  <span>Cycle</span>
+                  <span className="s13">
+                    Cycle {task.cycle} of {task.maxCycles}
+                  </span>
+                </div>
+                <div className="fact" style={{ flexBasis: 110 }}>
+                  <span>Spend</span>
+                  <span className="s13">{money(spend)}</span>
+                </div>
+              </div>
+              <div className="stack" style={{ gap: 6 }}>
+                <div className="spread small muted">
+                  <span>Time budget</span>
+                  <span>
+                    {ranMin}m of {budgetMin}m
+                  </span>
+                </div>
+                <Bar pct={(ranMin / budgetMin) * 100} />
+              </div>
+            </div>
+            <AgentLog run={run} />
+            <div className="card" style={{ gap: 8 }}>
+              <h3>Latest work report</h3>
+              <p className="ink-2">
+                {(run?.output as { summary?: string } | null)?.summary ?? run?.error ?? 'No report yet.'}
+              </p>
+            </div>
+          </section>
+
+          <aside className="side" style={{ flexBasis: 380 }}>
+            <CheckPanel detail={d} task={task} />
+            <section aria-labelledby="sup-h" className="card" style={{ gap: 8 }}>
+              <h2 id="sup-h">Supervisor note</h2>
+              <p>{supervisorNote?.reason ?? d.plan?.body.summary ?? 'No note yet.'}</p>
+              {d.plan && (
+                <span className="small muted">
+                  plan.json v{d.plan.version} · {clock(d.plan.createdAt)}
+                </span>
+              )}
+            </section>
+            <section aria-labelledby="sync-h" className="card" style={{ gap: 8 }}>
+              <h2 id="sync-h">Tracker mirror</h2>
+              <div className="spread s13">
+                <span className="ink-2">Sub-issues</span>
+                <span>
+                  {subIssues.length
+                    ? `${subIssues.length} · ${d.tasks.filter((t) => ['accepted', 'failed', 'cancelled', 'superseded'].includes(t.state)).length} closed`
+                    : 'none'}
+                </span>
+              </div>
+              <div className="spread s13">
+                <span className="ink-2">Milestone</span>
+                <span>
+                  {milestone ? (
+                    milestone.url ? (
+                      <a href={milestone.url}>{milestone.externalId}</a>
+                    ) : (
+                      milestone.externalId
+                    )
+                  ) : (
+                    'none'
+                  )}
+                </span>
+              </div>
+              <div className="spread s13">
+                <span className="ink-2">Pull request</span>
+                <span>
+                  {pr?.url ? <a href={pr.url}>#{pr.externalNumber ?? pr.externalId}</a> : 'not opened'}
+                </span>
+              </div>
+              <div className="spread s13">
+                <span className="ink-2">State</span>
+                <span>{label(item.state)}</span>
+              </div>
+            </section>
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}

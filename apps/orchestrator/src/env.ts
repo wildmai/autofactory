@@ -14,6 +14,7 @@ const EnvSchema = z.object({
   CODEX_API_KEY: z.string().optional(),
   FACTORY_FAKE_HARNESS: z.string().optional(),
   FACTORY_FAKE_JEV_URL: z.string().optional(),
+  FACTORY_CONSOLE_DIR: z.string().optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 

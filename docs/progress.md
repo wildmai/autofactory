@@ -93,3 +93,21 @@ Status: done in fake mode.
 - Live Linear and Codex not run: no Linear key and no `codex` on the build host. Linear field names are from the
   public schema until the live introspection test runs (decision 0007).
 - Decisions: 0007 (Linear details, GitHub as code host, harness choice, task order).
+
+## M5 — Console
+
+Plan: the four screens (Monitor, Run detail, Agent roles, Settings) in React + TanStack Router/Query against the
+real API and SSE; role drafts, test runs and publish; settings with live verification.
+
+Status: done in fake mode.
+
+- `pnpm lint`, `pnpm typecheck` (console included), `pnpm test` (252 tests), `pnpm e2e:fake` (15 tests) and
+  `pnpm e2e:console` (4 Playwright tests) green.
+- `e2e/console/console.spec.ts`: sign in with the admin token; open an issue and watch its card move from Do to
+  Act on the Monitor with no reload (SSE invalidation), open the run (tasks, checks), approve from the attention
+  queue and see it done in Runs; edit the frontend role (prompt, note, budget), save a draft, test it on the sample
+  task, publish v2 and confirm the API serves it; move the Jev auto threshold to 0.90 and the daily cap to 75,
+  save, confirm the stored config, and re-verify the GitHub binding.
+- Jev live contract green with a real key (`FACTORY_LIVE_TESTS=1 pnpm test:live`, key in `.env`). The live API
+  does not list pinned versions; `JevClient.hasModel` handles it (decision 0008).
+- Decisions: 0008 (console API additions, role test runs, static serving, Jev model check).

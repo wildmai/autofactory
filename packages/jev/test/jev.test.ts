@@ -126,6 +126,29 @@ describe('JevClient', () => {
     expect(r.inputTokens).toBeGreaterThan(0);
   });
 
+  it('finds a pinned model that the live API serves but does not list (decision 0008)', async () => {
+    // Shaped like api.typesafe.ai: aliases listed by name, pinned versions answered by exact name, else 400.
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/v1/models'))
+        return Response.json({ models: [{ name: 'jev-latest' }, { name: 'jev-preview' }] });
+      const model = (JSON.parse(String(init?.body)) as { model: string }).model;
+      if (model === 'jev-1.13.0')
+        return Response.json({
+          model,
+          answers: { probe: { type: 'noul', noul: 0.9 } },
+          usage: { input_tokens: 9 },
+        });
+      if (model === 'jev-latest')
+        return Response.json({ model: 'jev-1.14.0', answers: { probe: { type: 'noul', noul: 0.9 } } });
+      return Response.json({ detail: { message: `Unknown model: ${model}` } }, { status: 400 });
+    }) as typeof fetch;
+    const c = new JevClient({ baseUrl: 'http://jev.test', apiKey: 'k', fetchImpl });
+    expect(await c.models()).toEqual(['jev-latest', 'jev-preview']);
+    expect(await c.hasModel('jev-latest')).toBe(true);
+    expect(await c.hasModel('jev-1.13.0')).toBe(true);
+    expect(await c.hasModel('jev-9.9.9')).toBe(false);
+  });
+
   it('retries 5xx and 429, then succeeds', async () => {
     jev.table.rules = [
       { status: 503, times: 1 },

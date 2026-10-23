@@ -1,0 +1,94 @@
+import type { FactoryEvent } from '../api';
+
+const KIND_TONE: Record<string, string> = {
+  feature: 'tone-run',
+  bug: 'tone-fail',
+  idea: 'tone-idea',
+  question: 'tone-idea',
+  refactor: 'tone-idle',
+  docs: 'tone-idle',
+  ops: 'tone-idle',
+  scheduled: 'tone-ok',
+  internal: 'tone-idle',
+};
+
+export const label = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1).replace(/_/g, ' ') : s);
+
+export function KindPill({ kind, extra }: { kind: string | null; extra?: string }) {
+  return (
+    <span className={`pill ${KIND_TONE[kind ?? ''] ?? 'tone-idle'}`} style={{ fontSize: 11 }}>
+      {kind ? label(kind) : 'Untriaged'}
+      {extra ? ` · ${extra}` : ''}
+    </span>
+  );
+}
+
+const TASK_TONE: Record<string, string> = {
+  accepted: 'tone-ok',
+  running: 'tone-run',
+  checking: 'tone-run',
+  deciding: 'tone-run',
+  rework: 'tone-warn',
+  ready: 'tone-idle',
+  pending: 'tone-idle',
+  escalated: 'tone-fail',
+  failed: 'tone-fail',
+  cancelled: 'tone-idle',
+  superseded: 'tone-idle',
+};
+export const taskTone = (state: string) => TASK_TONE[state] ?? 'tone-idle';
+
+export function StateTag({ state }: { state: string }) {
+  return <span className={`tag ${taskTone(state)}`}>{label(state)}</span>;
+}
+
+const s = (v: unknown) => (v === undefined || v === null ? '' : String(v));
+
+/** One line of plain text for an events row (Monitor, Run detail). */
+export function describeEvent(e: FactoryEvent): string {
+  const d = e.data;
+  switch (e.type) {
+    case 'work_item.created':
+      return `opened: ${s(d.title)}`;
+    case 'work_item.state':
+      return `${label(s(d.from))} → ${label(s(d.to))}`;
+    case 'task.state':
+      return `${s(d.key)} ${s(d.from)} → ${s(d.to)}`;
+    case 'run.started':
+      return `${label(s(d.role))} started${d.label ? ` (${s(d.label)})` : ''}`;
+    case 'run.finished':
+      return `run ${s(d.status)}${d.cost_usd !== undefined ? ` · $${Number(d.cost_usd).toFixed(2)}` : ''}`;
+    case 'decision.created':
+      return `${label(s(d.action))}${d.rule ? ` (${s(d.rule)})` : ''}: ${s(d.reason)}`;
+    case 'judgment.created':
+      return `${s(d.checkpoint)} → ${s(d.route)} at ${Number(d.p).toFixed(2)}${d.source !== 'jev' ? ` (${s(d.source)})` : ''}`;
+    case 'attention.changed':
+      return d.open ? `needs attention: ${s(d.reason)}` : 'attention cleared';
+    case 'command.received':
+      return `/factory ${s(d.command)} by ${s(d.actor)}${d.accepted ? '' : ` refused: ${s(d.reason)}`}`;
+    case 'plan.applied':
+      return `plan v${s(d.version)} applied · ${s(d.tasks)} tasks`;
+    case 'plan.rejected':
+      return 'plan rejected by validation';
+    case 'integration.checked':
+      return `integration checks ${d.ok ? 'passed' : 'failed'}`;
+    case 'outbox.failed':
+      return `tracker write ${s(d.op)} failed`;
+    case 'schedule.fired':
+      return `schedule ${s(d.name)} fired`;
+    case 'ownership.reverted':
+      return 'factory labels restored after a hand edit';
+    case 'binding.verified':
+      return `binding ${d.ok ? 'verified' : 'failed verification'}`;
+    default:
+      return e.type.replace(/[._]/g, ' ');
+  }
+}
+
+export function Bar({ pct, tone }: { pct: number; tone?: 'good' | 'bad' | 'grey' }) {
+  return (
+    <div className="bar">
+      <div className={tone ?? ''} style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+    </div>
+  );
+}

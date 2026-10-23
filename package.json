@@ -18,7 +18,8 @@
     "dev": "tsx watch --env-file-if-exists=.env apps/orchestrator/src/main.ts --mode=all",
     "start": "tsx --env-file-if-exists=.env apps/orchestrator/src/main.ts --mode=all",
     "e2e:fake": "vitest run --project e2e",
-    "e2e:live": "FACTORY_LIVE_TESTS=1 vitest run --project e2e-live"
+    "e2e:live": "FACTORY_LIVE_TESTS=1 vitest run --project e2e-live",
+    "e2e:console": "playwright test"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",
@@ -29,6 +30,7 @@
     "@factory/orchestrator": "workspace:^",
     "@factory/trackers": "workspace:^",
     "@factory/workspace": "workspace:^",
+    "@playwright/test": "^1.64.1",
     "@types/node": "22",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",

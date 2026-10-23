@@ -38,6 +38,8 @@ import { z } from 'zod';
 import { applyCommand } from '../commands';
 import type { AppContext } from '../context';
 import { syncSchedules, validateSchedules } from '../schedules';
+import { boardCards, registerConsoleApi } from './console-api';
+import { serveConsole } from './static';
 
 export type ServerDeps = { ctx: AppContext; version: string; listeners: Set<() => void> };
 
@@ -100,6 +102,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     if (!isAuthorized(req, ctx.env.FACTORY_ADMIN_TOKEN))
       return reply.code(401).send({ error: 'sign in first' });
   });
+
+  registerConsoleApi(app, ctx);
+  serveConsole(app, ctx.env.FACTORY_CONSOLE_DIR);
 
   app.get('/health', async (_req, reply) => {
     try {
@@ -306,11 +311,14 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     if (q.state)
       conds.push(inArray(workItems.state, q.state.split(',') as Array<typeof workItems.$inferSelect.state>));
     if (q.source === 'github' || q.source === 'linear') conds.push(eq(workItems.provider, q.source));
-    return ctx.db
+    const items = await ctx.db
       .select()
       .from(workItems)
       .where(and(...conds))
       .orderBy(desc(workItems.updatedAt));
+    // Board data (13.1): each open item carries its PDCA stage, active agents and flag.
+    const cards = await boardCards(ctx, items);
+    return items.map((i) => ({ ...i, board: cards.get(i.id) ?? null }));
   });
 
   app.get('/api/work-items/:id', async (req, reply) => {

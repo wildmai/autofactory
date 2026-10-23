@@ -1,0 +1,73 @@
+// Section 13.2: one SSE message per events row; the browser resumes with Last-Event-ID after a reconnect.
+// Each message invalidates the TanStack Query caches it affects, and run logs are appended in place.
+import { useEffect, useState } from 'react';
+import { type FactoryEvent, queryClient } from './api';
+
+export const STREAM_TYPES = [
+  'work_item.state',
+  'work_item.created',
+  'task.state',
+  'run.started',
+  'run.log',
+  'run.finished',
+  'judgment.created',
+  'decision.created',
+  'attention.changed',
+  'outbox.failed',
+  'harness.health',
+  'plan.applied',
+  'plan.rejected',
+  'command.received',
+  'integration.checked',
+  'budget.raised',
+  'binding.verified',
+  'schedule.fired',
+  'role.test_run.started',
+  'role.test_run.log',
+  'role.test_run',
+  'ownership.reverted',
+] as const;
+
+function apply(e: FactoryEvent): void {
+  const inv = (key: unknown[]) => void queryClient.invalidateQueries({ queryKey: key });
+  if (e.type === 'run.log' && e.runId) {
+    queryClient.setQueryData<FactoryEvent[]>(['run-log', e.runId], (old) => (old ? [...old, e] : old));
+    return;
+  }
+  if (e.type.startsWith('role.test_run')) {
+    inv(['test-runs']);
+    return;
+  }
+  if (e.type === 'binding.verified') inv(['projects']);
+  inv(['work-items', e.projectId]);
+  inv(['metrics', e.projectId]);
+  inv(['events']);
+  inv(['attention']);
+  if (e.workItemId) inv(['work-item', e.workItemId]);
+  if (e.runId) inv(['run-log', e.runId]);
+}
+
+/** Subscribes while mounted; returns whether the stream is connected. */
+export function useStream(projectId: string | undefined): boolean {
+  const [connected, setConnected] = useState(false);
+  useEffect(() => {
+    if (!projectId) return;
+    const source = new EventSource(`/api/stream?project=${projectId}`, { withCredentials: true });
+    const onMessage = (m: MessageEvent<string>) => {
+      try {
+        apply(JSON.parse(m.data) as FactoryEvent);
+      } catch {
+        // Ignore malformed frames; the 30 s refetch covers gaps.
+      }
+    };
+    for (const t of STREAM_TYPES) source.addEventListener(t, onMessage as EventListener);
+    source.onmessage = onMessage;
+    source.onopen = () => setConnected(true);
+    source.onerror = () => setConnected(false);
+    return () => {
+      source.close();
+      setConnected(false);
+    };
+  }, [projectId]);
+  return connected;
+}

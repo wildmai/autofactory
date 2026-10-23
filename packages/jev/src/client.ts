@@ -91,12 +91,33 @@ export class JevClient {
     throw lastErr ?? new JevError('Jev failed', 'network');
   }
 
+  /** Model names from GET /v1/models. The live API answers `{ models: [{ name }] }` and lists only aliases. */
   async models(): Promise<string[]> {
+    type Entry = string | { id?: string; name?: string };
     const body = (await this.call('/v1/models', { method: 'GET' })) as
-      | { data?: Array<{ id: string }>; models?: Array<string | { id: string }> }
-      | Array<string | { id: string }>;
+      | { data?: Entry[]; models?: Entry[] }
+      | Entry[];
     const list = Array.isArray(body) ? body : (body.data ?? body.models ?? []);
-    return list.map((m) => (typeof m === 'string' ? m : m.id));
+    return list.map((m) => (typeof m === 'string' ? m : (m.name ?? m.id ?? ''))).filter(Boolean);
+  }
+
+  /**
+   * Section 10.1 boot check. Pinned versions are served but not listed (docs/decisions/0008), so a model that is
+   * not listed is probed with one question and counts as present only if the answer names that exact model.
+   */
+  async hasModel(model: string): Promise<boolean> {
+    if ((await this.models()).includes(model)) return true;
+    try {
+      const r = await this.judge({
+        model,
+        state: { probe: 'model check' },
+        questions: { probe: { type: 'noul', instructions: 'Always answer.' } },
+      });
+      return r.model === model;
+    } catch (err) {
+      if (err instanceof JevError && (err.kind === 'validation' || err.status === 400)) return false;
+      throw err;
+    }
   }
 
   async judge(req: JevRequest): Promise<JevResponse> {

@@ -1,5 +1,5 @@
 // Section 10.4: cache, call, fallback and routing for one checkpoint. Code routes; Jev only answers.
-import { type Db, and, eq, judgments, newId } from '@factory/db';
+import { type Db, and, appendEvent, eq, judgments, newId } from '@factory/db';
 import { type Answers, type Route, type Thresholds, route as routeOf, topProbability } from './answers';
 import type { Catalog, Question } from './catalog';
 import type { JevClient } from './client';
@@ -107,6 +107,20 @@ export class JudgmentService {
         await this.o.db
           .insert(judgments)
           .values({ id, ...base, answers, route: r, source: 'cache', latencyMs: 0, costUsd: '0' });
+      // Section 13.2: the console's live stream carries every judgment.
+      await appendEvent(this.o.db, {
+        projectId: i.projectId,
+        workItemId: i.workItemId ?? null,
+        taskId: i.taskId ?? null,
+        type: 'judgment.created',
+        data: {
+          judgment_id: id,
+          checkpoint: i.checkpoint,
+          route: r,
+          p,
+          source: inserted.length ? source : 'cache',
+        },
+      });
       return {
         judgmentId: id,
         answers,

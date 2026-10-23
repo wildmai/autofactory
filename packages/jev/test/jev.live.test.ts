@@ -1,5 +1,6 @@
-// Jev contract (section 10.1, "verify in M0"): the pinned model exists and a noul question answers.
+// Jev contract (section 10.1, "verify in M0"): the pinned model is served and a noul question answers.
 import { describe, expect, it } from 'vitest';
+import { JevClient } from '../src';
 
 const live = process.env.FACTORY_LIVE_TESTS === '1';
 const key = process.env.JEV_API_KEY;
@@ -11,10 +12,12 @@ describe.skipIf(!live || !key)(
   () => {
     const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
 
-    it('lists the pinned model', async () => {
+    it('serves the pinned model (listed, or answered by exact name)', async () => {
       const res = await fetch(`${base}/v1/models`, { headers });
       expect(res.status).toBe(200);
-      expect(JSON.stringify(await res.json())).toContain(model);
+      const client = new JevClient({ baseUrl: base, apiKey: key! });
+      expect(await client.hasModel(model)).toBe(true);
+      expect(await client.hasModel('jev-no-such-model')).toBe(false);
     });
 
     it('answers one noul question with a probability', async () => {

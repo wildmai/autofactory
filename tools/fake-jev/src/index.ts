@@ -82,7 +82,8 @@ export async function startFakeJev(table: FakeJevTable = { rules: [] }, port = 0
     };
     if (!req.headers.authorization?.startsWith('Bearer '))
       return send(401, { detail: 'missing bearer token' });
-    if (req.method === 'GET' && req.url === '/v1/models') return send(200, { data: [{ id: model() }] });
+    if (req.method === 'GET' && req.url === '/v1/models')
+      return send(200, { models: [{ name: model(), description: 'fake' }] });
     if (req.method !== 'POST' || req.url !== '/v1/systemone') return send(404, { detail: 'not found' });
     let raw = '';
     req.on('data', (c) => {

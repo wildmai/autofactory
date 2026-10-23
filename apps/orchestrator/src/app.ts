@@ -57,6 +57,7 @@ import { type Logger, createLogger } from './logger';
 import { OutboxSender } from './outbox';
 import { schedulesJob, syncSchedules } from './schedules';
 import { createJevJudgments, jevClientFor } from './strategies/jev';
+import { roleTestJob } from './strategies/role-test';
 import { createAgentSupervisor } from './strategies/supervisor';
 
 export type Mode = 'all' | 'api' | 'worker';
@@ -288,6 +289,11 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       'tick',
       { concurrency: 1 },
       wrap('tick', () => tickJob(ctx)),
+    );
+    await queue.work(
+      'role-test',
+      { concurrency: 1 },
+      wrap('role-test', (d: Parameters<typeof roleTestJob>[1]) => roleTestJob(ctx, d)),
     );
     await queue.work(
       'kill',

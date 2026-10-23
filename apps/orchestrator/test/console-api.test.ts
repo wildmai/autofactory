@@ -1,0 +1,118 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { type TestApp, createTestApp, skeleton } from '../src/testing';
+
+let app: TestApp;
+let projectId: string;
+beforeAll(async () => {
+  app = await createTestApp(skeleton);
+  await app.start('api');
+  projectId = (
+    (await app.request('POST', '/api/projects', { config: { project: { slug: 'c', name: 'C' } } })).json as {
+      id: string;
+    }
+  ).id;
+});
+afterAll(async () => {
+  await app.stop();
+});
+
+type RoleRow = {
+  id: string;
+  currentVersion: number;
+  current: { spec: Record<string, unknown>; prompt: string };
+  draft: { version: number } | null;
+};
+
+describe('console API', () => {
+  it('lists the seeded roles with their current version', async () => {
+    const roles = (await app.request('GET', '/api/roles')).json as RoleRow[];
+    expect(roles.map((r) => r.id)).toEqual(
+      expect.arrayContaining([
+        'supervisor',
+        'analyst',
+        'architect',
+        'backend',
+        'frontend',
+        'tester',
+        'reviewer',
+        'deployer',
+      ]),
+    );
+    expect(roles.find((r) => r.id === 'backend')!.draft).toBeNull();
+  });
+
+  it('saves a draft, edits it in place, discards it, then publishes a new one', async () => {
+    const backend = ((await app.request('GET', '/api/roles')).json as RoleRow[]).find(
+      (r) => r.id === 'backend',
+    )!;
+    const v = backend.currentVersion;
+    const spec = {
+      ...backend.current.spec,
+      budget: { ...(backend.current.spec.budget as object), max_minutes: 45 },
+    };
+    const first = await app.request('POST', '/api/roles/backend/versions', {
+      spec,
+      prompt: 'p1',
+      note: 'longer budget',
+    });
+    expect(first.status).toBe(201);
+    expect(first.json).toMatchObject({ version: v + 1, published: false });
+    const again = await app.request('POST', '/api/roles/backend/versions', { spec, prompt: 'p2' });
+    expect(again.json).toMatchObject({ version: v + 1, prompt: 'p2', note: 'longer budget' });
+
+    expect((await app.request('DELETE', `/api/roles/backend/versions/${v + 1}`)).json).toEqual({
+      discarded: true,
+    });
+    expect((await app.request('DELETE', `/api/roles/backend/versions/${v}`)).status).toBe(404);
+
+    await app.request('POST', '/api/roles/backend/versions', { spec, prompt: 'p3', note: 'n' });
+    expect((await app.request('POST', `/api/roles/backend/versions/${v + 1}/publish`)).json).toEqual({
+      published: v + 1,
+    });
+    const after = ((await app.request('GET', '/api/roles')).json as RoleRow[]).find(
+      (r) => r.id === 'backend',
+    )!;
+    expect(after.currentVersion).toBe(v + 1);
+    const versions = (await app.request('GET', '/api/roles/backend/versions')).json as Array<{
+      version: number;
+    }>;
+    expect(versions[0]!.version).toBe(v + 1);
+  });
+
+  it('rejects an invalid draft and unknown skills', async () => {
+    expect(
+      (await app.request('POST', '/api/roles/backend/versions', { spec: { name: 'x' }, prompt: '' })).status,
+    ).toBe(400);
+    const backend = ((await app.request('GET', '/api/roles')).json as RoleRow[]).find(
+      (r) => r.id === 'backend',
+    )!;
+    const bad = await app.request('POST', '/api/roles/backend/versions', {
+      spec: { ...backend.current.spec, skills: ['no-such-skill'] },
+      prompt: 'p',
+    });
+    expect(bad).toMatchObject({ status: 400, json: { error: 'unknown skill no-such-skill' } });
+  });
+
+  it('serves the registry, catalog, harnesses and metrics', async () => {
+    const skills = (await app.request('GET', '/api/skills')).json as Array<{ name: string }>;
+    expect(skills.length).toBeGreaterThan(10);
+    const catalog = (await app.request('GET', '/api/judgments/catalog')).json as Array<{ id: string }>;
+    expect(catalog.map((c) => c.id)).toEqual(
+      expect.arrayContaining(['intake.triage', 'check.acceptance', 'act.failure_class']),
+    );
+    const harnesses = (await app.request('GET', `/api/harnesses?project=${projectId}`)).json as Array<{
+      kind: string;
+    }>;
+    expect(harnesses.map((h) => h.kind)).toEqual(['claude_code', 'codex']);
+    const m = (await app.request('GET', `/api/metrics?project=${projectId}`)).json as Record<string, unknown>;
+    expect(m).toMatchObject({
+      activeItems: 0,
+      awaiting: { total: 0 },
+      dailyCap: expect.any(Number),
+      intakePaused: false,
+    });
+    expect(
+      ((await app.request('GET', `/api/events?project=${projectId}`)).json as unknown[]).length,
+    ).toBeGreaterThan(0);
+  });
+});

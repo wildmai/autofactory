@@ -6,3 +6,4 @@ export * as schema from './schema';
 export * from './schema';
 export { SecretBox, SecretStore } from './secrets';
 export { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, not, or, sql } from 'drizzle-orm';
+export { stableUuid, type SqlExecutor, type TxContext, withTx } from './tx';

@@ -412,7 +412,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       `Criteria: ${JSON.stringify(task.acceptance)}`,
       `Checks: ${current.map((c) => `${c.name}=${c.ok ? 'ok' : 'FAILED'} (${c.summary})`).join('; ')}`,
       `Acceptance answers: ${acceptance.map((a) => `${a.id}=${a.p.toFixed(2)}`).join(', ')}`,
-      `Failure class probabilities: ${JSON.stringify(input.failureClass)}`,
+      `Failure class probabilities: ${input.failureClass ? JSON.stringify(input.failureClass) : 'not asked (nothing failed; only acceptance answers are below the auto threshold)'}`,
       `Report: ${JSON.stringify(output)}`,
     ].join('\n');
     const d = await ctx.supervisor.decide(project, item, task, briefing);

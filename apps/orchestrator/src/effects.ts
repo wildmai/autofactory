@@ -3,6 +3,7 @@ import {
   type TxContext,
   and,
   appendEvent,
+  checks,
   desc,
   eq,
   inArray,
@@ -200,6 +201,10 @@ export class FactorySink implements EffectSink {
           break;
         case 'comment.escalation': {
           const reason = String(e.reason);
+          const failed = await tx.db
+            .select({ name: checks.name, summary: checks.summary, detail: checks.detail })
+            .from(checks)
+            .where(and(eq(checks.taskId, task.id), eq(checks.cycle, task.cycle), eq(checks.ok, false)));
           await this.comment(
             tx,
             item,
@@ -209,6 +214,11 @@ export class FactorySink implements EffectSink {
               reason,
               questions: [],
               stepId: `${task.key}-${task.cycle}`,
+              failedChecks: failed.map((c) => ({
+                name: c.name,
+                summary: c.summary,
+                tail: (c.detail as { tail?: string } | null)?.tail ?? null,
+              })),
             }),
           );
           break;
@@ -372,9 +382,30 @@ export class FactorySink implements EffectSink {
     const config = configOf(project);
     const body = plan.body as Plan;
     const chosen = new Map<string, 'claude_code' | 'codex'>();
+    // Accepted work survives a replan (docs/decisions/0012): a task the new plan lists with the same key and role
+    // as an accepted one moves into the new plan as it is, instead of running again.
+    const accepted = new Map(
+      (
+        await tx.db
+          .select()
+          .from(tasks)
+          .where(and(eq(tasks.workItemId, item.id), eq(tasks.state, 'accepted')))
+      ).map((t) => [t.key, t]),
+    );
+    const carried: string[] = [];
     // Rows created in one transaction share now(); spread created_at by 1 ms so lists keep plan order.
     const base = Date.now();
     for (const [index, t] of body.tasks.entries()) {
+      const kept = accepted.get(t.key);
+      if (kept && kept.roleId === t.role && kept.planId !== plan.id) {
+        await tx.db
+          .update(tasks)
+          .set({ planId: plan.id, updatedAt: new Date() })
+          .where(eq(tasks.id, kept.id));
+        chosen.set(t.key, kept.harness);
+        carried.push(t.key);
+        continue;
+      }
       const role = await currentRoleVersion(tx.db, t.role);
       if (!role) throw new Error(`plan.apply: role ${t.role} has no published version`);
       const spec = parseRoleSpec(role.spec);
@@ -400,7 +431,7 @@ export class FactorySink implements EffectSink {
       projectId: item.projectId,
       workItemId: item.id,
       type: 'plan.applied',
-      data: { plan_id: plan.id, version: plan.version, tasks: body.tasks.length },
+      data: { plan_id: plan.id, version: plan.version, tasks: body.tasks.length, carried },
     });
     await this.ctx.engine.promoteReady(plan.id, tx);
     await this.sync.planApplied(tx, item, superseded);

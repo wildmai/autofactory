@@ -20,6 +20,12 @@ export function parseMarker(body: string): { kind: string; attrs: Record<string,
   return kind ? { kind, attrs: rest } : null;
 }
 
+/**
+ * The factory wrote this comment. With a personal token the factory posts as a person, not a bot account, so the
+ * author alone cannot tell its comments from human ones (docs/decisions/0011).
+ */
+export const isFactoryComment = (body: string): boolean => parseMarker(body) !== null;
+
 const PHASE_LABEL = { plan: 'Plan', do: 'Do', check: 'Check', act: 'Act' } as const;
 export type Phase = keyof typeof PHASE_LABEL;
 
@@ -124,16 +130,41 @@ export function renderDone(p: { externalKey: string; prUrl: string | null; summa
     .join('\n');
 }
 
+/** Enough of a failed check's output to recognize the failure; the full log stays in the console. */
+const ESCALATION_TAIL_LINES = 12;
+
 export function renderEscalation(p: {
   externalKey: string;
   reason: string;
   questions: string[];
   stepId: string;
+  /** The task cycle's failed checks, so the reader can tell retry from replan without opening the console. */
+  failedChecks?: Array<{ name: string; summary: string; tail: string | null }>;
 }): string {
+  const checks = p.failedChecks ?? [];
   return [
     marker('escalation', { item: p.externalKey, step: p.stepId }),
     `**Factory needs a person:** ${p.reason}`,
     ...(p.questions.length ? ['', ...p.questions.map((q) => `- ${q}`)] : []),
+    ...(checks.length
+      ? [
+          '',
+          '**Failed checks**',
+          ...checks.flatMap((c) => [
+            `- \`${c.name}\`: ${c.summary}`,
+            ...(c.tail
+              ? [
+                  '  ```',
+                  ...c.tail
+                    .split('\n')
+                    .slice(-ESCALATION_TAIL_LINES)
+                    .map((l) => `  ${l}`),
+                  '  ```',
+                ]
+              : []),
+          ]),
+        ]
+      : []),
     '',
     'Reply with `/factory retry`, `/factory replan <note>`, `/factory approve` or `/factory stop`.',
   ].join('\n');

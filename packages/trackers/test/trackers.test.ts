@@ -9,6 +9,7 @@ import {
   marker,
   mergeLabels,
   parseMarker,
+  renderEscalation,
   renderPhaseComment,
   renderPickedUp,
   renderPlanComment,
@@ -68,6 +69,35 @@ describe('labels and renderers', () => {
     const names = factoryLabels().map((l) => l.name);
     expect(names).toContain('factory:role/backend');
     expect(names).toContain('factory:cycle/3');
+  });
+  it('names the failed checks in a task escalation', () => {
+    const body = renderEscalation({
+      externalKey: 'GH #7',
+      reason: 'Failure class is unclear (top wrong_plan at 0.36).',
+      questions: [],
+      stepId: 'T1-1',
+      failedChecks: [
+        { name: 'test', summary: 'node --test tests/ failed (exit 1)', tail: "Could not find 'tests/'" },
+      ],
+    });
+    expect(body).toContain('**Failed checks**');
+    expect(body).toContain(
+      "- `test`: node --test tests/ failed (exit 1)\n  ```\n  Could not find 'tests/'\n  ```",
+    );
+    const long = renderEscalation({
+      externalKey: 'GH #7',
+      reason: 'r',
+      questions: [],
+      stepId: 's',
+      failedChecks: [
+        { name: 'test', summary: 's', tail: Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n') },
+      ],
+    });
+    expect(long).toContain('line 39');
+    expect(long).not.toContain('line 27');
+    expect(renderEscalation({ externalKey: 'GH #7', reason: 'r', questions: [], stepId: 's' })).not.toContain(
+      'Failed checks',
+    );
   });
   it('round-trips hidden markers', () => {
     const body = renderPhaseComment({
@@ -203,6 +233,22 @@ describe('GithubClient with a scripted gh', () => {
     expect((await c.listIssuesUpdatedSince(r.cursor)).issues).toEqual([]);
   });
 
+  it('tells its own comments from human ones when the token is a person', async () => {
+    const owner = { login: 'ava', type: 'User' };
+    const comments = [
+      { id: 1, body: `${marker('status', { step: 'picked_up' })}\n**Factory:** picked up`, user: owner },
+      { id: 2, body: '/factory pause', user: owner },
+      { id: 3, body: 'lgtm', user: { login: 'ci[bot]', type: 'Bot' } },
+    ].map((c) => ({ ...c, created_at: '2026-10-23T10:00:00Z' }));
+    const { gh } = scripted({ 'issues/7/comments': JSON.stringify(comments) });
+    const c = new GithubClient({ ref: { owner: 'o', repo: 'r' }, gh });
+    expect((await c.listCommentsSince('7', '')).map((x) => [x.id, x.authorIsBot])).toEqual([
+      ['1', true],
+      ['2', false],
+      ['3', true],
+    ]);
+  });
+
   it('checks command permission through the collaborators API', async () => {
     const { gh } = scripted({
       'collaborators/ava/permission': 'write\n',
@@ -236,6 +282,35 @@ describe('GithubClient with a scripted gh', () => {
     });
     expect(r).toEqual({ externalId: '9', number: '9', url: 'https://github.com/o/r/pull/9' });
     expect(calls[0]).toContain('--draft');
+  });
+
+  it('updates an existing PR and marks it ready without gh pr edit (no read:org needed)', async () => {
+    const { gh, calls } = scripted({
+      graphql: '{}',
+      '-X PATCH repos/o/r/pulls/9': '{}',
+      'api repos/o/r/pulls/9': JSON.stringify({ node_id: 'PR_9', draft: true }),
+    });
+    const c = new GithubClient({ ref: { owner: 'o', repo: 'r' }, gh });
+    const op = {
+      op: 'pr.upsert' as const,
+      head: 'factory/gh-5',
+      base: 'main',
+      title: 't',
+      body: 'b',
+      issue: '5',
+    };
+    expect(await c.apply({ ...op, draft: false, existing: '9' })).toEqual({ externalId: '9' });
+    expect(calls.map((a) => a.slice(0, 2).join(' '))).toEqual([
+      'api -X',
+      'api repos/o/r/pulls/9',
+      'api graphql',
+    ]);
+    expect(calls[2]).toContain('id=PR_9');
+    expect(calls.flat()).not.toContain('edit');
+
+    calls.length = 0;
+    await c.apply({ ...op, draft: true, existing: '9' });
+    expect(calls).toHaveLength(1);
   });
 
   it('reports a failed token check with its fix and stops', async () => {

@@ -45,7 +45,30 @@ describe('runChecks', () => {
     });
     const by = Object.fromEntries(res.map((r) => [r.name, r]));
     expect(by.forbidden_paths).toMatchObject({ ok: false, detail: { violations: ['deploy.yml'] } });
-    expect(by.diff_size).toMatchObject({ ok: false, summary: expect.stringContaining('3 changed lines') });
+    expect(by.diff_size).toMatchObject({
+      ok: false,
+      summary: expect.stringContaining('3 changed lines (max 2)'),
+    });
+    // The integration branch runs without a size limit and says so.
+    const unlimited = await runChecks({
+      cwd: path,
+      baseRef: 'factory/gh-1',
+      config: {
+        build: null,
+        test: null,
+        lint: null,
+        typecheck: null,
+        max_diff_lines: Number.MAX_SAFE_INTEGER,
+        custom: [],
+      },
+      allowedPaths: [],
+      forbiddenPaths: [],
+      logDir: mkdtempSync(join(tmpdir(), 'logs-')),
+    });
+    expect(unlimited.find((r) => r.name === 'diff_size')).toMatchObject({
+      ok: true,
+      summary: '3 changed lines (no limit) in 2 file(s)',
+    });
     expect(by.test!.ok).toBe(true);
     expect(by.lint).toMatchObject({
       ok: false,

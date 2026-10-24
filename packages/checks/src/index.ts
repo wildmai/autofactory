@@ -107,7 +107,11 @@ export async function runChecks(input: ChecksInput): Promise<CheckOutcome[]> {
   out.push({
     name: 'diff_size',
     ok: lines <= input.config.max_diff_lines,
-    summary: `${lines} changed lines (max ${input.config.max_diff_lines}) in ${stat.files} file(s)`,
+    summary: `${lines} changed lines (${
+      Number.isSafeInteger(input.config.max_diff_lines + 1)
+        ? `max ${input.config.max_diff_lines}`
+        : 'no limit'
+    }) in ${stat.files} file(s)`,
     detail: { ...stat },
     logPath: null,
     required: true,

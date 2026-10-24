@@ -161,7 +161,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     sections.push(await issueSection(ctx, project, item));
     sections.push({
       name: 'output',
-      full: `## Output\n\nReturn ${mode === 'replan' ? 'the next version of the plan' : 'a plan'} matching the provided schema: tasks a single role can finish in one cycle, with keys, roles, dependencies, allowed paths, acceptance criteria and estimates in minutes.`,
+      full: `## Output\n\nReturn ${mode === 'replan' ? 'the next version of the plan' : 'a plan'} matching the provided schema: tasks a single role can finish in one cycle, with keys, roles, dependencies, allowed paths, acceptance criteria and estimates in minutes.${mode === 'replan' ? ' An accepted task listed again with the same key and role is kept as accepted and does not run again; give work that must be redone a new key.' : ''}`,
     });
     const r = await runRole(ctx, {
       project,

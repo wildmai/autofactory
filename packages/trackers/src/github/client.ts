@@ -1,6 +1,7 @@
 import { execa } from 'execa';
 import { isBotLogin } from '../intake';
 import { factoryLabels, isFactoryLabel, mergeLabels } from '../labels';
+import { isFactoryComment } from '../render/markdown';
 import {
   type ApplyResult,
   type CheckResult,
@@ -274,7 +275,7 @@ export class GithubClient implements TrackerClient {
       id: c.id,
       issue: ref,
       author: c.author.login,
-      authorIsBot: isBotLogin(c.author.login),
+      authorIsBot: isBotLogin(c.author.login) || isFactoryComment(c.body),
       body: c.body,
       createdAt: c.createdAt,
     }));
@@ -314,7 +315,7 @@ export class GithubClient implements TrackerClient {
         id: String(c.id),
         issue: ref,
         author: c.user.login,
-        authorIsBot: c.user.type === 'Bot' || isBotLogin(c.user.login),
+        authorIsBot: c.user.type === 'Bot' || isBotLogin(c.user.login) || isFactoryComment(c.body),
         body: c.body,
         createdAt: c.created_at,
       }));
@@ -454,8 +455,22 @@ export class GithubClient implements TrackerClient {
       }
       case 'pr.upsert': {
         if (op.existing) {
-          await this.gh(['pr', 'edit', op.existing, '-R', this.repo, '--title', op.title, '--body', op.body]);
-          if (!op.draft) await this.gh(['pr', 'ready', op.existing, '-R', this.repo]).catch(() => '');
+          // REST plus one mutation, not `gh pr edit`/`gh pr ready`: those query fields that need the read:org scope,
+          // which a repo-scoped token lacks.
+          const path = `repos/${this.repo}/pulls/${op.existing}`;
+          await this.gh(['api', '-X', 'PATCH', path, '-f', `title=${op.title}`, '-f', `body=${op.body}`]);
+          if (!op.draft) {
+            const pr = await this.ghJson<{ node_id: string; draft: boolean }>(['api', path]);
+            if (pr.draft)
+              await this.gh([
+                'api',
+                'graphql',
+                '-f',
+                'query=mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId } }',
+                '-f',
+                `id=${pr.node_id}`,
+              ]);
+          }
           return { externalId: op.existing };
         }
         const args = [

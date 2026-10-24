@@ -152,3 +152,30 @@ Status: done in fake mode; live sign-off partial (see below).
   stand-in runtime), `pnpm e2e:console` (4) and the live Claude Code and Jev contracts green. Docker itself is not
   installed on the build host.
 - Decision: 0010.
+
+## First live GitHub run (189-sketch/wildcode)
+
+The orchestrator ran against a real private repository with the operator's own `gh` token, the real Jev API and
+Claude Code 2.1.309/2.1.310 in local worktrees (no Codex on the host, so the reviewer fell back to Claude Code).
+Issue #7 (a static landing page with node:test tests) went through binding verification, triage (Jev, auto),
+supervisor plan, three sub-issues, frontend → tester → reviewer, comment commands from the operator's account,
+two replans and an overnight harness pin mismatch (attention item and internal issue #11).
+
+Factory fixes from the run:
+
+- The factory's own comments were read back as human ones when the token is a person (decision 0011).
+- Task escalation comments now name the failed checks with the last lines of their output.
+- A replan ran an accepted task again; accepted tasks listed with the same key and role now carry over (0012).
+- R7 escalated runs where nothing failed and only an acceptance answer was short; those now go to the supervisor
+  as R8 (0013).
+- Updating the PR used `gh pr edit`, which needs `read:org`; the PR stayed a draft until it moved to REST and the
+  ready-for-review mutation (0011).
+- The integration check summary said `max 9007199254740991`; it now says `no limit`.
+
+Result: GH #7 is `awaiting_approval` with ready PR #17 (site/index.html, site/styles.css, tests/site.test.mjs; 22
+node:test cases pass). About $6 of Claude and Jev usage across all cycles. `pnpm lint`, `pnpm typecheck`,
+`pnpm test` and `pnpm e2e:fake` green.
+
+Operator lessons, not factory bugs: on Node 22 `node --test tests/` does not run a directory (use a glob); a
+project-wide test check must tolerate a missing `tests/` until the tester task adds it; the default tester role
+only allows `npm test` and Playwright, so repositories without npm need a role version that allows their runner.

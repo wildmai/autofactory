@@ -91,6 +91,23 @@ describe('Act rules (section 6.3)', () => {
       base({ acceptance: [{ id: 'AC1', p: 0.6 }], failureClass: { implementation_bug: 0.9 } }),
       'need:supervisor',
     ],
+    [
+      'R8 when nothing failed but an acceptance answer is low (no failure class)',
+      base({ acceptance: [{ id: 'AC1', p: 0.4 }] }),
+      'need:supervisor',
+    ],
+    [
+      'R8 when nothing failed and a review approves with minor findings',
+      base({
+        acceptance: [{ id: 'AC1', p: 0.6 }],
+        review: {
+          verdict: 'approve',
+          summary: '',
+          findings: [{ severity: 'minor', file: 'a', line: 1, title: 't', detail: 'd', criterion_id: null }],
+        },
+      }),
+      'need:supervisor',
+    ],
     ['R9 implementation bug', failing({ failureClass: { implementation_bug: 0.9 } }), 'R9:rework'],
     [
       'R9 does not apply at max cycles → R13',
@@ -131,6 +148,20 @@ describe('Act rules (section 6.3)', () => {
     });
     const o = decideAct(ok);
     expect(o).toMatchObject({ kind: 'decision', action: 'accept', ruleId: 'R8', decidedBy: 'supervisor' });
+  });
+
+  it('applies the supervisor decision when nothing failed', () => {
+    const decide = (action: 'accept' | 'rework' | 'escalate') => ({
+      action,
+      reason: 'r',
+      rework_instructions: null,
+      question_for_human: action === 'escalate' ? 'q?' : null,
+    });
+    const low = (action: 'accept' | 'rework' | 'escalate') =>
+      decideAct(base({ acceptance: [{ id: 'AC1', p: 0.4 }], supervisorDecision: decide(action) }));
+    expect(low('accept')).toMatchObject({ action: 'accept', ruleId: 'R8', decidedBy: 'supervisor' });
+    expect(low('rework')).toMatchObject({ action: 'rework', ruleId: 'R8' });
+    expect(low('escalate')).toMatchObject({ action: 'escalate', ruleId: 'R8', questions: ['q?'] });
   });
 
   it('R4 passes the questions through', () => {

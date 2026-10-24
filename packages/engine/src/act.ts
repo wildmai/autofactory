@@ -116,6 +116,12 @@ export function decideAct(i: ActInput): ActOutcome {
   if (i.sameFailureStreak >= 2) {
     return decide('escalate', 'R6', `The same failure class repeated ${i.sameFailureStreak} times.`);
   }
+  // Nothing failed (checks, report and review are fine), only acceptance answers fall short: there is no failure to
+  // classify, so the supervisor decides as in R8 instead of R7 escalating an unclear class (docs/decisions/0013).
+  if (checksOk && i.report?.status === 'done' && reviewOk) {
+    if (!i.supervisorDecision) return { kind: 'need', need: 'supervisor' };
+    return applySupervisorDecision(i.supervisorDecision, checksOk, i.cycle, i.maxCycles);
+  }
   // R7 needs act.failure_class
   if (!i.failureClass) return { kind: 'need', need: 'failure_class' };
   const top = topClass(i.failureClass);

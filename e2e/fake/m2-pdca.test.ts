@@ -124,6 +124,61 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     expect(d.runs.filter((r) => r.kind === 'supervisor').length).toBeGreaterThanOrEqual(2);
   });
 
+  it('keeps an accepted task that the replan lists again instead of running it twice', async () => {
+    const failingEdge = {
+      'tests/greet-edge.test.js':
+        "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { greet } from '../src/greet.js';\ntest('empty name', () => assert.equal(greet(''), 'Hello!'));\n",
+    };
+    const v2 = plan([
+      {
+        key: 'be',
+        role: 'backend',
+        title: 'Implement greet()',
+        depends_on: [],
+        allowed_paths: ['src/**', 'tests/**'],
+      },
+      {
+        key: 'qa2',
+        role: 'tester',
+        title: 'Test greet() edge cases',
+        depends_on: ['be'],
+        allowed_paths: ['tests/**'],
+      },
+      {
+        key: 'rv2',
+        role: 'reviewer',
+        title: 'Review the change',
+        depends_on: ['be', 'qa2'],
+        allowed_paths: [],
+      },
+    ]);
+    const { projectId, bindingId } = await start(
+      [{ checkpoint: 'act.failure_class', answers: { class: choice(CLASSES, 'wrong_plan', 0.9) } }],
+      {
+        turns: [
+          turns.plan(featurePlan()),
+          turns.replan(v2),
+          turns.task('be', greetFiles),
+          turns.task('qa', failingEdge),
+          turns.task('qa2', edgeTest),
+          turns.review('rv2'),
+        ],
+      },
+    );
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
+
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.plan?.version).toBe(2);
+    expect(d.tasks.map((t) => [t.key, t.state, t.cycle])).toEqual([
+      ['be', 'accepted', 1],
+      ['qa2', 'accepted', 1],
+      ['rv2', 'accepted', 1],
+    ]);
+    expect(d.runs.filter((r) => r.roleId === 'backend')).toHaveLength(1);
+    expect(d.decisions.map((x) => `${x.action}:${x.ruleId}`)).toContain('replan:R10');
+  });
+
   it('asks a person when triage confidence is low, and continues after /factory type', async () => {
     const { projectId, bindingId } = await start(
       [

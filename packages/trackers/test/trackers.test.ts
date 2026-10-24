@@ -9,6 +9,7 @@ import {
   marker,
   mergeLabels,
   parseMarker,
+  renderDone,
   renderEscalation,
   renderPhaseComment,
   renderPickedUp,
@@ -112,6 +113,10 @@ describe('labels and renderers', () => {
     expect(parseMarker(body)).toEqual({ kind: 'phase', attrs: { task: 'be', cycle: '2', phase: 'check' } });
     expect(parseMarker('no marker')).toBeNull();
     expect(marker('x', { a: 'two words' })).toBe('<!-- factory:v1 kind=x a=two_words -->');
+  });
+  it('marks the ready-for-review comment apart from the final done comment', () => {
+    const body = renderDone({ externalKey: 'GH #18', prUrl: 'https://x/pull/22', summary: 'All passed.' });
+    expect(parseMarker(body)?.attrs.step).toBe('ready_for_review');
   });
   it('edits the picked-up comment in place with the triage result', () => {
     const before = renderPickedUp({ externalKey: 'GH #7' });

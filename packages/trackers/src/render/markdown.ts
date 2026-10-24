@@ -116,9 +116,10 @@ export function renderPhaseComment(p: {
   ].join('\n');
 }
 
+/** The awaiting-approval comment; the final `step=done` comment comes after approval or merge. */
 export function renderDone(p: { externalKey: string; prUrl: string | null; summary: string }): string {
   return [
-    marker('status', { item: p.externalKey, step: 'done' }),
+    marker('status', { item: p.externalKey, step: 'ready_for_review' }),
     `**Factory:** work on ${p.externalKey} is ready for review.`,
     '',
     p.summary,

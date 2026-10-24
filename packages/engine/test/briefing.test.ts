@@ -21,6 +21,7 @@ describe('compileWorkerPrompt (section 8.3)', () => {
     },
     workItemKey: 'GH #142',
     forbiddenPaths: ['**/.env*'],
+    checks: [{ name: 'test', command: 'npm test', required: true }],
     dependencies: [{ key: 'api', title: 'Contract', summary: 'Wrote docs/contracts/export.md' }],
     issue,
     nonce: 'abc123',
@@ -41,6 +42,8 @@ describe('compileWorkerPrompt (section 8.3)', () => {
       '## Goal',
       'AC1: returns CSV',
       '## Paths',
+      '## Checks',
+      'test: `npm test`',
       '## Work this task builds on',
       '## Rework',
       'Failed check: test',
@@ -56,6 +59,10 @@ describe('compileWorkerPrompt (section 8.3)', () => {
 
   it('omits the rework section on the first cycle', () => {
     expect(compileWorkerPrompt(base)).not.toContain('## Rework');
+  });
+
+  it('omits the checks section when the project has no command checks', () => {
+    expect(compileWorkerPrompt({ ...base, checks: [] })).not.toContain('## Checks');
   });
 });
 

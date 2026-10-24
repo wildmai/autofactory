@@ -22,6 +22,8 @@ export type WorkerBriefingInput = {
   };
   workItemKey: string;
   forbiddenPaths: string[];
+  /** The command checks the factory runs after the run (docs/decisions/0014). */
+  checks?: Array<{ name: string; command: string; required: boolean }>;
   dependencies: Array<{ key: string; title: string; summary: string }>;
   rework?: {
     failedChecks: Array<{ name: string; summary: string; logTail: string }>;
@@ -74,6 +76,17 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
     `## Goal\n\n${t.goal}\n\n## Acceptance criteria\n\n${list(t.criteria.map((c) => `${c.id}: ${c.text}`))}`,
     `## Paths\n\nYou may change only:\n${list(t.allowedPaths, '- (no files: this task is read-only)')}\n\nNever change:\n${list(i.forbiddenPaths)}`,
   ];
+  if (i.checks?.length) {
+    sections.push(
+      [
+        '## Checks',
+        'When you finish, the factory runs these commands in your worktree; a required one that fails sends the task back:',
+        list(i.checks.map((c) => `${c.name}${c.required ? '' : ' (optional)'}: \`${c.command}\``)),
+        'Run them yourself as written. If a permission prompt stops one, say so under risks and do not work around it. ' +
+          "An unrun check alone does not make your work partial: the factory's own run decides.",
+      ].join('\n\n'),
+    );
+  }
   if (i.dependencies.length) {
     sections.push(
       `## Work this task builds on\n\n${i.dependencies.map((d) => `### ${d.key}: ${d.title}\n${d.summary}`).join('\n\n')}`,

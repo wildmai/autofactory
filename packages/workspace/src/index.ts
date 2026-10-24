@@ -95,7 +95,10 @@ export class WorkspaceManager {
     return git(cwd, args, { env: this.gitEnv(), allowFail });
   }
 
-  /** Clones on first use, otherwise fetches. */
+  /**
+   * Clones on first use, otherwise fetches. The clone's own checkout then follows the remote default branch:
+   * triage, planning and skills read files from repoDir, so it must not stay at the first clone.
+   */
   async ensureRepo(): Promise<void> {
     if (!existsSync(join(this.repoDir, '.git'))) {
       mkdirSync(this.root, { recursive: true });
@@ -104,6 +107,14 @@ export class WorkspaceManager {
       await this.g(this.repoDir, ['remote', 'set-url', 'origin', this.opts.remoteUrl]);
     }
     await this.g(this.repoDir, ['fetch', '--quiet', '--prune', 'origin']);
+    const remote = `origin/${this.opts.defaultBranch}`;
+    const known = await this.g(
+      this.repoDir,
+      ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}`],
+      true,
+    );
+    if (known.exitCode === 0)
+      await this.g(this.repoDir, ['checkout', '--quiet', '--force', '-B', this.opts.defaultBranch, remote]);
   }
 
   async branchExists(branch: string): Promise<boolean> {

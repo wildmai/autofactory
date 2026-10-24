@@ -37,6 +37,8 @@ export type RunRequest = {
   timeoutMs: number;
   maxTurns: number;
   env: Record<string, string>;
+  /** The project's check commands, which a worker may run as they are (docs/decisions/0014). */
+  checkCommands?: string[];
   /** Run inside this container (the project's Docker sandbox); absent means the local worktree. */
   container?: ContainerOptions;
 };

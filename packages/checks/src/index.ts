@@ -117,12 +117,22 @@ export async function runChecks(input: ChecksInput): Promise<CheckOutcome[]> {
     required: true,
   });
 
+  for (const c of commandChecks(input.config))
+    out.push(await runCommand(c.name, c.command, input, c.required));
+  return out;
+}
+
+export type CommandCheck = { name: CheckName; command: string; required: boolean };
+
+/** The configured command checks, in the order runChecks runs them. */
+export function commandChecks(config: ChecksConfig): CommandCheck[] {
+  const out: CommandCheck[] = [];
   for (const name of ['build', 'typecheck', 'lint', 'test'] as const) {
-    const cmd = input.config[name];
-    if (cmd) out.push(await runCommand(name, cmd, input, true));
+    const cmd = config[name];
+    if (cmd) out.push({ name, command: cmd, required: true });
   }
-  for (const c of input.config.custom)
-    out.push(await runCommand(`custom:${c.id}`, c.command, input, c.required));
+  for (const c of config.custom)
+    out.push({ name: `custom:${c.id}`, command: c.command, required: c.required });
   return out;
 }
 

@@ -6,10 +6,25 @@ import type { HarnessEvent, RunRequest, Usage } from './types';
 /** Supervisor and other control roles are always read-only (section 8.1). */
 export const CONTROL_TOOLS = ['Read', 'Grep', 'Glob'];
 
+/**
+ * Exact Bash rules for the project's check commands and each part of a compound one (Claude Code asks for
+ * every part of `a || b`). A command with a comma or a newline is left out: it cannot sit in --allowedTools.
+ */
+export function checkCommandRules(commands: string[]): string[] {
+  const rules = new Set<string>();
+  for (const cmd of commands) {
+    const parts = [cmd, ...cmd.split(/&&|\|\||;/)].map((p) => p.trim()).filter(Boolean);
+    for (const p of parts) if (!/[,\n]/.test(p)) rules.add(`Bash(${p})`);
+  }
+  return [...rules];
+}
+
 export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[] {
   const control = req.role.group === 'control';
   const mode = control ? 'plan' : req.role.permissions.claude.permission_mode;
-  const allow = control ? CONTROL_TOOLS : req.role.tools.allow;
+  const allow = control
+    ? CONTROL_TOOLS
+    : [...new Set([...req.role.tools.allow, ...checkCommandRules(req.checkCommands ?? [])])];
   const argv = [
     '-p',
     '--output-format',

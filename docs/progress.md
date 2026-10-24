@@ -179,3 +179,14 @@ node:test cases pass). About $6 of Claude and Jev usage across all cycles. `pnpm
 Operator lessons, not factory bugs: on Node 22 `node --test tests/` does not run a directory (use a glob); a
 project-wide test check must tolerate a missing `tests/` until the tester task adds it; the default tester role
 only allows `npm test` and Playwright, so repositories without npm need a role version that allows their runner.
+
+## Second live GitHub run (189-sketch/wildcode GH #18)
+
+GH #18 (a 404 page) was planned and its frontend task escalated after one run, though all four checks passed. Fixes:
+
+- The project clone's checkout stayed at the first clone (fetch never moved it), so triage, planning and skills read
+  stale files: the plan said main had no `site/` after PR #17 had merged. `ensureRepo` now moves the checkout to
+  the remote default branch.
+- The worker was not told the project's check commands and could not run them (the frontend role allows only
+  `pnpm test`). It reported `partial`, decision 0013 did not apply, and R7 escalated on an unclear failure class.
+  The worker prompt now lists the checks, and Claude worker runs may run those exact commands (0014).

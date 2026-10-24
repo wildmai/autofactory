@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { allRequiredOk, runChecks, tail } from '@factory/checks';
+import { allRequiredOk, commandChecks, runChecks, tail } from '@factory/checks';
 import { type Review, type WorkReport, getSchema } from '@factory/contracts';
 import {
   type Db,
@@ -137,6 +137,8 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
   const comments = tracker
     ? ((await tracker.getIssue(item.externalId).catch(() => null))?.comments ?? [])
     : [];
+  // Reviewers get no command checks (checksJob skips them for read-only roles), so they are neither told nor allowed.
+  const projectChecks = role.outputSchema === 'review' ? [] : commandChecks(config.checks);
   const prompt = compileWorkerPrompt({
     task: {
       key: task.key,
@@ -149,6 +151,7 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
     },
     workItemKey: item.externalKey,
     forbiddenPaths: config.policies.forbidden_paths,
+    checks: projectChecks,
     dependencies,
     rework: await reworkFeedback(ctx, task, item),
     issue: {
@@ -210,6 +213,7 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
         timeoutMs: Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000,
         maxTurns: role.budget.max_turns,
         env: agentEnv(ctx),
+        checkCommands: projectChecks.map((c) => c.command),
         container: sandboxFor(ctx.env, config, role),
       },
       publish,

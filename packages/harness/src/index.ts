@@ -1,4 +1,10 @@
-export { ClaudeCodeAdapter, CONTROL_TOOLS, buildClaudeArgv, parseClaudeLine } from './claude';
+export {
+  ClaudeCodeAdapter,
+  CONTROL_TOOLS,
+  buildClaudeArgv,
+  checkCommandRules,
+  parseClaudeLine,
+} from './claude';
 export {
   CliAdapter,
   type CliAdapterOptions,

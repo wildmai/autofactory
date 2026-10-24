@@ -2,7 +2,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakeBin } from '@factory/fake-harness';
 import { describe, expect, it } from 'vitest';
-import { ClaudeCodeAdapter, buildClaudeArgv, parseClaudeLine, runPaths, throttleEvents } from '../src/index';
+import {
+  ClaudeCodeAdapter,
+  buildClaudeArgv,
+  checkCommandRules,
+  parseClaudeLine,
+  runPaths,
+  throttleEvents,
+} from '../src/index';
 import type { HarnessEvent } from '../src/types';
 import { gitRepo, request, role, scenario, tmp, validReport } from './helpers';
 
@@ -34,6 +41,22 @@ describe('buildClaudeArgv', () => {
     );
     expect(argv[argv.indexOf('--permission-mode') + 1]).toBe('plan');
     expect(argv[argv.indexOf('--allowedTools') + 1]).toBe('Read,Grep,Glob');
+  });
+
+  it("lets workers run the project's check commands as they are, never control roles", () => {
+    const checkCommands = ['[ ! -d tests ] || node --test tests/*.test.mjs', 'test -f site/index.html'];
+    const worker = buildClaudeArgv(request('/w', { checkCommands }), paths, null);
+    expect(worker[worker.indexOf('--allowedTools') + 1]).toBe(
+      'Read,Edit,Bash(npm test:*),Bash([ ! -d tests ] || node --test tests/*.test.mjs),Bash([ ! -d tests ]),' +
+        'Bash(node --test tests/*.test.mjs),Bash(test -f site/index.html)',
+    );
+    const control = buildClaudeArgv(
+      request('/w', { checkCommands, role: role({ group: 'control' }) }),
+      paths,
+      null,
+    );
+    expect(control[control.indexOf('--allowedTools') + 1]).toBe('Read,Grep,Glob');
+    expect(checkCommandRules(['echo a,b', 'npm test'])).toEqual(['Bash(npm test)']);
   });
 
   it('adds --model and --resume when given', () => {

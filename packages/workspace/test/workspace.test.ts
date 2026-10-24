@@ -61,6 +61,27 @@ describe('WorkspaceManager', () => {
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: checkout }).toString()).toBe('');
   });
 
+  it('moves the clone checkout to the remote default branch on every ensureRepo', async () => {
+    const ws = manager();
+    await ws.ensureRepo();
+    const other = mkdtempSync(join(tmpdir(), 'other-'));
+    const remote = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: ws.repoDir })
+      .toString()
+      .trim();
+    const g = (...a: string[]) => execFileSync('git', a, { cwd: other, stdio: 'pipe' });
+    g('clone', '-q', remote, '.');
+    g('config', 'user.email', 't@t');
+    g('config', 'user.name', 't');
+    writeFileSync(join(other, 'merged.txt'), 'from a merged PR\n');
+    g('add', '.');
+    g('commit', '-q', '-m', 'merged');
+    g('push', '-q', 'origin', 'main');
+
+    await ws.ensureRepo();
+    expect(readFileSync(join(ws.repoDir, 'merged.txt'), 'utf8')).toBe('from a merged PR\n');
+    expect(execFileSync('git', ['ls-files'], { cwd: ws.repoDir }).toString()).toContain('merged.txt');
+  });
+
   it('pushes only the integration branch', async () => {
     const ws = manager();
     const a = await ws.ensureTaskWorktree('GH #4', 'be');

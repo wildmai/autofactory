@@ -190,3 +190,8 @@ GH #18 (a 404 page) was planned and its frontend task escalated after one run, t
 - The worker was not told the project's check commands and could not run them (the frontend role allows only
   `pnpm test`). It reported `partial`, decision 0013 did not apply, and R7 escalated on an unclear failure class.
   The worker prompt now lists the checks, and Claude worker runs may run those exact commands (0014).
+
+Result after `/factory retry`: T1 ran `node --test` itself, reported `done` and was accepted by the supervisor
+(0013); T2 (tester) and T3 (reviewer) were accepted on their first run. GH #18 is `awaiting_approval` with ready
+PR #22 (site/404.html, site/styles.css, tests/404.test.mjs; 43 node:test cases pass). About $2.24 of Claude usage.
+No outbox failures or warnings.

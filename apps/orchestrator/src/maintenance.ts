@@ -430,7 +430,8 @@ type Settled = {
 
 /**
  * Weekly, for each role with 5 or more settled tasks in the last 7 days and at least one that needed rework or
- * did not finish: the supervisor reviews the failures and proposes a prompt change. The proposal becomes a draft
+ * did not finish on its own: the supervisor reviews the failures and proposes a prompt change. A task that was
+ * escalated or retried and then accepted, or replanned away after such a decision, still counts as a miss. The proposal becomes a draft
  * version (never published by the job) and one internal issue. Roles with an open draft are skipped.
  */
 export async function retro(ctx: AppContext, project: ProjectRow, now = new Date()): Promise<string[]> {
@@ -443,13 +444,15 @@ export async function retro(ctx: AppContext, project: ProjectRow, now = new Date
       (select array_agg(c.name || ': ' || left(c.summary, 300)) from checks c where c.task_id = t.id and not c.ok)
         as failed_checks
     from tasks t join work_items w on w.id = t.work_item_id
-    where w.project_id = ${project.id} and t.state in ('accepted', 'escalated', 'failed')
-      and t.updated_at >= ${since}`);
+    where w.project_id = ${project.id} and t.updated_at >= ${since}
+      and (t.state in ('accepted', 'escalated', 'failed')
+        or (t.state = 'superseded' and exists
+          (select 1 from decisions d where d.task_id = t.id and d.action <> 'accept')))`);
   const byRole = new Map<string, Settled[]>();
   for (const r of settled.rows) byRole.set(r.role_id, [...(byRole.get(r.role_id) ?? []), r]);
   const proposed: string[] = [];
   for (const [roleId, list] of byRole) {
-    const misses = list.filter((t) => t.state !== 'accepted' || t.cycle > 1);
+    const misses = list.filter((t) => t.state !== 'accepted' || t.cycle > 1 || (t.reasons?.length ?? 0) > 0);
     if (list.length < RETRO_MIN_SETTLED || !misses.length) continue;
     const current = await currentRoleVersion(ctx.db, roleId);
     if (!current) continue;

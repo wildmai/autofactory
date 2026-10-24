@@ -373,6 +373,51 @@ describe('role retro', () => {
     expect(await retro(app.ctx, await project())).toEqual([]);
     await app.request('DELETE', `/api/roles/backend/versions/${draft.version}`);
   });
+
+  it('counts a task escalated and then retried to acceptance, and one replanned after a failure', async () => {
+    const before = (await app.ctx.db.select().from(roleVersions).where(eq(roleVersions.roleId, 'frontend')))
+      .length;
+    const w = await item('done');
+    for (let i = 0; i < 3; i++) await task(w, 'frontend', 'accepted');
+    // A replan alone (a carried-over task) is not settled work for the retro.
+    await task(w, 'frontend', 'superseded');
+    expect(await retro(app.ctx, await project())).toEqual([]);
+
+    const retried = await task(w, 'frontend', 'accepted');
+    const replanned = await task(w, 'frontend', 'superseded');
+    for (const [taskId, action, reason] of [
+      [retried, 'escalate', 'Failure class is unclear (top missing_info at 0.38).'],
+      [replanned, 'replan', 'The plan is wrong (p=0.80).'],
+    ] as const)
+      await app.ctx.db
+        .insert(decisions)
+        .values({ id: newId(), workItemId: w, taskId, cycle: 1, action, reason, decidedBy: 'rule' });
+    const scenario = join(scratch, 'retro-frontend.json');
+    writeFileSync(
+      scenario,
+      JSON.stringify({
+        turns: [
+          {
+            when: { prompt_includes: 'Failure class is unclear' },
+            report: {
+              summary: 's',
+              changes: ['c'],
+              prompt: 'You are the frontend developer. Run the checks.',
+              note: 'n',
+            },
+          },
+        ],
+      }),
+    );
+    process.env.FAKE_SCENARIO = scenario;
+    expect(await retro(app.ctx, await project())).toEqual(['frontend']);
+    const versions = await app.ctx.db.select().from(roleVersions).where(eq(roleVersions.roleId, 'frontend'));
+    expect(versions.length).toBe(before + 1);
+    await app.request(
+      'DELETE',
+      `/api/roles/frontend/versions/${versions.find((v) => !v.published)!.version}`,
+    );
+  });
 });
 
 describe('notifications', () => {

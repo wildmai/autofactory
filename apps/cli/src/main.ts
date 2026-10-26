@@ -8,6 +8,7 @@ import { runInit, terminalAsk } from './init';
 import { runLogs } from './logs';
 import { findAssets } from './paths';
 import { bold, formatChecks, printer } from './print';
+import { runService } from './service';
 import { runStart } from './start';
 
 export const HELP = `${bold('factory')} — Software Factory: issues in, reviewed pull requests out.
@@ -18,6 +19,7 @@ Usage
   factory doctor              Check git, gh, claude, codex, docker and the database
   factory logs [-f]           Print (or follow) the log file
   factory token               Print the console admin token and sign-in link
+  factory service <action>    install | uninstall | status: run as a systemd user service that restarts itself
   factory version | help
 
 Start options
@@ -81,7 +83,7 @@ const OPTIONS = {
   version: { type: 'boolean', short: 'v' },
 } as const;
 
-export type Parsed = { command: string; values: ReturnType<typeof parse>['values'] };
+export type Parsed = { command: string; action?: string; values: ReturnType<typeof parse>['values'] };
 
 function parse(argv: string[]) {
   return parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true });
@@ -89,11 +91,12 @@ function parse(argv: string[]) {
 
 export function parseCli(argv: string[]): Parsed {
   const { values, positionals } = parse(argv);
-  if (positionals.length > 1) throw new Error(`Unexpected argument: ${positionals[1]}`);
+  const max = positionals[0] === 'service' ? 2 : 1;
+  if (positionals.length > max) throw new Error(`Unexpected argument: ${positionals[max]}`);
   let command = positionals[0] ?? 'start';
   if (values.help) command = 'help';
   if (values.version) command = 'version';
-  const known = ['start', 'init', 'doctor', 'logs', 'token', 'version', 'help'];
+  const known = ['start', 'init', 'doctor', 'logs', 'token', 'service', 'version', 'help'];
   if (!known.includes(command)) throw new Error(`Unknown command "${command}". Run \`factory help\`.`);
   for (const k of ['log-level', 'level'] as const) {
     const v = values[k];
@@ -104,13 +107,15 @@ export function parseCli(argv: string[]): Parsed {
     throw new Error('--log-format must be pretty or json');
   for (const k of ['port', 'pg-port', 'lines'] as const)
     if (values[k] !== undefined && !/^\d+$/.test(values[k]!)) throw new Error(`--${k} must be a number`);
-  return { command, values };
+  if (command === 'service' && !positionals[1])
+    throw new Error('`factory service` needs an action: install, uninstall or status.');
+  return { command, action: positionals[1], values };
 }
 
 const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
 
 export async function main(argv: string[]): Promise<number> {
-  const { command, values: v } = parseCli(argv);
+  const { command, action, values: v } = parseCli(argv);
   const out = printer();
   const home = resolveHome(v.home);
   switch (command) {
@@ -145,6 +150,8 @@ export async function main(argv: string[]): Promise<number> {
       });
       return 0;
     }
+    case 'service':
+      return runService(action!, { home, out });
     case 'token': {
       const settings = readEnvFile(join(home, ENV_FILE));
       const token = process.env.FACTORY_ADMIN_TOKEN ?? settings.FACTORY_ADMIN_TOKEN;

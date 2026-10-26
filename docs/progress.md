@@ -314,3 +314,7 @@ Fixes from the run:
   on GH #60 that blocked T5. Writing agents may now run the programs the project's checks run, everyday file
   tools and read-only git, with a per-run scratch dir as `TMPDIR`. Claude Code's `permission_denials` are recorded
   on `run.finished`, logged, shown to Act and recovery, and named in the next cycle's prompt (0023).
+- Nothing ever merged a PR (`merge_on_approve` was declared but unused), and nothing restarted a stopped factory.
+  With `policies.auto_merge: true` the factory now squash-merges its PR after every task is accepted and the full
+  checks pass, unless the plan asks for a person, and the item goes to done. `factory service install` runs the
+  factory as a systemd user service that restarts itself (0024).

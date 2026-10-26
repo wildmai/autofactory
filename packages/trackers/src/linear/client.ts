@@ -468,6 +468,8 @@ export class LinearClient implements TrackerClient {
       case 'milestone.upsert':
         // Linear plans by cycles here (docs/decisions/0006): the due date goes through cycle.assign.
         return {};
+      case 'pr.merge':
+        throw new Error('pr.merge goes to the code host (GitHub), not to Linear');
       case 'pr.upsert': {
         // The PR lives on the code host; Linear gets it as a link (attachments are unique per issue and URL).
         if (!op.url) return {};

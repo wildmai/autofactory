@@ -306,6 +306,33 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     });
   });
 
+  it('merges the PR itself and finishes the item when auto_merge is on (0024)', async () => {
+    const { projectId, bindingId } = await start(
+      [],
+      {
+        turns: [
+          turns.plan(featurePlan()),
+          turns.task('be', greetFiles),
+          turns.task('qa', edgeTest),
+          turns.review('rv'),
+        ],
+      },
+      { policies: { auto_merge: true } },
+    );
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'done');
+    await waitFor(async () => [...app!.tracker.prs.values()].some((p) => p.merged && !p.draft), {
+      what: 'merged PR',
+    });
+    await waitFor(
+      async () =>
+        app!.tracker
+          .commentsOn(issue.externalId)
+          .some((c) => c.body.includes('the factory is merging the pull request')),
+      { what: 'auto-merge comment' },
+    );
+  });
+
   it('reworks a failing cycle with the check output, then accepts', async () => {
     const { projectId, bindingId } = await start([], {
       turns: [

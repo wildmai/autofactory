@@ -123,6 +123,8 @@ export const FactoryConfigSchema = z.object({
       auto_recoveries: z.number().int().min(0).default(3),
       preview_deploy: z.boolean().default(true),
       merge_on_approve: z.boolean().default(false),
+      /** Squash-merge the PR once every task is accepted and the full checks pass (docs/decisions/0024). */
+      auto_merge: z.boolean().default(false),
       allowed_paths_default: z.array(z.string()).default(['src/**', 'tests/**', 'docs/**']),
       forbidden_paths: z.array(z.string()).default(['.github/workflows/**', 'infra/prod/**', '**/.env*']),
       intake_paused: z.boolean().default(false),

@@ -494,6 +494,19 @@ export class GithubClient implements TrackerClient {
         const number = url.match(/\/pull\/(\d+)/)?.[1] ?? url;
         return { externalId: number, number, url };
       }
+      case 'pr.merge':
+        // REST like pr.upsert (a repo-scoped token is enough); squash keeps one commit per issue on the base branch.
+        await this.gh([
+          'api',
+          '-X',
+          'PUT',
+          `repos/${this.repo}/pulls/${r(op.pr)}/merge`,
+          '-f',
+          'merge_method=squash',
+          '-f',
+          `commit_title=${op.title}`,
+        ]);
+        return {};
       case 'relation.blocks':
       case 'cycle.assign':
         // Linear only; GitHub expresses blocking as "Blocked by #n" text in the sub-issue body.

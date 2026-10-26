@@ -17,6 +17,7 @@ import { parseCli } from '../src/main';
 import { findAssets } from '../src/paths';
 import { platformPackage } from '../src/postgres';
 import { printer } from '../src/print';
+import { SERVICE_NAME, runService, serviceUnit } from '../src/service';
 
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
 const quiet = printer(() => {});
@@ -37,6 +38,54 @@ describe('parseCli', () => {
     expect(() => parseCli(['--port', 'abc'])).toThrow(/number/);
     expect(() => parseCli(['--log-level', 'loud'])).toThrow(/log-level/);
     expect(() => parseCli(['--log-format', 'xml'])).toThrow(/pretty or json/);
+  });
+
+  it('takes an action only for service (0024)', () => {
+    expect(parseCli(['service', 'install'])).toMatchObject({ command: 'service', action: 'install' });
+    expect(() => parseCli(['service'])).toThrow(/needs an action/);
+    expect(() => parseCli(['logs', 'extra'])).toThrow(/Unexpected argument/);
+  });
+});
+
+describe('factory service (0024)', () => {
+  it('writes a unit that restarts the same command, with the PATH and home it was installed with', () => {
+    const unit = serviceUnit({
+      command: ['/usr/bin/node', '--import', 'file:///a b/loader.mjs', '/src/bin.ts'],
+      home: '/h/.factory',
+      path: '/usr/bin:/h/.local/bin',
+    });
+    expect(unit).toContain(
+      'ExecStart=/usr/bin/node --import "file:///a b/loader.mjs" /src/bin.ts start --no-open --log-format json',
+    );
+    expect(unit).toContain('Environment=FACTORY_HOME=/h/.factory');
+    expect(unit).toContain('Environment=PATH=/usr/bin:/h/.local/bin');
+    expect(unit).toContain('Restart=always');
+    expect(serviceUnit({ command: ['/n'], home: '/h/100%', path: '' })).toContain('FACTORY_HOME=/h/100%%');
+  });
+
+  it('installs and uninstalls through systemctl --user', () => {
+    const calls: string[] = [];
+    const run = (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args].join(' '));
+      return '';
+    };
+    const unitFile = join(tmp('svc-'), 'user', SERVICE_NAME);
+    runService('install', { home: '/h', out: quiet, run, unitFile, command: ['/usr/bin/node', '/b.js'] });
+    expect(readFileSync(unitFile, 'utf8')).toContain('ExecStart=/usr/bin/node /b.js start');
+    expect(calls).toEqual([
+      'systemctl --user daemon-reload',
+      `systemctl --user enable --now ${SERVICE_NAME}`,
+    ]);
+    calls.length = 0;
+    runService('uninstall', { home: '/h', out: quiet, run, unitFile });
+    expect(calls).toEqual([
+      `systemctl --user disable --now ${SERVICE_NAME}`,
+      'systemctl --user daemon-reload',
+    ]);
+    expect(() => statSync(unitFile)).toThrow();
+    expect(() => runService('restart', { home: '/h', out: quiet, run, unitFile })).toThrow(
+      /Unknown service action/,
+    );
   });
 });
 

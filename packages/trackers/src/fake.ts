@@ -22,6 +22,7 @@ export type FakePr = {
   body: string;
   draft: boolean;
   url: string;
+  merged?: boolean;
 };
 
 /**
@@ -249,6 +250,13 @@ export class FakeTracker implements TrackerClient {
           url,
         });
         return { externalId: number, number, url };
+      }
+      case 'pr.merge': {
+        const pr = this.prs.get(s(op.pr));
+        if (!pr) throw new Error(`no PR ${s(op.pr)}`);
+        if (pr.draft) throw new Error(`PR ${pr.number} is a draft`);
+        pr.merged = true;
+        return {};
       }
       case 'relation.blocks':
       case 'cycle.assign':

@@ -314,6 +314,22 @@ describe('GithubClient with a scripted gh', () => {
     expect(calls[0]).toContain('--draft');
   });
 
+  it('squash-merges a PR through the REST API (0024)', async () => {
+    const { gh, calls } = scripted({ 'pulls/9/merge': '{"merged":true}' });
+    const c = new GithubClient({ ref: { owner: 'o', repo: 'r' }, gh });
+    expect(await c.apply({ op: 'pr.merge', pr: '9', title: 'GH #5: Greet' })).toEqual({});
+    expect(calls[0]).toEqual([
+      'api',
+      '-X',
+      'PUT',
+      'repos/o/r/pulls/9/merge',
+      '-f',
+      'merge_method=squash',
+      '-f',
+      'commit_title=GH #5: Greet',
+    ]);
+  });
+
   it('updates an existing PR and marks it ready without gh pr edit (no read:org needed)', async () => {
     const { gh, calls } = scripted({
       graphql: '{}',

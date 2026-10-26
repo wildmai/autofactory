@@ -343,6 +343,12 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       minIntervalMs: o.loops?.outboxIntervalMs,
       // A scheduled job's issue becomes a work item right away instead of at the next reconcile.
       onSent: async (row, payload, result) => {
+        // Docs/decisions/0024: the factory merged the PR itself, so the item is done.
+        if (payload.op.op === 'pr.merge' && payload.link?.entityType === 'work_item') {
+          await ctx.engine.workItem(payload.link.entityId, { type: 'pr.merged', hasWriteAccess: true });
+          ctx.notify();
+          return;
+        }
         if (payload.link?.entityType !== 'schedule_run' || !result.externalId) return;
         const [b] = await database.db
           .select()

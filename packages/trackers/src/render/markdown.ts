@@ -126,15 +126,25 @@ export function renderPhaseComment(p: {
 }
 
 /** The awaiting-approval comment; the final `step=done` comment comes after approval or merge. */
-export function renderDone(p: { externalKey: string; prUrl: string | null; summary: string }): string {
+export function renderDone(p: {
+  externalKey: string;
+  prUrl: string | null;
+  summary: string;
+  /** The factory merges the PR itself (docs/decisions/0024). */
+  autoMerge?: boolean;
+}): string {
   return [
     marker('status', { item: p.externalKey, step: 'ready_for_review' }),
-    `**Factory:** work on ${p.externalKey} is ready for review.`,
+    p.autoMerge
+      ? `**Factory:** work on ${p.externalKey} is done; the factory is merging the pull request.`
+      : `**Factory:** work on ${p.externalKey} is ready for review.`,
     '',
     p.summary,
     p.prUrl ? `\nPull request: ${p.prUrl}` : '',
     '',
-    'Approve with `/factory approve`, or ask for changes with `/factory replan <note>`.',
+    p.autoMerge
+      ? 'If GitHub refuses the merge, merge it yourself or ask for changes with `/factory replan <note>`.'
+      : 'Approve with `/factory approve`, or ask for changes with `/factory replan <note>`.',
   ]
     .filter((l) => l !== '')
     .join('\n');

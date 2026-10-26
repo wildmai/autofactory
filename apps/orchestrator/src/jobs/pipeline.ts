@@ -112,7 +112,21 @@ export async function integrateJob(ctx: AppContext, data: { workItemId: string }
     await ctx.engine.workItem(item.id, { type: 'integration.failed', reason });
   } else {
     await sendPr(false);
-    await ctx.engine.workItem(item.id, { type: 'pr.ready' });
+    // Docs/decisions/0024: merge without a person when the project allows it and the plan did not ask for one.
+    // Queued in the pr.ready transaction, after the ready PR (FIFO per target); onSent moves the item to done.
+    const needsPerson = (plan?.body as { needs_human_approval?: boolean } | undefined)?.needs_human_approval;
+    const autoMerge = Boolean(host) && config.policies.auto_merge && !needsPerson;
+    await withTx(ctx.database.pool, async (tx) => {
+      if (autoMerge)
+        await enqueueOutbox(tx.db, {
+          projectId: project.id,
+          provider: 'github',
+          op: { op: 'pr.merge', pr: linkRef('pr', item.id, 'external_number'), title: pr.title },
+          idempotencyKey: `${item.id}:pr:merge:${head}`,
+          link: { entityType: 'work_item', entityId: item.id },
+        });
+      await ctx.engine.workItem(item.id, { type: 'pr.ready' }, { tx });
+    });
   }
   ctx.notify();
 }

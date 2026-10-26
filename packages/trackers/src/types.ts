@@ -74,7 +74,9 @@ export type OutboxOp =
       /** Linear only: the code host's PR URL, attached to the issue as a link. */
       url?: string;
       existing?: string;
-    };
+    }
+  /** Squash-merge the work item's PR (docs/decisions/0024); GitHub refuses it when its own rules say no. */
+  | { op: 'pr.merge'; pr: Ref; title: string };
 
 export type OpName = OutboxOp['op'];
 export type ResolvedOp = OutboxOp;

@@ -287,6 +287,9 @@ export class FactorySink implements EffectSink {
             and payload->'link'->>'entityType' = 'pr' and payload->'link'->>'entityId' = ${item.id}`);
         const hasPr = (pr.rows[0]?.n ?? 0) > 0;
         const summary = await this.acceptanceSummary(tx, item);
+        const merging = await tx.db.execute<{ n: number }>(sql`
+          select count(*)::int as n from outbox where op = 'pr.merge'
+            and payload->'link'->>'entityType' = 'work_item' and payload->'link'->>'entityId' = ${item.id}`);
         return this.comment(
           tx,
           item,
@@ -294,6 +297,7 @@ export class FactorySink implements EffectSink {
           renderDone({
             externalKey: item.externalKey,
             prUrl: hasPr ? linkText('pr', item.id) : null,
+            autoMerge: (merging.rows[0]?.n ?? 0) > 0,
             summary: hasPr
               ? summary
               : `${summary} The work is on branch \`${integrationBranch(item.externalKey)}\`.`,

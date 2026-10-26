@@ -3,7 +3,8 @@
 // `when` matches and that has uses left (`times`, default 1); when none is left, the last matching turn repeats.
 // Turn: { when?: { prompt_includes?, resume?, role_includes? }, times?, events?: [{type:'text'|'tool', ...}],
 //         files?: {path: content}, report?: object, report_raw?: string, exit_code?, sleep_ms?, is_error?,
-//         cost_usd?, input_tokens?, output_tokens?, usage_limit?: { resets_at?: epoch seconds } }
+//         cost_usd?, input_tokens?, output_tokens?, usage_limit?: { resets_at?: epoch seconds },
+//         permission_denials?: [{ tool_name, tool_input }] (claude only; tool calls the CLI refused) }
 // usage_limit replays what Claude Code 2.1.310 prints when the account's usage limit is reached.
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -136,6 +137,8 @@ async function runClaude() {
     result: turn.report_raw ?? JSON.stringify(report ?? null),
   };
   if (report !== undefined) result.structured_output = report;
+  if (turn.permission_denials)
+    result.permission_denials = turn.permission_denials.map((d) => ({ tool_use_id: randomUUID(), ...d }));
   out(result);
   process.exit(turn.exit_code ?? 0);
 }

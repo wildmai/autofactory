@@ -1,9 +1,11 @@
 export {
   ClaudeCodeAdapter,
   CONTROL_TOOLS,
+  WORKER_UTILITIES,
   buildClaudeArgv,
   checkCommandRules,
   parseClaudeLine,
+  runtimeRules,
 } from './claude';
 export {
   CliAdapter,

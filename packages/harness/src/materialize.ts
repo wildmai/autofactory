@@ -40,6 +40,8 @@ export type RunPaths = {
   /** Container runs only: a copy of the operator's Claude config and login (CLAUDE_CONFIG_DIR). */
   claudeConfigDir: string;
   lastMessagePath: string;
+  /** The run's own directory for scratch files outside the worktree (TMPDIR; docs/decisions/0023). */
+  scratchDir: string;
 };
 
 export function runPaths(factoryHome: string, runId: string): RunPaths {
@@ -58,6 +60,7 @@ export function runPaths(factoryHome: string, runId: string): RunPaths {
     codexSessions: join(factoryHome, 'codex', 'sessions'),
     claudeConfigDir: join(runDir, 'claude-config'),
     lastMessagePath: join(runDir, 'last-message.json'),
+    scratchDir: join(runDir, 'scratch'),
   };
 }
 

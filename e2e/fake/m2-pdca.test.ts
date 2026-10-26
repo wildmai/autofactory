@@ -196,6 +196,35 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     );
   });
 
+  it('tells the next cycle which tool calls were refused (0023)', async () => {
+    const { projectId, bindingId } = await start([], {
+      turns: [
+        turns.plan(featurePlan()),
+        turns.task(
+          'be',
+          greetFiles,
+          { status: 'blocked', open_questions: ['I could not run node -e to check the output.'] },
+          { permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'node -e "check()"' } }] },
+        ),
+        recover({
+          action: 'rework',
+          reason: 'Check it another way.',
+          rework_instructions: 'Use the test runner.',
+        }),
+        {
+          ...turns.task('be', greetFiles),
+          when: { prompt_includes: 'These tool calls were refused last cycle:\n- Bash: node -e "check()"' },
+        },
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    });
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.tasks.find((t) => t.key === 'be')).toMatchObject({ state: 'accepted', cycle: 2 });
+  });
+
   it('escalates when the recovery has a question only the author can answer (0022)', async () => {
     const { projectId, bindingId } = await start([], {
       turns: [

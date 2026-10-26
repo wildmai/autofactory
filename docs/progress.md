@@ -310,3 +310,7 @@ Fixes from the run:
   author. The budget (R1) and a supervisor question for the author (R8) still wait for a person, and
   `policies.auto_recoveries` (default 3) bounds recoveries per item. R8 rework instructions now reach the agent
   (0022).
+- 21 of 78 live agent runs on wildcode had tool calls refused, mostly `node -e`, `/tmp` writes and read-only git;
+  on GH #60 that blocked T5. Writing agents may now run the programs the project's checks run, everyday file
+  tools and read-only git, with a per-run scratch dir as `TMPDIR`. Claude Code's `permission_denials` are recorded
+  on `run.finished`, logged, shown to Act and recovery, and named in the next cycle's prompt (0023).

@@ -70,6 +70,7 @@ async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow)
   const { project } = await loadProject(ctx.db, item.projectId);
   const acceptance = await ctx.judgments.acceptanceFor(project, item, task, prev);
   const { auto } = thresholdsFor(configOf(project), 'check.acceptance');
+  const denied = await deniedTools(ctx.db, task.id, prev);
   const conflicts =
     decision?.ruleId === 'merge_conflict'
       ? decision.reason.replace(/^Merge conflict in /, '').split(', ')
@@ -83,7 +84,17 @@ async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow)
     lowAcceptance: acceptance.filter((a) => a.p < auto),
     supervisorNote: decision?.decidedBy === 'supervisor' ? decision.reason : null,
     mergeConflicts: conflicts,
+    deniedTools: denied,
   };
+}
+
+/** Tool calls refused in a task's latest run of a cycle, from its run.finished event (docs/decisions/0023). */
+async function deniedTools(db: Db, taskId: string, cycle: number): Promise<string[]> {
+  const r = await db.execute<{ denied: string[] | null }>(sql`
+    select e.data->'permission_denials' as denied from events e join runs r on r.id = e.run_id
+    where e.task_id = ${taskId} and e.type = 'run.finished' and r.cycle = ${cycle}
+    order by e.created_at desc limit 1`);
+  return r.rows[0]?.denied ?? [];
 }
 
 export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle: number }): Promise<void> {
@@ -259,9 +270,16 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
     taskId: task.id,
     runId,
     type: 'run.finished',
-    data: { status: result.status, cost_usd: result.usage.costUsd, error: result.error },
+    data: {
+      status: result.status,
+      cost_usd: result.usage.costUsd,
+      error: result.error,
+      permission_denials: result.permissionDenials ?? [],
+    },
   });
   log.info({ run: runId, status: result.status }, 'run finished');
+  if (result.permissionDenials?.length)
+    log.warn({ run: runId, denied: result.permissionDenials }, 'tool calls were refused');
 
   const event =
     result.status === 'succeeded'
@@ -415,11 +433,13 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     input.failureClass = fc.probs;
     outcome = decideAct(input);
   }
+  const denied = await deniedTools(ctx.db, task.id, task.cycle);
   const briefing = () =>
     [
       `Task ${task.key}: ${task.title} (cycle ${task.cycle} of ${task.maxCycles})`,
       `Criteria: ${JSON.stringify(task.acceptance)}`,
       `Run: ${input.run.status}${input.run.error ? ` (${input.run.error})` : ''}`,
+      `Refused tool calls: ${denied.length ? denied.join('; ') : 'none'}`,
       `Checks: ${current.map((c) => `${c.name}=${c.ok ? 'ok' : 'FAILED'} (${c.summary})`).join('; ')}`,
       `Acceptance answers: ${acceptance.map((a) => `${a.id}=${a.p.toFixed(2)}`).join(', ')}`,
       `Failure class probabilities: ${input.failureClass ? JSON.stringify(input.failureClass) : 'not asked (nothing failed; only acceptance answers are below the auto threshold)'}`,

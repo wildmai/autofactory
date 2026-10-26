@@ -30,6 +30,8 @@ export type WorkerBriefingInput = {
     lowAcceptance: Array<{ id: string; p: number }>;
     supervisorNote: string | null;
     mergeConflicts?: string[];
+    /** Tool calls the CLI refused in the last cycle (docs/decisions/0023). */
+    deniedTools?: string[];
   } | null;
   issue: UntrustedIssue;
   /** Injected for deterministic tests. */
@@ -106,6 +108,10 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
         `Acceptance criteria judged not met:\n${list(r.lowAcceptance.map((a) => `${a.id} (probability met ${a.p.toFixed(2)})`))}`,
       );
     }
+    if (r.deniedTools?.length)
+      parts.push(
+        `These tool calls were refused last cycle:\n${list(r.deniedTools)}\nDo the work another way: the project's check commands, the programs they run and everyday file tools are allowed, and scratch files go in $TMPDIR.`,
+      );
     if (r.supervisorNote) parts.push(`Supervisor note:\n${r.supervisorNote}`);
     sections.push(parts.join('\n\n'));
   }

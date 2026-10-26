@@ -19,12 +19,80 @@ export function checkCommandRules(commands: string[]): string[] {
   return [...rules];
 }
 
+/**
+ * Everyday file and read-only git commands a writing agent may run (docs/decisions/0023). Past runs were denied
+ * exactly these while checking their own work; the role's deny list still applies on top.
+ */
+export const WORKER_UTILITIES = [
+  'ls',
+  'cat',
+  'head',
+  'tail',
+  'wc',
+  'sort',
+  'uniq',
+  'diff',
+  'grep',
+  'find',
+  'sed',
+  'awk',
+  'tr',
+  'cut',
+  'mkdir',
+  'cp',
+  'mv',
+  'touch',
+  'echo',
+  'printf',
+  'test',
+  'true',
+  'sha256sum',
+  'git status',
+  'git diff',
+  'git log',
+  'git show',
+  'git restore',
+  'git checkout --',
+].map((c) => `Bash(${c}:*)`);
+
+/**
+ * The programs the project's check commands run (`node` for `node --test tests/*.test.mjs`), with any arguments
+ * (docs/decisions/0023). A writing agent can already run any code through those checks; refusing `node -e` only
+ * stopped agents from checking their work. Paths and shell syntax are left out.
+ */
+export function runtimeRules(commands: string[]): string[] {
+  const rules = new Set<string>();
+  for (const cmd of commands)
+    for (const part of cmd.split(/&&|\|\||;|\|/)) {
+      const prog = part
+        .trim()
+        .split(/\s+/)
+        .find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+      if (prog && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(prog)) rules.add(`Bash(${prog}:*)`);
+    }
+  return [...rules];
+}
+
+/** A writing worker: it changes the worktree, so it may run the project's runtime and everyday tools. */
+const writes = (req: RunRequest) =>
+  req.role.group !== 'control' && req.role.permissions.claude.permission_mode !== 'plan';
+
 export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[] {
   const control = req.role.group === 'control';
   const mode = control ? 'plan' : req.role.permissions.claude.permission_mode;
+  const checks = req.checkCommands ?? [];
   const allow = control
     ? CONTROL_TOOLS
-    : [...new Set([...req.role.tools.allow, ...checkCommandRules(req.checkCommands ?? [])])];
+    : [
+        ...new Set([
+          ...req.role.tools.allow,
+          ...checkCommandRules(checks),
+          ...(writes(req) ? [...runtimeRules(checks), ...WORKER_UTILITIES] : []),
+        ]),
+      ];
+  const scratch = writes(req)
+    ? `\n\nFor scratch files outside the repository use ${paths.scratchDir} (also $TMPDIR), not /tmp.`
+    : '';
   const argv = [
     '-p',
     '--output-format',
@@ -33,13 +101,14 @@ export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionI
     '--json-schema',
     JSON.stringify(harnessSchema(req.outputSchema as Record<string, unknown>)),
     '--append-system-prompt',
-    req.role.prompt,
+    req.role.prompt + scratch,
     '--permission-mode',
     mode,
   ];
   if (allow.length > 0) argv.push('--allowedTools', allow.join(','));
   if (req.role.tools.deny.length > 0) argv.push('--disallowedTools', req.role.tools.deny.join(','));
   argv.push('--mcp-config', paths.mcpPath, '--strict-mcp-config', '--settings', paths.settingsPath);
+  if (writes(req)) argv.push('--add-dir', paths.scratchDir);
   argv.push('--max-turns', String(req.maxTurns));
   if (req.role.budget.max_cost_usd > 0) argv.push('--max-budget-usd', String(req.role.budget.max_cost_usd));
   if (req.role.model) argv.push('--model', req.role.model);
@@ -99,6 +168,15 @@ export function parseClaudeLine(line: string): LineInfo {
         costUsd: typeof e.total_cost_usd === 'number' ? e.total_cost_usd : 0,
       };
       info.usage = usage;
+      const denied = Array.isArray(e.permission_denials)
+        ? (e.permission_denials as Array<{ tool_name?: string; tool_input?: Record<string, unknown> }>)
+        : [];
+      if (denied.length)
+        info.permissionDenials = denied.map((d) => {
+          const input = d.tool_input ?? {};
+          const what = input.command ?? input.file_path ?? input.path ?? '';
+          return `${d.tool_name ?? 'tool'}${what ? `: ${String(what).replace(/\s+/g, ' ').slice(0, 160)}` : ''}`;
+        });
       const isError = e.is_error === true || (typeof e.subtype === 'string' && e.subtype !== 'success');
       const text = typeof e.result === 'string' ? e.result : null;
       const output = e.structured_output !== undefined ? e.structured_output : jsonFromText(text);
@@ -138,6 +216,7 @@ export class ClaudeCodeAdapter extends CliAdapter {
       ...this.baseEnv(),
       ...req.env,
       ...(req.container ? { CLAUDE_CONFIG_DIR: paths.claudeConfigDir } : {}),
+      TMPDIR: paths.scratchDir,
     };
   }
 

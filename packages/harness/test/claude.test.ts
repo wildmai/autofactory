@@ -4,10 +4,12 @@ import { fakeBin } from '@factory/fake-harness';
 import { describe, expect, it } from 'vitest';
 import {
   ClaudeCodeAdapter,
+  WORKER_UTILITIES,
   buildClaudeArgv,
   checkCommandRules,
   parseClaudeLine,
   runPaths,
+  runtimeRules,
   throttleEvents,
 } from '../src/index';
 import type { HarnessEvent } from '../src/types';
@@ -23,12 +25,14 @@ describe('buildClaudeArgv', () => {
     expect(JSON.parse(at('--json-schema')!).title).toBe('WorkReport');
     expect(JSON.parse(at('--json-schema')!).$schema).toBeUndefined();
     expect(at('--permission-mode')).toBe('acceptEdits');
-    expect(at('--allowedTools')).toBe('Read,Edit,Bash(npm test:*)');
+    expect(at('--allowedTools')).toBe(['Read', 'Edit', 'Bash(npm test:*)', ...WORKER_UTILITIES].join(','));
     expect(at('--disallowedTools')).toBe('Bash(git push:*),WebFetch');
     expect(at('--mcp-config')).toBe('/fh/runs/r1/mcp.json');
     expect(argv).toContain('--strict-mcp-config');
     expect(at('--settings')).toBe('/fh/runs/r1/settings.json');
     expect(at('--max-turns')).toBe('10');
+    expect(at('--add-dir')).toBe('/fh/runs/r1/scratch');
+    expect(at('--append-system-prompt')).toContain('use /fh/runs/r1/scratch (also $TMPDIR), not /tmp');
     expect(argv).not.toContain('--resume');
     expect(argv).not.toContain('--model');
   });
@@ -41,15 +45,24 @@ describe('buildClaudeArgv', () => {
     );
     expect(argv[argv.indexOf('--permission-mode') + 1]).toBe('plan');
     expect(argv[argv.indexOf('--allowedTools') + 1]).toBe('Read,Grep,Glob');
+    expect(argv).not.toContain('--add-dir');
   });
 
   it("lets workers run the project's check commands as they are, never control roles", () => {
     const checkCommands = ['[ ! -d tests ] || node --test tests/*.test.mjs', 'test -f site/index.html'];
     const worker = buildClaudeArgv(request('/w', { checkCommands }), paths, null);
-    expect(worker[worker.indexOf('--allowedTools') + 1]).toBe(
-      'Read,Edit,Bash(npm test:*),Bash([ ! -d tests ] || node --test tests/*.test.mjs),Bash([ ! -d tests ]),' +
-        'Bash(node --test tests/*.test.mjs),Bash(test -f site/index.html)',
-    );
+    expect(worker[worker.indexOf('--allowedTools') + 1]!.split(',').slice(0, 9)).toEqual([
+      'Read',
+      'Edit',
+      'Bash(npm test:*)',
+      'Bash([ ! -d tests ] || node --test tests/*.test.mjs)',
+      'Bash([ ! -d tests ])',
+      'Bash(node --test tests/*.test.mjs)',
+      'Bash(test -f site/index.html)',
+      // 0023: the programs those checks run, with any arguments.
+      'Bash(node:*)',
+      'Bash(test:*)',
+    ]);
     const control = buildClaudeArgv(
       request('/w', { checkCommands, role: role({ group: 'control' }) }),
       paths,
@@ -57,6 +70,31 @@ describe('buildClaudeArgv', () => {
     );
     expect(control[control.indexOf('--allowedTools') + 1]).toBe('Read,Grep,Glob');
     expect(checkCommandRules(['echo a,b', 'npm test'])).toEqual(['Bash(npm test)']);
+  });
+
+  it('allows only the plain programs that check commands run (0023)', () => {
+    expect(
+      runtimeRules([
+        'CI=1 pnpm -s test && ./scripts/x.sh',
+        'python3 -m pytest | tee out',
+        'node a.js; $(rm)',
+      ]),
+    ).toEqual(['Bash(pnpm:*)', 'Bash(python3:*)', 'Bash(tee:*)', 'Bash(node:*)']);
+  });
+
+  it('gives a read-only (plan mode) worker no runtime, utilities or scratch dir (0023)', () => {
+    const argv = buildClaudeArgv(
+      request('/w', {
+        checkCommands: ['node --test'],
+        role: role({ permissions: { claude: { permission_mode: 'plan' }, codex: { sandbox: 'read-only' } } }),
+      }),
+      paths,
+      null,
+    );
+    const allow = argv[argv.indexOf('--allowedTools') + 1]!;
+    expect(allow).not.toContain('Bash(node:*)');
+    expect(allow).not.toContain('Bash(ls:*)');
+    expect(argv).not.toContain('--add-dir');
   });
 
   it('adds --model and --resume when given', () => {
@@ -71,6 +109,24 @@ describe('parseClaudeLine against a real 2.1.309 stream', () => {
     .trim()
     .split('\n');
   const infos = lines.map(parseClaudeLine);
+
+  it('reads permission_denials from the result event (0023)', () => {
+    const info = parseClaudeLine(
+      JSON.stringify({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: 'ok',
+        usage: {},
+        permission_denials: [
+          { tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'node -e "1"\n  && ls' } },
+          { tool_name: 'Write', tool_use_id: 't2', tool_input: { file_path: '/tmp/x.mjs', content: 'x' } },
+        ],
+      }),
+    );
+    expect(info.permissionDenials).toEqual(['Bash: node -e "1" && ls', 'Write: /tmp/x.mjs']);
+    expect(parseClaudeLine(JSON.stringify({ type: 'result', usage: {} })).permissionDenials).toBeUndefined();
+  });
 
   it('takes the session id from the first event', () => {
     expect(infos[0]!.sessionId).toBe('932137fc-5ca9-4c99-916c-b67033879b36');

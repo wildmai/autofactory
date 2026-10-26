@@ -63,6 +63,8 @@ export type RunResult = {
   error: string | null;
   /** The agent's account hit its usage limit (decision 0019): when it resets (ISO), or null if not reported. */
   usageLimit?: { resetsAt: string | null };
+  /** Tool calls the CLI refused during the run (docs/decisions/0023), as `Tool: input`. */
+  permissionDenials?: string[];
 };
 
 export type HarnessEvent = {

@@ -31,6 +31,8 @@ export type LineInfo = {
   final?: { isError: boolean; output: unknown | null; text: string | null; reason?: string };
   /** The account's usage limit was hit; resetsAt (ISO) when the CLI reports it. */
   usageLimit?: { resetsAt: string | null };
+  /** Tool calls the CLI refused (docs/decisions/0023), as `Tool: input`. */
+  permissionDenials?: string[];
 };
 
 export type TurnState = {
@@ -105,6 +107,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       });
     const env = this.childEnv(req, paths);
     const argvLog: string[] = [];
+    const denials: string[] = [];
     const usage = emptyUsage(this.costSource);
     const deadline = Date.now() + req.timeoutMs;
     let sessionId: string | null = req.resumeSessionId ?? null;
@@ -120,16 +123,18 @@ export abstract class CliAdapter implements HarnessAdapter {
       transcriptPath: paths.transcriptPath,
       argv: argvLog,
       error,
+      permissionDenials: denials,
     });
 
     try {
       if (req.role.workspace === 'container' && !req.container)
         throw new Error('role needs workspace: container, but no runner image is configured (sandbox.image)');
       mkdirSync(paths.runDir, { recursive: true });
+      mkdirSync(paths.scratchDir, { recursive: true });
       await this.materialize(req, paths, resolve);
       mkdirSync(dirname(paths.transcriptPath), { recursive: true });
 
-      let turn = await this.turn(req, paths, env, sessionId, deadline, onEvent, signal, argvLog);
+      let turn = await this.turn(req, paths, env, sessionId, deadline, onEvent, signal, argvLog, denials);
       exitCode = turn.exitCode;
       sessionId = turn.state.sessionId ?? sessionId;
       addUsage(usage, turn.state.usage);
@@ -165,7 +170,7 @@ export abstract class CliAdapter implements HarnessAdapter {
           kind: 'error',
           text: `output invalid, repair turn: ${errors.join('; ')}`,
         });
-        turn = await this.turn(req, paths, env, sessionId, deadline, onEvent, signal, argvLog);
+        turn = await this.turn(req, paths, env, sessionId, deadline, onEvent, signal, argvLog, denials);
         exitCode = turn.exitCode;
         addUsage(usage, turn.state.usage);
         if (turn.aborted) return fail('failed', 'cancelled');
@@ -190,6 +195,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         transcriptPath: paths.transcriptPath,
         argv: argvLog,
         error: null,
+        permissionDenials: denials,
       };
     } catch (err) {
       if (req.container && (err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -215,6 +221,7 @@ export abstract class CliAdapter implements HarnessAdapter {
     onEvent: (e: HarnessEvent) => void,
     signal: AbortSignal,
     argvLog: string[],
+    denials: string[],
   ) {
     let env = childEnv;
     let bin = this.opts.bin;
@@ -261,6 +268,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         if (info.final) state.final = info.final;
         if (info.usageLimit)
           state.usageLimit = { resetsAt: info.usageLimit.resetsAt ?? state.usageLimit?.resetsAt ?? null };
+        if (info.permissionDenials) denials.push(...info.permissionDenials);
         for (const e of info.events) onEvent(e);
       },
     });

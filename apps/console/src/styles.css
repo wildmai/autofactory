@@ -803,3 +803,102 @@ td:first-child {
   max-width: 380px;
   margin: 120px auto;
 }
+
+/* Setup wizard and Logs (docs/decisions/0016) */
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.steps .n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+}
+.steps li[aria-current="step"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.steps li[aria-current="step"] .n {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.steps li.done .n {
+  background: var(--well);
+}
+.setup-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.setup-row > * {
+  flex: 1 1 240px;
+}
+.card > .field {
+  flex: none;
+}
+.input[aria-invalid="true"] {
+  border-color: #c4322a;
+}
+.logs-view {
+  min-height: 360px;
+  max-height: calc(100vh - 300px);
+}
+.log-line {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 1px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  width: 100%;
+}
+.log-line:hover,
+.log-line:focus-visible {
+  background: #1d2229;
+}
+.log-line .lvl {
+  flex: none;
+  width: 44px;
+  font-weight: 600;
+  color: #a9c1ff;
+}
+.log-line .lvl.tone-warn {
+  color: #f2c46d;
+}
+.log-line .lvl.tone-fail {
+  color: #ff9b91;
+}
+.log-line .lvl.tone-idle {
+  color: #8b93a1;
+}
+.log-line .msg {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.log-line .detail {
+  margin: 6px 0 4px;
+  white-space: pre-wrap;
+  color: #d7dce4;
+  font: inherit;
+}

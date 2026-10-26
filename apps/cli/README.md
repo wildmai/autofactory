@@ -1,0 +1,91 @@
+# autofactory
+
+Software Factory turns labelled GitHub or Linear issues into reviewed pull requests. It triages each issue, plans
+the work, runs Claude Code and Codex agents in git worktrees, checks their changes, and opens a pull request for
+you to approve. Everything runs on your machine with your own `claude` / `codex` logins.
+
+## Quick start
+
+```sh
+npm install -g autofactory     # or: npx autofactory
+factory
+```
+
+On its first run, `factory`:
+
+1. creates `~/.factory/factory.env` with new secrets,
+2. starts a built-in PostgreSQL 16 in `~/.factory/postgres`,
+3. starts the orchestrator and web console on http://127.0.0.1:7300,
+4. opens a sign-in link in your browser. The setup wizard checks your machine, connects a repository and its
+   tracker, and verifies access.
+
+Then add the `factory` label to an issue. The console's Monitor shows the work, and the factory comments on the
+issue as it goes.
+
+## Requirements
+
+| Tool | Needed for |
+| --- | --- |
+| Node.js 22+ | the factory itself |
+| git | every task runs in a git worktree |
+| [GitHub CLI](https://cli.github.com) (`gh`) | GitHub repositories |
+| [Claude Code](https://www.npmjs.com/package/@anthropic-ai/claude-code) and/or [Codex](https://www.npmjs.com/package/@openai/codex) | the agents (signed in once with `claude` / `codex login`) |
+| Docker | optional: running workers in containers |
+
+`factory doctor` checks all of these.
+
+## Set up without the browser
+
+```sh
+factory init                     # asks a few questions
+factory init --yes --repo acme/shop --label factory --test "npm test"
+factory                          # starts and imports ~/.factory/factory.yaml
+```
+
+`init` writes `~/.factory/factory.yaml`, the project's settings. Section 16 of the spec lists every field, and
+`factory.example.yaml` in the repository is a full example. The GitHub token goes in `factory.env` as
+`FACTORY_GITHUB_TOKEN`; by default it is your `gh auth token`. Each time `factory` starts it applies the file
+again, if it changed, and binds the tracker when the project has no binding yet. `factory --config path.yaml`
+uses another file. Use `FACTORY_LINEAR_TOKEN` for Linear.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `factory` / `factory start` | Start everything (sets up on the first run) |
+| `factory init` | Interactive setup, with an optional first project |
+| `factory doctor` | Check git, gh, claude, codex, docker and the database |
+| `factory logs [-f] [--level warn] [--json]` | Print or follow the log file |
+| `factory token` | Print the admin token and sign-in link |
+| `factory help` | All options |
+
+Useful `start` options: `--port`, `--host`, `--config`, `--database-url`, `--log-level`,
+`--log-format pretty|json`, `--log-file <path|none>`, `--no-open`.
+
+## Logs
+
+- **Terminal:** readable lines when stdout is a terminal, JSON lines otherwise (`--log-format`).
+- **File:** JSON lines in `~/.factory/logs/factory.log`, rotated at 20 MB. Read it with `factory logs -f`.
+- **Console:** the Logs page shows the last 2,000 lines live, with level and text filters and a download.
+
+Each run's agent transcript is in the console's Run detail, and is also stored under `~/.factory/artifacts`.
+
+## Settings
+
+The CLI reads `~/.factory/factory.env` and `FACTORY_*` environment variables. It never reads `.env` in the
+current folder or a `DATABASE_URL` meant for another app.
+
+| Variable | Default |
+| --- | --- |
+| `FACTORY_HOME` | `~/.factory` |
+| `FACTORY_DATABASE_URL` | unset: built-in Postgres on port 7301 (`FACTORY_PG_PORT`) |
+| `FACTORY_BIND` | `127.0.0.1:7300` |
+| `FACTORY_PUBLIC_URL` | unset. Set it, with TLS in front, to receive webhooks from GitHub or Linear; without it the factory polls every 5 minutes |
+| `JEV_API_KEY` | unset: the supervisor agent makes the triage and acceptance judgments |
+| `LOG_LEVEL`, `FACTORY_LOG_FORMAT`, `FACTORY_LOG_FILE` | `info`, by terminal, `~/.factory/logs/factory.log` |
+| `FACTORY_NOTIFY_WEBHOOK`, `FACTORY_SMTP_URL`, `FACTORY_NOTIFY_EMAIL` | notifications on escalation and approval |
+
+`FACTORY_SECRET_KEY` in `factory.env` encrypts the tokens stored in the database. Back the file up, and never
+change the key.
+
+The built-in Postgres does not run as root. As root, set `FACTORY_DATABASE_URL` to a PostgreSQL 16 database.

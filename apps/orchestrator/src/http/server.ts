@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import {
   events,
@@ -26,9 +26,9 @@ import {
   workItems,
 } from '@factory/db';
 import { WAITING_ON_PERSON } from '@factory/engine';
-import { parseFactoryConfig } from '@factory/registry';
 import { checkCommand, safeEqual } from '@factory/trackers';
 import Fastify, {
+  LogController,
   type FastifyBaseLogger,
   type FastifyInstance,
   type FastifyReply,
@@ -37,9 +37,17 @@ import Fastify, {
 import { z } from 'zod';
 import { applyCommand } from '../commands';
 import type { AppContext } from '../context';
-import { syncSchedules, validateSchedules } from '../schedules';
+import {
+  SetupError,
+  bindGithub,
+  bindLinear,
+  createProject,
+  publicBinding,
+  updateProjectSettings,
+} from '../projects';
 import { boardCards, registerConsoleApi } from './console-api';
 import { serveConsole } from './static';
+import { registerSystemApi } from './system-api';
 
 export type ServerDeps = { ctx: AppContext; version: string; listeners: Set<() => void> };
 
@@ -79,11 +87,21 @@ function bad(reply: FastifyReply, error: string, code = 400) {
   return reply.code(code).send({ error });
 }
 
+/** Runs a projects.ts call and answers a SetupError with its status. */
+async function setup(reply: FastifyReply, fn: () => Promise<unknown>) {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof SetupError) return bad(reply, err.message, err.status);
+    throw err;
+  }
+}
+
 export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   const { ctx } = deps;
   const app = Fastify({
     loggerInstance: ctx.logger as FastifyBaseLogger,
-    disableRequestLogging: true,
+    logController: new LogController({ disableRequestLogging: true }),
     bodyLimit: 5 * 1024 * 1024,
   });
 
@@ -104,6 +122,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   registerConsoleApi(app, ctx);
+  registerSystemApi(app, ctx, deps.version);
   serveConsole(app, ctx.env.FACTORY_CONSOLE_DIR);
 
   app.get('/health', async (_req, reply) => {
@@ -144,27 +163,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.post('/api/projects', async (req, reply) => {
     const body = ProjectBody.safeParse(req.body);
     if (!body.success) return bad(reply, 'body must be { config }');
-    let config: ReturnType<typeof parseFactoryConfig>;
-    try {
-      config = parseFactoryConfig(body.data.config);
-      validateSchedules(config, ctx.registry.playbooks);
-    } catch (err) {
-      return bad(reply, (err as Error).message);
-    }
-    const id = newId();
-    const inserted = await ctx.db
-      .insert(projects)
-      .values({ id, slug: config.project.slug, name: config.project.name, config })
-      .onConflictDoNothing()
-      .returning();
-    if (!inserted.length) return bad(reply, `project ${config.project.slug} exists`, 409);
-    await syncSchedules(ctx.db, id, config);
-    await appendEvent(ctx.db, {
-      projectId: id,
-      type: 'project.created',
-      data: { slug: config.project.slug },
-    });
-    return reply.code(201).send(inserted[0]);
+    return setup(reply, async () => reply.code(201).send(await createProject(ctx, body.data.config)));
   });
 
   app.get('/api/projects/:id/settings', async (req, reply) => {
@@ -175,100 +174,32 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     return p ? p.config : bad(reply, 'not found', 404);
   });
 
-  app.put('/api/projects/:id/settings', async (req, reply) => {
-    const id = (req.params as { id: string }).id;
-    let config: ReturnType<typeof parseFactoryConfig>;
-    try {
-      config = parseFactoryConfig(req.body);
-      validateSchedules(config, ctx.registry.playbooks);
-    } catch (err) {
-      return bad(reply, (err as Error).message);
-    }
-    const [p] = await ctx.db
-      .update(projects)
-      .set({ config, name: config.project.name, updatedAt: new Date() })
-      .where(eq(projects.id, id))
-      .returning();
-    if (!p) return bad(reply, 'not found', 404);
-    await syncSchedules(ctx.db, id, config);
-    await appendEvent(ctx.db, { projectId: id, type: 'project.settings', data: {} });
-    return p.config;
-  });
+  app.put('/api/projects/:id/settings', async (req, reply) =>
+    setup(
+      reply,
+      async () => (await updateProjectSettings(ctx, (req.params as { id: string }).id, req.body)).config,
+    ),
+  );
 
   // Bindings (section 7.2) ------------------------------------------------------------------------------
-  async function bindLinear(project: typeof projects.$inferSelect, raw: unknown, reply: FastifyReply) {
-    const body = LinearBindingBody.safeParse(raw);
-    if (!body.success) return bad(reply, 'body must be { token, team_key? }');
-    const cfg = parseFactoryConfig(project.config);
-    const teamKey = body.data.team_key ?? cfg.bindings.linear?.team_key;
-    if (!teamKey) return bad(reply, 'team_key is required (in the body or the project config)');
-    const secretId = await ctx.secrets.put(`binding:${project.id}:linear:token`, body.data.token);
-    const webhookSecretId = await ctx.secrets.put(
-      `binding:${project.id}:linear:webhook`,
-      randomBytes(24).toString('hex'),
-    );
-    const externalRef = { teamKey, teamId: null };
-    const [b] = await ctx.db
-      .insert(bindings)
-      .values({
-        id: newId(),
-        projectId: project.id,
-        provider: 'linear',
-        externalRef,
-        secretId,
-        webhookSecretId,
-        isStatusSource: cfg.bindings.status_source === 'linear' || !cfg.bindings.github,
-      })
-      .onConflictDoUpdate({
-        target: [bindings.projectId, bindings.provider],
-        set: { externalRef, secretId, webhookSecretId, status: 'pending' },
-      })
-      .returning();
-    await ctx.queue.send('verify', { bindingId: b!.id }, { singletonKey: `verify:${b!.id}` });
-    return reply.code(202).send(publicBinding(b!));
-  }
-
   app.post('/api/projects/:id/bindings/:provider', async (req, reply) => {
     const { id, provider } = req.params as { id: string; provider: string };
     if (provider !== 'github' && provider !== 'linear')
       return bad(reply, 'provider must be github or linear', 400);
     const [project] = await ctx.db.select().from(projects).where(eq(projects.id, id));
     if (!project) return bad(reply, 'project not found', 404);
-    if (provider === 'linear') return bindLinear(project, req.body, reply);
+    if (provider === 'linear') {
+      const body = LinearBindingBody.safeParse(req.body);
+      if (!body.success) return bad(reply, 'body must be { token, team_key? }');
+      return setup(reply, async () =>
+        reply.code(202).send(publicBinding(await bindLinear(ctx, project, body.data))),
+      );
+    }
     const body = GithubBindingBody.safeParse(req.body);
     if (!body.success) return bad(reply, 'body must be { token, owner?, repo?, project_number? }');
-    const cfg = parseFactoryConfig(project.config);
-    const owner = body.data.owner ?? cfg.bindings.github?.owner;
-    const repo = body.data.repo ?? cfg.bindings.github?.repo;
-    if (!owner || !repo) return bad(reply, 'owner and repo are required (in the body or the project config)');
-    const secretId = await ctx.secrets.put(`binding:${id}:github:token`, body.data.token);
-    const webhookSecretId = await ctx.secrets.put(
-      `binding:${id}:github:webhook`,
-      randomBytes(24).toString('hex'),
+    return setup(reply, async () =>
+      reply.code(202).send(publicBinding(await bindGithub(ctx, project, body.data))),
     );
-    const externalRef = {
-      owner,
-      repo,
-      projectNumber: body.data.project_number ?? cfg.bindings.github?.project_number ?? null,
-    };
-    const [b] = await ctx.db
-      .insert(bindings)
-      .values({
-        id: newId(),
-        projectId: id,
-        provider: 'github',
-        externalRef,
-        secretId,
-        webhookSecretId,
-        isStatusSource: cfg.bindings.status_source === 'github',
-      })
-      .onConflictDoUpdate({
-        target: [bindings.projectId, bindings.provider],
-        set: { externalRef, secretId, webhookSecretId, status: 'pending' },
-      })
-      .returning();
-    await ctx.queue.send('verify', { bindingId: b!.id }, { singletonKey: `verify:${b!.id}` });
-    return reply.code(202).send(publicBinding(b!));
   });
 
   app.post('/api/bindings/:id/verify', async (req, reply) => {
@@ -604,9 +535,4 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   return app;
-}
-
-function publicBinding(b: typeof bindings.$inferSelect) {
-  const { secretId: _s, webhookSecretId: _w, ...rest } = b;
-  return rest;
 }

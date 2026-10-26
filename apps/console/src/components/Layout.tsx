@@ -1,4 +1,4 @@
-import { Link, Outlet } from '@tanstack/react-router';
+import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { ApiError, type Project, useHealth, useProjects } from '../api';
 import { useStream } from '../stream';
@@ -10,6 +10,8 @@ const Ctx = createContext<ProjectCtx>({ project: undefined, projects: [], setPro
 export const useProject = () => useContext(Ctx);
 
 const STORE = 'factory.project';
+const NEW = '__new__';
+const SETUP_PATHS = ['/setup', '/logs'];
 
 function Logo() {
   return (
@@ -40,6 +42,13 @@ export function Layout() {
   const list = projects.data ?? [];
   const project = list.find((p) => p.id === selected) ?? list[0];
   const connected = useStream(project?.id);
+  const navigate = useNavigate();
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  // No project yet: the setup wizard is the first screen.
+  const empty = projects.isSuccess && list.length === 0;
+  useEffect(() => {
+    if (empty && !SETUP_PATHS.includes(path)) void navigate({ to: '/setup' });
+  }, [empty, path, navigate]);
   useEffect(() => {
     if (project) document.title = `Factory · ${project.name}`;
   }, [project]);
@@ -75,6 +84,9 @@ export function Layout() {
             <Link to="/settings" activeProps={{ 'aria-current': 'page' }}>
               Settings
             </Link>
+            <Link to="/logs" activeProps={{ 'aria-current': 'page' }}>
+              Logs
+            </Link>
           </nav>
           <div className="header-right">
             {list.length > 0 && (
@@ -83,7 +95,10 @@ export function Layout() {
                 <select
                   className="select"
                   value={project?.id ?? ''}
-                  onChange={(e) => setProjectId(e.target.value)}
+                  onChange={(e) => {
+                    if (e.target.value === NEW) void navigate({ to: '/setup' });
+                    else setProjectId(e.target.value);
+                  }}
                   aria-label="Project"
                 >
                   {list.map((p) => (
@@ -91,6 +106,7 @@ export function Layout() {
                       {p.slug}
                     </option>
                   ))}
+                  <option value={NEW}>New project…</option>
                 </select>
               </label>
             )}
@@ -107,13 +123,8 @@ export function Layout() {
       <main className="main">
         {projects.isLoading ? (
           <p className="muted">Loading…</p>
-        ) : list.length === 0 ? (
-          <div className="card">
-            <h2>No project yet</h2>
-            <p className="ink-2">
-              Create one with POST /api/projects, then bind GitHub or Linear in Settings.
-            </p>
-          </div>
+        ) : list.length === 0 && !SETUP_PATHS.includes(path) ? (
+          <p className="muted">Loading…</p>
         ) : (
           <Outlet />
         )}

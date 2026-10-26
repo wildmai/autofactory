@@ -1,0 +1,206 @@
+// The `factory` command (docs/decisions/0016); src/bin.ts runs it.
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { runDoctor } from '@factory/orchestrator/doctor';
+import type { LogFormat } from '@factory/orchestrator/logger';
+import { DEFAULT_PORT, ENV_FILE, databaseUrlFrom, loadSettings, readEnvFile, resolveHome } from './home';
+import { runInit, terminalAsk } from './init';
+import { runLogs } from './logs';
+import { findAssets } from './paths';
+import { bold, formatChecks, printer } from './print';
+import { runStart } from './start';
+
+export const HELP = `${bold('factory')} — Software Factory: issues in, reviewed pull requests out.
+
+Usage
+  factory [start] [options]   Start the orchestrator and console (sets itself up on first run)
+  factory init [options]      Set up ~/.factory interactively, with an optional first project
+  factory doctor              Check git, gh, claude, codex, docker and the database
+  factory logs [-f]           Print (or follow) the log file
+  factory token               Print the console admin token and sign-in link
+  factory version | help
+
+Start options
+  --port <n>            Console and API port (default ${DEFAULT_PORT})
+  --host <addr>         Bind address (default 127.0.0.1; set FACTORY_PUBLIC_URL and TLS before exposing it)
+  --config <file>       Project file to create or update the project from (default ~/.factory/factory.yaml)
+  --database-url <url>  Use this Postgres instead of the embedded one (also FACTORY_DATABASE_URL)
+  --pg-port <n>         Embedded Postgres port (default 7301)
+  --log-level <level>   fatal|error|warn|info|debug|trace (default info)
+  --log-format <fmt>    pretty|json on stdout (default pretty on a terminal, json otherwise)
+  --log-file <path>     JSON-lines log file (default ~/.factory/logs/factory.log; "none" to disable)
+  --no-open             Do not open the browser
+
+Init options
+  --yes                 No questions; use flags and defaults
+  --repo <owner/repo>   First project's GitHub repository
+  --token <token>       GitHub token (default: your \`gh auth token\`)
+  --label <name>        Trigger label (default factory)
+  --branch <name>       Default branch (default main)
+  --test <command>      Test command run on every change
+  --jev-key <key>       Jev API key
+
+Logs options
+  -f, --follow          Keep printing new lines
+  -n, --lines <n>       Lines to show first (default 100)
+  --level <level>       Only this level and above
+  --json                Raw JSON lines
+
+Common options
+  --home <dir>          Settings and data folder (default ~/.factory, or FACTORY_HOME)
+  --env-file <file>     Extra settings file, read after ~/.factory/${ENV_FILE}
+
+Settings live in ~/.factory/${ENV_FILE}. The CLI reads FACTORY_* variables from the environment, never .env in
+the current folder or DATABASE_URL.
+`;
+
+const OPTIONS = {
+  home: { type: 'string' },
+  'env-file': { type: 'string' },
+  port: { type: 'string' },
+  host: { type: 'string' },
+  config: { type: 'string' },
+  'database-url': { type: 'string' },
+  'pg-port': { type: 'string' },
+  'log-level': { type: 'string' },
+  'log-format': { type: 'string' },
+  'log-file': { type: 'string' },
+  'no-open': { type: 'boolean' },
+  yes: { type: 'boolean', short: 'y' },
+  repo: { type: 'string' },
+  token: { type: 'string' },
+  label: { type: 'string' },
+  branch: { type: 'string' },
+  test: { type: 'string' },
+  'jev-key': { type: 'string' },
+  follow: { type: 'boolean', short: 'f' },
+  lines: { type: 'string', short: 'n' },
+  level: { type: 'string' },
+  json: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+  version: { type: 'boolean', short: 'v' },
+} as const;
+
+export type Parsed = { command: string; values: ReturnType<typeof parse>['values'] };
+
+function parse(argv: string[]) {
+  return parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true });
+}
+
+export function parseCli(argv: string[]): Parsed {
+  const { values, positionals } = parse(argv);
+  if (positionals.length > 1) throw new Error(`Unexpected argument: ${positionals[1]}`);
+  let command = positionals[0] ?? 'start';
+  if (values.help) command = 'help';
+  if (values.version) command = 'version';
+  const known = ['start', 'init', 'doctor', 'logs', 'token', 'version', 'help'];
+  if (!known.includes(command)) throw new Error(`Unknown command "${command}". Run \`factory help\`.`);
+  for (const k of ['log-level', 'level'] as const) {
+    const v = values[k];
+    if (v && !['fatal', 'error', 'warn', 'info', 'debug', 'trace'].includes(v))
+      throw new Error(`--${k} must be fatal, error, warn, info, debug or trace`);
+  }
+  if (values['log-format'] && !['pretty', 'json'].includes(values['log-format']))
+    throw new Error('--log-format must be pretty or json');
+  for (const k of ['port', 'pg-port', 'lines'] as const)
+    if (values[k] !== undefined && !/^\d+$/.test(values[k]!)) throw new Error(`--${k} must be a number`);
+  return { command, values };
+}
+
+const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
+
+export async function main(argv: string[]): Promise<number> {
+  const { command, values: v } = parseCli(argv);
+  const out = printer();
+  const home = resolveHome(v.home);
+  switch (command) {
+    case 'help':
+      process.stdout.write(HELP);
+      return 0;
+    case 'version':
+      process.stdout.write(`${findAssets().version}\n`);
+      return 0;
+    case 'doctor': {
+      const settings = loadSettings(home, { envFile: v['env-file'] });
+      const db = databaseUrlFrom(settings, v['database-url']);
+      const checks = await runDoctor({
+        databaseUrl: db,
+        embeddedPostgres: !db,
+        github: Boolean(settings.FACTORY_GITHUB_TOKEN),
+      });
+      for (const line of formatChecks(checks, true)) process.stdout.write(`${line}\n`);
+      return checks.some((c) => c.status === 'fail') ? 1 : 0;
+    }
+    case 'logs': {
+      const settings = loadSettings(home, { envFile: v['env-file'] });
+      const ac = new AbortController();
+      process.once('SIGINT', () => ac.abort());
+      await runLogs({
+        file: v['log-file'] ?? settings.FACTORY_LOG_FILE ?? join(home, 'logs', 'factory.log'),
+        follow: v.follow,
+        lines: num(v.lines),
+        json: v.json,
+        level: v.level,
+        signal: ac.signal,
+      });
+      return 0;
+    }
+    case 'token': {
+      const settings = readEnvFile(join(home, ENV_FILE));
+      const token = process.env.FACTORY_ADMIN_TOKEN ?? settings.FACTORY_ADMIN_TOKEN;
+      if (!token)
+        throw new Error(`No admin token yet; run \`factory start\` or \`factory init\` (home ${home}).`);
+      const bind = v.port ? `127.0.0.1:${v.port}` : (settings.FACTORY_BIND ?? `127.0.0.1:${DEFAULT_PORT}`);
+      process.stdout.write(
+        `${token}\nhttp://${bind.replace(/^0\.0\.0\.0/, '127.0.0.1')}/#token=${encodeURIComponent(token)}\n`,
+      );
+      return 0;
+    }
+    case 'init': {
+      const ask = v.yes || !process.stdin.isTTY ? undefined : terminalAsk();
+      try {
+        await runInit({
+          home: v.home,
+          yes: v.yes,
+          repo: v.repo,
+          token: v.token,
+          label: v.label,
+          branch: v.branch,
+          testCommand: v.test,
+          databaseUrl: v['database-url'],
+          port: num(v.port),
+          jevKey: v['jev-key'],
+          ask,
+          out,
+        });
+        const start = ask ? /^y(es)?$/i.test(await ask('Start the factory now? [Y/n]', 'y')) : false;
+        ask?.close();
+        if (!start) {
+          out.note('Done. Run `factory` to start.');
+          return 0;
+        }
+      } catch (err) {
+        ask?.close();
+        throw err;
+      }
+      await runStart({ home: v.home, envFile: v['env-file'], open: !v['no-open'], out });
+      return -1;
+    }
+    default:
+      await runStart({
+        home: v.home,
+        envFile: v['env-file'],
+        host: v.host,
+        port: num(v.port),
+        pgPort: num(v['pg-port']),
+        databaseUrl: v['database-url'],
+        config: v.config,
+        logLevel: v['log-level'],
+        logFormat: v['log-format'] as LogFormat | undefined,
+        logFile: v['log-file'],
+        open: !v['no-open'],
+        out,
+      });
+      return -1; // keeps running until a signal
+  }
+}

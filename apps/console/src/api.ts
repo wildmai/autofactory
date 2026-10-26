@@ -357,3 +357,46 @@ export function since(iso: string | null | undefined, to: number = Date.now()): 
 export function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
+
+// docs/decisions/0016: environment checks and recent log lines.
+export type EnvCheck = {
+  id: string;
+  label: string;
+  status: 'ok' | 'warn' | 'fail';
+  detail: string;
+  fix: string | null;
+};
+export type SystemInfo = {
+  version: string;
+  node: string;
+  home: string;
+  configDir: string;
+  database: string;
+  publicUrl: string | null;
+  logs: { level: string; format: string; file: string | null };
+  harnesses: Record<string, string>;
+  checks: EnvCheck[];
+};
+export type LogRecord = {
+  seq: number;
+  time: string;
+  level: number;
+  levelName: string;
+  msg: string;
+  [field: string]: unknown;
+};
+
+export const useSystem = () =>
+  useQuery({ queryKey: ['system'], queryFn: () => api<SystemInfo>('GET', '/api/system') });
+
+/** The sign-in link `factory start` prints is `/#token=…`: exchange it for a session and drop it from the URL. */
+export async function signInFromLink(): Promise<void> {
+  const m = /^#token=([^&]+)/.exec(window.location.hash);
+  if (!m) return;
+  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  try {
+    await api('POST', '/api/session', { token: decodeURIComponent(m[1]!) });
+  } catch {
+    // A wrong or old link: the sign-in form shows next.
+  }
+}

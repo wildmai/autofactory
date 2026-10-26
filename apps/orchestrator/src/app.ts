@@ -53,7 +53,7 @@ import {
 import { integrateJob, killJob, tickJob } from './jobs/pipeline';
 import { type JobQueue, PgBossQueue } from './jobs/queue';
 import { actJob, checksJob, harnessJob } from './jobs/work';
-import { type Logger, createLogger } from './logger';
+import { LogBuffer, type Logger, createLogger } from './logger';
 import { type MaintenanceData, jevHealth, maintenanceJob } from './maintenance';
 import { type NotifyData, notifyJob } from './notify';
 import { OutboxSender } from './outbox';
@@ -66,7 +66,11 @@ export type Mode = 'all' | 'api' | 'worker';
 
 export type AppOverrides = {
   logger?: Logger;
+  /** Receives the records of the default logger; ignored when `logger` is given. */
+  logs?: LogBuffer;
   configDir?: string;
+  /** Drizzle migrations; the npm package ships its own copy (docs/decisions/0016). */
+  migrationsFolder?: string;
   trackerFactory?: (binding: BindingRow) => Promise<TrackerClient>;
   judgments?: (ctx: AppContext) => Judgments;
   supervisor?: (ctx: AppContext) => Supervisor;
@@ -92,14 +96,17 @@ export type App = {
 const OPEN_RUNNING = ['running'] as const;
 
 export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
-  const logger = o.logger ?? createLogger(env.LOG_LEVEL);
+  const logs = o.logs ?? new LogBuffer();
+  const logger =
+    o.logger ??
+    createLogger(env.LOG_LEVEL, { format: env.FACTORY_LOG_FORMAT, file: env.FACTORY_LOG_FILE, buffer: logs });
   const database: Database = createDb(env.DATABASE_URL, { max: 10 });
   const queue: JobQueue = new PgBossQueue(env.DATABASE_URL, {
     pollingIntervalSeconds: o.queuePollSeconds ?? 1,
     onError: (err) => logger.error({ err }, 'job queue error'),
   });
   const secrets = new SecretStore(database.db, await SecretBox.fromBase64(env.FACTORY_SECRET_KEY));
-  const configDir = o.configDir ?? join(process.cwd(), 'config');
+  const configDir = o.configDir ?? env.FACTORY_CONFIG_DIR ?? join(process.cwd(), 'config');
   const fakeDir = env.FACTORY_FAKE_HARNESS;
   const adapterOpts = {
     factoryHome: env.FACTORY_HOME,
@@ -154,6 +161,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   const ctx: AppContext = {
     env,
     logger,
+    logs,
     database,
     db: database.db,
     queue,
@@ -371,7 +379,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       return server;
     },
     async start(mode: Mode) {
-      await migrateUp(database.db);
+      await migrateUp(database.db, o.migrationsFolder);
       await seedRoles(database.db, configDir);
       for (const p of await database.db.select().from(projects))
         await syncSchedules(database.db, p.id, configOf(p)).catch((err) =>

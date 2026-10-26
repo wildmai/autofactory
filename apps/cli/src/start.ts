@@ -1,0 +1,242 @@
+// `factory start`: first-run setup, doctor, Postgres, the orchestrator in --mode=all, an optional project file,
+// then a sign-in link (docs/decisions/0016).
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { dirname, join, resolve } from 'node:path';
+import { type App, createApp } from '@factory/orchestrator/app';
+import { type EnvCheck, runDoctor } from '@factory/orchestrator/doctor';
+import { loadEnv } from '@factory/orchestrator/env';
+import type { LogFormat } from '@factory/orchestrator/logger';
+import { type ImportResult, importProject } from '@factory/orchestrator/projects';
+import {
+  DEFAULT_PG_PORT,
+  DEFAULT_PORT,
+  ENV_FILE,
+  databaseUrlFrom,
+  ensureEnvFile,
+  loadSettings,
+  resolveHome,
+} from './home';
+import { type Assets, findAssets } from './paths';
+import { type EmbeddedPostgres, startEmbeddedPostgres } from './postgres';
+import { type Printer, formatChecks, printer } from './print';
+
+export type StartOptions = {
+  home?: string;
+  envFile?: string;
+  host?: string;
+  port?: number;
+  pgPort?: number;
+  databaseUrl?: string;
+  config?: string;
+  logLevel?: string;
+  logFormat?: LogFormat;
+  /** A path, or 'none' for no log file. */
+  logFile?: string;
+  open?: boolean;
+  env?: NodeJS.ProcessEnv;
+  assets?: Assets;
+  out?: Printer;
+};
+
+export type RunningFactory = {
+  app: App;
+  url: string;
+  signInUrl: string;
+  home: string;
+  database: { embedded: boolean; url: string };
+  logFile: string | null;
+  project: ImportResult | null;
+  checks: EnvCheck[];
+  stop(): Promise<void>;
+};
+
+const MAX_LOG_BYTES = 20 * 1024 * 1024;
+
+export async function startFactory(o: StartOptions = {}): Promise<RunningFactory> {
+  const out = o.out ?? printer();
+  const assets = o.assets ?? findAssets();
+  const env = o.env ?? process.env;
+  const home = resolveHome(o.home, env);
+  const { file: envFile, created } = ensureEnvFile(home);
+  if (created)
+    out.note(`Created ${envFile} with new secrets. Back it up: it holds the key to your stored tokens.`);
+  const settings = loadSettings(home, { envFile: o.envFile, env });
+
+  const host = o.host ?? splitBind(settings.FACTORY_BIND)?.host ?? '127.0.0.1';
+  const port = o.port ?? splitBind(settings.FACTORY_BIND)?.port ?? DEFAULT_PORT;
+  const base = `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`;
+  await assertPortFree(host, port, base);
+  // Section 13.3: beyond localhost, the console and webhooks need FACTORY_PUBLIC_URL and TLS in front.
+  if (!['127.0.0.1', 'localhost', '::1'].includes(host) && !settings.FACTORY_PUBLIC_URL)
+    out.warn(
+      `Listening on ${host} without FACTORY_PUBLIC_URL: put TLS in front and set it before exposing the console.`,
+    );
+
+  const externalDb = databaseUrlFrom(settings, o.databaseUrl);
+  const checks = await runDoctor({
+    databaseUrl: externalDb,
+    embeddedPostgres: !externalDb,
+    github: Boolean(settings.FACTORY_GITHUB_TOKEN),
+  });
+  out.checks(formatChecks(checks));
+  const fatal = checks.filter((c) => c.status === 'fail' && (c.id === 'node' || c.id === 'postgres'));
+  if (fatal.length) throw new Error(`Cannot start: ${fatal.map((c) => `${c.label}: ${c.fix}`).join(' ')}`);
+
+  let pg: EmbeddedPostgres | null = null;
+  let databaseUrl = externalDb;
+  if (!databaseUrl) {
+    const pgPort = o.pgPort ?? (Number(settings.FACTORY_PG_PORT) || DEFAULT_PG_PORT);
+    out.step(`Starting embedded Postgres on 127.0.0.1:${pgPort}…`);
+    pg = await startEmbeddedPostgres({
+      dataDir: join(home, 'postgres'),
+      port: pgPort,
+      password: settings.FACTORY_PG_PASSWORD!,
+      logFile: join(home, 'logs', 'postgres.log'),
+    });
+    databaseUrl = pg.url;
+  }
+
+  const logFile =
+    o.logFile === 'none'
+      ? null
+      : resolve(o.logFile ?? settings.FACTORY_LOG_FILE ?? join(home, 'logs', 'factory.log'));
+  if (logFile) {
+    mkdirSync(dirname(logFile), { recursive: true, mode: 0o700 });
+    rotate(logFile);
+  }
+  const logFormat: LogFormat =
+    o.logFormat ??
+    (settings.FACTORY_LOG_FORMAT as LogFormat | undefined) ??
+    (process.stdout.isTTY ? 'pretty' : 'json');
+
+  const appEnv = loadEnv({
+    ...settings,
+    DATABASE_URL: databaseUrl,
+    FACTORY_HOME: home,
+    FACTORY_BIND: `${host}:${port}`,
+    FACTORY_CONSOLE_DIR: settings.FACTORY_CONSOLE_DIR ?? assets.consoleDir,
+    FACTORY_CONFIG_DIR: settings.FACTORY_CONFIG_DIR ?? assets.configDir,
+    LOG_LEVEL: o.logLevel ?? settings.LOG_LEVEL ?? 'info',
+    FACTORY_LOG_FORMAT: logFormat,
+    ...(logFile ? { FACTORY_LOG_FILE: logFile } : { FACTORY_LOG_FILE: undefined }),
+  });
+
+  let app: App;
+  try {
+    app = await createApp(appEnv, { migrationsFolder: assets.migrationsDir, version: assets.version });
+    await app.start('all');
+  } catch (err) {
+    await pg?.stop().catch(() => {});
+    throw err;
+  }
+
+  let project: ImportResult | null = null;
+  const configFile = o.config ? resolve(o.config) : join(home, 'factory.yaml');
+  if (o.config && !existsSync(configFile)) out.warn(`Project file ${configFile} not found; skipped.`);
+  else if (existsSync(configFile)) {
+    try {
+      project = await importProject(app.ctx, {
+        text: readFileSync(configFile, 'utf8'),
+        source: configFile,
+        tokens: { github: settings.FACTORY_GITHUB_TOKEN, linear: settings.FACTORY_LINEAR_TOKEN },
+      });
+    } catch (err) {
+      out.warn(`Project file ${configFile} not imported: ${(err as Error).message}`);
+    }
+  }
+
+  const signInUrl = `${base}/#token=${encodeURIComponent(appEnv.FACTORY_ADMIN_TOKEN)}`;
+  let stopped = false;
+  return {
+    app,
+    url: base,
+    signInUrl,
+    home,
+    database: { embedded: pg !== null, url: databaseUrl },
+    logFile,
+    project,
+    checks,
+    async stop() {
+      if (stopped) return;
+      stopped = true;
+      await app.stop();
+      await pg?.stop();
+    },
+  };
+}
+
+/** `factory start` in the foreground: prints the banner, opens the browser and stops cleanly on Ctrl+C. */
+export async function runStart(o: StartOptions): Promise<void> {
+  const out = o.out ?? printer();
+  const f = await startFactory({ ...o, out });
+  out.banner(f, { envFile: join(f.home, ENV_FILE) });
+  if (o.open !== false) openBrowser(f.signInUrl);
+  let stopping = false;
+  const stop = async (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    out.step(`${signal}: stopping…`);
+    try {
+      await f.stop();
+      process.exit(0);
+    } catch (err) {
+      out.warn(String(err));
+      process.exit(1);
+    }
+  };
+  process.on('SIGINT', () => void stop('SIGINT'));
+  process.on('SIGTERM', () => void stop('SIGTERM'));
+}
+
+function splitBind(bind: string | undefined): { host: string; port: number } | null {
+  if (!bind) return null;
+  const i = bind.lastIndexOf(':');
+  return i < 0
+    ? { host: '127.0.0.1', port: Number(bind) }
+    : { host: bind.slice(0, i), port: Number(bind.slice(i + 1)) };
+}
+
+async function assertPortFree(host: string, port: number, base: string): Promise<void> {
+  if (port === 0) return;
+  const free = await new Promise<boolean>((done) => {
+    const s = createServer();
+    s.once('error', () => done(false));
+    s.listen(port, host, () => s.close(() => done(true)));
+  });
+  if (free) return;
+  const running = await fetch(`${base}/health`)
+    .then((r) => r.ok)
+    .catch(() => false);
+  throw new Error(
+    running
+      ? `The factory is already running at ${base} (\`factory token\` prints the sign-in link).`
+      : `Port ${port} on ${host} is in use; pass --port to use another one.`,
+  );
+}
+
+function rotate(file: string): void {
+  try {
+    if (statSync(file).size > MAX_LOG_BYTES) renameSync(file, `${file}.1`);
+  } catch {
+    // No log file yet.
+  }
+}
+
+export function openBrowser(url: string): void {
+  const p = process.platform;
+  if (p === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return;
+  const [cmd, args] =
+    p === 'darwin'
+      ? ['open', [url]]
+      : p === 'win32'
+        ? ['cmd', ['/c', 'start', '""', url]]
+        : ['xdg-open', [url]];
+  import('node:child_process')
+    .then(({ spawn }) => {
+      const child = spawn(cmd as string, args as string[], { detached: true, stdio: 'ignore' });
+      child.on('error', () => {});
+      child.unref();
+    })
+    .catch(() => {});
+}

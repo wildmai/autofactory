@@ -195,3 +195,29 @@ Result after `/factory retry`: T1 ran `node --test` itself, reported `done` and 
 (0013); T2 (tester) and T3 (reviewer) were accepted on their first run. GH #18 is `awaiting_approval` with ready
 PR #22 (site/404.html, site/styles.css, tests/404.test.mjs; 43 node:test cases pass). About $2.24 of Claude usage.
 No outbox failures or warnings.
+
+## One-command start, setup wizard and npm package
+
+Plan (decision 0016): a `factory` CLI that sets itself up and starts everything with one command, a setup wizard
+and a Logs screen in the console, log format and file options, and an npm package built from one bundle.
+
+Status: done.
+
+- `apps/cli`: `factory` / `start` creates `~/.factory/factory.env` (generated secrets, mode 0600), runs the doctor,
+  starts PostgreSQL 16 from `@embedded-postgres/<platform>` with `pg_ctl` (reused after a crash, stopped on
+  Ctrl+C) unless `FACTORY_DATABASE_URL` is set, starts the orchestrator, imports `~/.factory/factory.yaml` or
+  `--config` (create, update on change, bind with `FACTORY_GITHUB_TOKEN` / `FACTORY_LINEAR_TOKEN`), prints a
+  `/#token=` sign-in link and opens the browser. Also `init` (interactive or `--yes`, defaults to the
+  `gh auth token`), `doctor`, `logs [-f]`, `token`.
+- Orchestrator: `projects.ts` (create, settings, bind, import) shared by routes, CLI and wizard; `doctor.ts`;
+  `GET /api/system`, `GET /api/logs`, `GET /api/logs/stream`; logger with pretty or JSON stdout, a JSON-lines file
+  (0600) and a 2,000-record buffer, with tokens redacted. Fastify's deprecated `disableRequestLogging` moved to
+  `LogController`.
+- Console: Setup (`/setup`; first screen when there is no project; "New project…" in the project menu) and Logs
+  (`/logs`, level and text filters, live follow, download). The sign-in link signs in and leaves the address bar.
+- Package: `pnpm pack:npm` bundles `apps/cli` and the workspace packages with esbuild (third-party packages
+  external at the installed versions) plus `assets/{config,drizzle,console}`: 252 kB packed. Not published.
+- `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test` (320), `pnpm e2e:fake` (27), `pnpm e2e:console` (7) and
+  `pnpm e2e:package` (installs the tarball with npm, starts it on the embedded Postgres, signs in, reads the
+  console, system checks and logs, stops with SIGINT) green.
+- Decision: 0016.

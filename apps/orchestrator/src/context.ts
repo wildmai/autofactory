@@ -13,7 +13,7 @@ import type { NormalizedComment, Provider, TrackerClient } from '@factory/tracke
 import type { WorkspaceManager } from '@factory/workspace';
 import type { Env } from './env';
 import type { JobQueue } from './jobs/queue';
-import type { Logger } from './logger';
+import type { LogBuffer, Logger } from './logger';
 
 export type BindingRow = typeof bindings.$inferSelect;
 export type ProjectRow = typeof projects.$inferSelect;
@@ -129,6 +129,8 @@ export type Registry = {
 export type AppContext = {
   env: Env;
   logger: Logger;
+  /** Recent log records for the console's Logs screen (docs/decisions/0016). */
+  logs: LogBuffer;
   database: Database;
   db: Db;
   queue: JobQueue;

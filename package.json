@@ -20,7 +20,10 @@
     "e2e:fake": "vitest run --project e2e",
     "e2e:live": "FACTORY_LIVE_TESTS=1 vitest run --project e2e-live",
     "e2e:console": "playwright test",
-    "runner:build": "tsx scripts/build-runner.ts"
+    "runner:build": "tsx scripts/build-runner.ts",
+    "factory": "tsx apps/cli/src/bin.ts",
+    "pack:npm": "tsx scripts/pack-npm.ts",
+    "e2e:package": "vitest run --project package"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",
@@ -35,6 +38,7 @@
     "@playwright/test": "^1.64.1",
     "@types/node": "22",
     "drizzle-kit": "^0.31.11",
+    "esbuild": "0.25.12",
     "tsx": "^4.23.15",
     "typescript": "5",
     "vitest": "3"

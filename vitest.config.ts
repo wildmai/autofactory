@@ -3,6 +3,7 @@ import { defineConfig } from 'vitest/config';
 const unitInclude = [
   'packages/*/test/**/*.test.ts',
   'apps/orchestrator/test/**/*.test.ts',
+  'apps/cli/test/**/*.test.ts',
   'tools/*/test/**/*.test.ts',
 ];
 
@@ -23,6 +24,11 @@ export default defineConfig({
       {
         extends: true,
         test: { name: 'e2e-live', include: ['e2e/live/**/*.test.ts'], testTimeout: 1_800_000 },
+      },
+      // docs/decisions/0016: packs, installs with npm (needs the registry) and runs the installed CLI.
+      {
+        extends: true,
+        test: { name: 'package', include: ['e2e/package/**/*.test.ts'], testTimeout: 600_000 },
       },
     ],
   },

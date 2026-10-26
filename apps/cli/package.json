@@ -1,0 +1,31 @@
+{
+  "name": "@factory/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/main.ts"
+  },
+  "dependencies": {
+    "@factory/orchestrator": "workspace:^",
+    "pg": "^8.23.1",
+    "pino-pretty": "13.2.0",
+    "yaml": "^2"
+  },
+  "optionalDependencies": {
+    "@embedded-postgres/darwin-arm64": "16.14.0-beta.17",
+    "@embedded-postgres/darwin-x64": "16.14.0-beta.17",
+    "@embedded-postgres/linux-arm": "16.14.0-beta.17",
+    "@embedded-postgres/linux-arm64": "16.14.0-beta.17",
+    "@embedded-postgres/linux-ia32": "16.14.0-beta.17",
+    "@embedded-postgres/linux-ppc64": "16.14.0-beta.17",
+    "@embedded-postgres/linux-x64": "16.14.0-beta.17",
+    "@embedded-postgres/windows-x64": "16.14.0-beta.17"
+  },
+  "devDependencies": {
+    "@factory/db": "workspace:^",
+    "@factory/fake-harness": "workspace:^",
+    "@factory/registry": "workspace:^",
+    "@types/pg": "^8.23.1"
+  }
+}

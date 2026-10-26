@@ -104,7 +104,7 @@ function bindingTarget(b: Binding): string {
   return b.provider === 'github' ? `${r.owner}/${r.repo}` : `Team: ${r.teamKey}`;
 }
 
-function BindingCard({ b }: { b: Binding }) {
+export function BindingCard({ b }: { b: Binding }) {
   const status =
     b.status === 'verified'
       ? ['tone-ok', `Verified${b.verifiedAt ? ` ${clock(b.verifiedAt)}` : ''}`]

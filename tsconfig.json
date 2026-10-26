@@ -2,6 +2,8 @@
   "extends": "./tsconfig.base.json",
   "include": [
     "apps/orchestrator/src",
+    "apps/cli/src",
+    "apps/cli/test",
     "packages/*/src",
     "packages/*/test",
     "packages/*/scripts",

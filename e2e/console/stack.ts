@@ -4,6 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { LogBuffer, createLogger } from '@factory/orchestrator/logger';
 import { greetFiles } from '../fake/helpers';
 import { featurePlan, startStack, turns } from '../fake/pdca';
 
@@ -12,6 +13,7 @@ export const CONTROL_PORT = 7398;
 
 const scratch = mkdtempSync(join(tmpdir(), 'e2e-console-'));
 const consoleDir = join(import.meta.dirname, '../../apps/console/dist');
+const logs = new LogBuffer();
 const stack = await startStack(
   scratch,
   [],
@@ -29,7 +31,13 @@ const stack = await startStack(
     ],
   },
   {},
-  { port: APP_PORT, env: { FACTORY_CONSOLE_DIR: consoleDir } },
+  // The Logs screen reads this buffer (docs/decisions/0016).
+  {
+    port: APP_PORT,
+    env: { FACTORY_CONSOLE_DIR: consoleDir },
+    logs,
+    logger: createLogger('info', { stdout: false, buffer: logs }),
+  },
 );
 
 createServer(async (req, res) => {

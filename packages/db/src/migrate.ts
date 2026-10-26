@@ -9,8 +9,8 @@ const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const migrationsFolder = join(pkgRoot, 'drizzle');
 const downFolder = join(pkgRoot, 'drizzle-down');
 
-export async function migrateUp(db: Db): Promise<void> {
-  await migrate(db, { migrationsFolder });
+export async function migrateUp(db: Db, folder: string = migrationsFolder): Promise<void> {
+  await migrate(db, { migrationsFolder: folder });
 }
 
 /** Runs every down migration, newest first, and forgets the applied migrations. */

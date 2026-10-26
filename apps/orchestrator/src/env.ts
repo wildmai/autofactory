@@ -24,6 +24,10 @@ const EnvSchema = z.object({
   FACTORY_NOTIFY_EMAIL: z.string().optional(),
   FACTORY_NOTIFY_FROM: z.string().optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  /** docs/decisions/0016: stdout format, an optional JSON-lines log file, and where seed content is read from. */
+  FACTORY_LOG_FORMAT: z.enum(['json', 'pretty']).default('json'),
+  FACTORY_LOG_FILE: z.string().optional(),
+  FACTORY_CONFIG_DIR: z.string().optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema> & { host: string; port: number };

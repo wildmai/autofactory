@@ -11,6 +11,9 @@ match names and rules exactly.
 - pnpm e2e:fake          (no network)
 - pnpm e2e:console       (Playwright against the fake stack; resets factory_test)
 - pnpm runner:build      (Docker sandbox image with the host's CLI versions; optional)
+- pnpm factory [start|init|doctor|logs|token]   (the `factory` CLI from source; ~/.factory, embedded Postgres)
+- pnpm pack:npm          (npm tarball in dist/npm: one esbuild bundle + assets, docs/decisions/0016)
+- pnpm e2e:package       (installs that tarball with npm and runs it; needs the npm registry)
 - FACTORY_LIVE_TESTS=1 pnpm test:live   (real CLIs, needs secrets)
 
 ## Rules
@@ -32,3 +35,5 @@ match names and rules exactly.
 - Tests: `vitest --project unit|live|e2e|e2e-live`. DB tests use TEST_DATABASE_URL
   (default postgres://factory:factory@127.0.0.1:5432/factory_test) and reset it.
 - tools/fake-harness/{claude,codex} replay JSON scenarios named by FAKE_SCENARIO.
+- apps/cli is the only release entry point: it passes config, migrations and console paths to createApp, and
+  never reads cwd `.env` or an ambient DATABASE_URL (FACTORY_DATABASE_URL instead).

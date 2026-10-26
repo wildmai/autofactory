@@ -216,7 +216,10 @@ Status: done.
 - Console: Setup (`/setup`; first screen when there is no project; "New project…" in the project menu) and Logs
   (`/logs`, level and text filters, live follow, download). The sign-in link signs in and leaves the address bar.
 - Package: `pnpm pack:npm` bundles `apps/cli` and the workspace packages with esbuild (third-party packages
-  external at the installed versions) plus `assets/{config,drizzle,console}`: 252 kB packed. Not published.
+  external at the installed versions) plus `assets/{config,drizzle,console}`: 252 kB packed. Licensed
+  Apache-2.0 and published as `autofactory@0.1.0` (public, account `charlie2022`, 2026-10-26). npm staged it behind
+  a `0.0.0-stage` placeholder for about two minutes. `npm install -g autofactory` from the registry was then
+  checked in a clean prefix: it started on the embedded Postgres, served the console and stopped cleanly.
 - `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test` (320), `pnpm e2e:fake` (27), `pnpm e2e:console` (7) and
   `pnpm e2e:package` (installs the tarball with npm, starts it on the embedded Postgres, signs in, reads the
   console, system checks and logs, stops with SIGINT) green.

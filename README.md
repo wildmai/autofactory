@@ -11,6 +11,18 @@ npm install -g autofactory   # or: npx autofactory
 factory                      # sets itself up, starts Postgres, opens the setup wizard
 ```
 
+Or in one step: [scripts/install.sh](scripts/install.sh) checks the machine, installs the package, configures
+the first project and starts it:
+
+```sh
+bash scripts/install.sh                                     # asks for the repository, token, label, test command
+bash scripts/install.sh --yes --repo acme/shop --test "npm test" --background
+curl -fsSL <where you host install.sh> | bash -s -- --repo acme/shop   # same, piped
+```
+
+`bash scripts/install.sh --help` lists every option. The GitHub token defaults to your `gh auth token`, or set
+`AUTOFACTORY_TOKEN`.
+
 [apps/cli/README.md](apps/cli/README.md) is the user guide: requirements, `factory init`, project files,
 commands, logs and settings.
 

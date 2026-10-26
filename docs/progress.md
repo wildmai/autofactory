@@ -224,3 +224,20 @@ Status: done.
   `pnpm e2e:package` (installs the tarball with npm, starts it on the embedded Postgres, signs in, reads the
   console, system checks and logs, stops with SIGINT) green.
 - Decision: 0016.
+
+## One-shot install script
+
+`scripts/install.sh` (bash, ShellCheck 0.11 clean, works with macOS's bash 3.2):
+1. checks Node 22+, npm, git, gh and claude or codex, and offers to install Claude Code;
+2. installs `autofactory` from npm, falling back to `~/.autofactory/npm` when the global prefix needs root;
+3. configures with `factory init --yes`, from flags, `AUTOFACTORY_*` variables or questions read from `/dev/tty`,
+   so `curl … | bash` can still ask;
+4. writes the GitHub token (default `gh auth token`) into `factory.env`, never on a command line;
+5. runs `factory doctor`, then starts in the foreground, with `--background` (pid file, logs in `<home>/logs`), or
+   not at all (`--no-start`).
+
+Tested against the published 0.1.0 in a scratch prefix and home:
+- unattended through a pipe, with a background start (project created, GitHub bound, stopped via the pid file);
+- interactive through a pseudo-terminal (the token is not echoed);
+- no repository (browser setup);
+- `--help`, an unknown option and a malformed repository.

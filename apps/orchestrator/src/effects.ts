@@ -265,7 +265,11 @@ export class FactorySink implements EffectSink {
           tx,
           item,
           `triaged:${stamp}`,
-          renderPickedUp({ externalKey: item.externalKey, triage: item.triage as TriageSummary | null }),
+          renderPickedUp({
+            externalKey: item.externalKey,
+            triage: item.triage as TriageSummary | null,
+            state: item.state,
+          }),
           { entityType: 'status_comment', entityId: item.id },
         );
       case 'approval': {

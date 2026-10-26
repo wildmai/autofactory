@@ -127,6 +127,22 @@ describe('labels and renderers', () => {
     const body = renderDone({ externalKey: 'GH #18', prUrl: 'https://x/pull/22', summary: 'All passed.' });
     expect(parseMarker(body)?.attrs.step).toBe('ready_for_review');
   });
+  it('says what follows when triage does not lead to a plan', () => {
+    const triage = {
+      kind: 'feature',
+      readiness: 2,
+      size: 'S',
+      highRisk: false,
+      route: 'auto',
+      reason: 'Vague.',
+    } as const;
+    expect(renderPickedUp({ externalKey: 'GH #37', triage, state: 'needs_info' })).toContain(
+      'picked up GH #37. Questions follow here; a plan comes once they are answered.',
+    );
+    expect(renderPickedUp({ externalKey: 'GH #37', triage, state: 'planning' })).toContain(
+      'A plan follows here.',
+    );
+  });
   it('edits the picked-up comment in place with the triage result', () => {
     const before = renderPickedUp({ externalKey: 'GH #7' });
     const after = renderPickedUp({

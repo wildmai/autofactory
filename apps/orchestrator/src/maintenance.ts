@@ -390,6 +390,8 @@ export async function calibration(ctx: AppContext, project: ProjectRow, now = ne
   await appendEvent(ctx.db, { projectId: project.id, type: 'calibration.filled', data: { filled } });
   if (!isMonday(now, config.project.timezone)) return;
   const report = await calibrationReport(ctx, project.id, config, now);
+  // A report with no settled judgments says nothing a person can act on.
+  if (!report.total) return;
   await openInternalIssue(
     ctx,
     { db: ctx.db },

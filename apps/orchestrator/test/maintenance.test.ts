@@ -313,11 +313,18 @@ describe('calibration', () => {
     expect(report.body).toContain('| 0.9–1.0 | 1 | 0% |');
   });
 
-  it('files the weekly report as an internal issue on Mondays only', async () => {
+  it('files the weekly report as an internal issue on Mondays only, when judgments settled', async () => {
     const titles = async () =>
       (await app.ctx.db.select().from(outbox).where(eq(outbox.projectId, projectId))).map(
         (o) => (o.payload as { op: { title: string } }).op.title,
       );
+    await calibration(app.ctx, await project(), new Date('2026-10-26T04:00:00Z'));
+    expect(await titles()).toEqual([]);
+    await judgment({
+      checkpoint: 'intake.triage',
+      workItemId: await item('done'),
+      answers: { kind: { choice: 'feature', probabilities: { feature: 0.9 } } },
+    });
     await calibration(app.ctx, await project(), new Date('2026-10-27T04:00:00Z'));
     expect(await titles()).toEqual([]);
     await calibration(app.ctx, await project(), new Date('2026-10-26T04:00:00Z'));

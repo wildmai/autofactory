@@ -44,17 +44,26 @@ const ROUTED = {
   human: 'waiting for a person to confirm the type',
 } as const;
 
+/** What triage led to, for the picked-up comment's first line; a plan is the default. */
+const NEXT: Record<string, string> = {
+  needs_info: 'Questions follow here; a plan comes once they are answered.',
+  awaiting_human: 'A plan follows once a person confirms the type.',
+  rejected: 'It will not be worked on; the reason follows here.',
+};
+
 /** The picked-up comment; after triage (scenario 3) the same comment is edited to show the result. */
 export function renderPickedUp(p: {
   externalKey: string;
   consoleUrl?: string | null;
   triage?: TriageSummary | null;
+  /** The work item's state after triage. */
+  state?: string | null;
 }): string {
   const t = p.triage;
   return [
     marker('status', { item: p.externalKey, step: 'picked_up' }),
     t
-      ? `**Factory:** picked up ${p.externalKey}. A plan follows here.`
+      ? `**Factory:** picked up ${p.externalKey}. ${NEXT[p.state ?? ''] ?? 'A plan follows here.'}`
       : `**Factory:** picked up ${p.externalKey}. Triage and a plan follow here.`,
     t
       ? `\n**Triage:** ${t.kind} · readiness ${t.readiness}/5${t.size ? ` · size ${t.size}` : ''} · ${t.highRisk ? 'high risk' : 'no risk flags'} (${ROUTED[t.route]})\n> ${t.reason.replace(/\n+/g, ' ').slice(0, 400)}`

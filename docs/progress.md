@@ -265,3 +265,17 @@ The reinstalled tarball then picked up the test issue (GH #36) within one 30 s p
 
 `FACTORY_POLL_SECONDS` and the trigger-label fix. `pnpm pack:npm` (256.6 kB), `pnpm e2e:package`, `pnpm e2e:fake`
 (27), `pnpm test` (323), lint and typecheck green.
+
+## Live check of autofactory 0.1.1 from npm (189-sketch/wildcode)
+
+`npm i -g autofactory` (0.1.1), `factory init --yes --repo 189-sketch/wildcode`, `FACTORY_POLL_SECONDS=30`, started
+with a clean environment on the embedded Postgres. GH #41 (footer "back to top" link, readiness 5) went through
+triage, plan, frontend → tester → reviewer (each accepted on its first run) to ready PR #45 in about 5 minutes and
+$2.25; `/factory approve` moved it to done and closed the sub-issues. GH #37 (readiness 2) went to needs_info and
+the analyst posted four questions. No warnings or errors in the log; all 40 outbox rows sent on the first attempt.
+
+Fixes from the run:
+- The picked-up comment said "A plan follows here" when triage sent the item to needs_info, awaiting_human or
+  rejected; it now says what follows.
+- The Monday 04:00 calibration job opened an internal issue (GH #40) that said only "No judgments settled this
+  week"; an empty report is no longer filed.

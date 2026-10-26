@@ -6,7 +6,8 @@ export type PlanTask = Plan['tasks'][number];
 
 export type PlanValidationContext = {
   /** Roles with a published version, with whether they write files. */
-  roles: Map<string, { writes: boolean }>;
+  /** unavailable: why the role cannot run on this host (decision 0020), e.g. it needs a container runtime. */
+  roles: Map<string, { writes: boolean; unavailable?: string }>;
   installedHarnesses: Set<'claude_code' | 'codex'>;
   playbook: Playbook | null;
   readiness: number | null;
@@ -95,6 +96,8 @@ export function validatePlan(plan: Plan, ctx: PlanValidationContext): string[] {
     const role = ctx.roles.get(t.role);
     if (!role)
       errors.push(`Task "${t.key}" uses role "${t.role}", which is unknown or has no published version.`);
+    else if (role.unavailable)
+      errors.push(`Task "${t.key}" uses role "${t.role}", which cannot run here: ${role.unavailable}.`);
     if (t.harness && !ctx.installedHarnesses.has(t.harness))
       errors.push(`Task "${t.key}" asks for harness ${t.harness}, which is not installed.`);
     if (t.acceptance.length === 0) errors.push(`Task "${t.key}" has no acceptance criteria.`);

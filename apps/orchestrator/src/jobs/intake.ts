@@ -33,7 +33,14 @@ import {
   marker,
   renderEscalation,
 } from '@factory/trackers';
-import { type AppContext, type BindingRow, type configOf, loadProject, playbookFor } from '../context';
+import {
+  type AppContext,
+  type BindingRow,
+  type configOf,
+  loadProject,
+  playbookFor,
+  roleUnavailable,
+} from '../context';
 import { enqueueOutbox, hash } from '../outbox';
 import { sandboxCheck } from '../sandbox';
 import { SCHEDULED_LABEL, readScheduledMarker } from '../schedules';
@@ -600,7 +607,8 @@ async function planErrors(
   const roleMap = new Map(
     published.map((r) => {
       const spec = parseRoleSpec(r.spec);
-      return [r.id, { writes: spec.group === 'worker' && spec.output_schema === 'work_report' }];
+      const unavailable = roleUnavailable(ctx, spec) ?? undefined;
+      return [r.id, { writes: spec.group === 'worker' && spec.output_schema === 'work_report', unavailable }];
     }),
   );
   const installed = new Set(

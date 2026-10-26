@@ -15,7 +15,7 @@ import {
 import { LEVEL_P } from '@factory/jev';
 import { parseRoleSpec, thresholdsFor } from '@factory/registry';
 import type { AppContext, PlanOutcome, ProjectRow, Supervisor, TriageResult } from '../context';
-import { configOf, playbookFor } from '../context';
+import { configOf, playbookFor, roleUnavailable } from '../context';
 import { latestRun } from '../effects';
 import { runRole } from './role-run';
 
@@ -77,6 +77,9 @@ async function roleCatalog(ctx: AppContext): Promise<string> {
   const lines = rows.map((r) => {
     const s = parseRoleSpec(r.spec);
     const writes = s.group === 'worker' && s.output_schema === 'work_report';
+    const unavailable = roleUnavailable(ctx, s);
+    if (unavailable)
+      return `- ${s.id} (${s.name}): not available on this host (${unavailable}); do not assign it.`;
     return `- ${s.id} (${s.name}, ${s.harness}, ${writes ? 'writes files' : 'read-only'}): ${s.description} Budget ${s.budget.max_minutes} min, ${s.budget.max_cycles} cycles.`;
   });
   return `## Roles you can assign\n\n${lines.join('\n')}`;

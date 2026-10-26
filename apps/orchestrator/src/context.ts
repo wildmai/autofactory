@@ -149,6 +149,8 @@ export type AppContext = {
   judgments: Judgments;
   supervisor: Supervisor;
   runs: RunRegistry;
+  /** Whether FACTORY_CONTAINER_RUNTIME answered at start; roles with `workspace: container` need it (0020). */
+  containerRuntime: boolean;
   /** Until when each harness's account is out of usage (decision 0019); new runs wait. In memory only. */
   usageLimitedUntil: Partial<Record<HarnessKind, Date>>;
   /** Installed, matching the pin unless allow_unpinned (section 8.4), and not at its usage limit (0019). */
@@ -212,4 +214,13 @@ export function noteUsageLimit(
   const until = at ? new Date(at) : new Date(Date.now() + USAGE_LIMIT_FALLBACK_MS);
   ctx.usageLimitedUntil[harness] = until;
   ctx.logger.warn({ harness, until: until.toISOString() }, 'usage limit reached; runs on this harness wait');
+}
+
+/** Why a role cannot run on this host, or null (decision 0020): a container role needs a container runtime. */
+export function roleUnavailable(
+  ctx: Pick<AppContext, 'containerRuntime' | 'env'>,
+  role: { workspace: string },
+): string | null {
+  if (role.workspace !== 'container' || ctx.containerRuntime) return null;
+  return `it runs in a container and ${ctx.env.FACTORY_CONTAINER_RUNTIME} is not installed`;
 }

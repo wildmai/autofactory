@@ -66,6 +66,21 @@ describe('ClaudeCodeAdapter with workspace: container', () => {
     expect(argv).toEqual(expect.arrayContaining(['--read-only', 'factory-runner:test', 'claude']));
   });
 
+  it('names the missing container runtime', async () => {
+    const adapter = new ClaudeCodeAdapter({
+      bin: fakeBin('claude'),
+      factoryHome: tmp(),
+      container: { image: 'factory-runner:test', network: 'none', runtime: 'no-such-runtime' },
+    });
+    const r = await adapter.run(
+      request(gitRepo(), { role: role({ workspace: 'container' }) }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r).toMatchObject({ status: 'failed' });
+    expect(r.error).toMatch(/^container runtime no-such-runtime not found/);
+  });
+
   it('fails clearly when no runner image is configured', async () => {
     const adapter = new ClaudeCodeAdapter({ bin: fakeBin('claude'), factoryHome: tmp() });
     const r = await adapter.run(

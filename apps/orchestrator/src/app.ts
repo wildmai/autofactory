@@ -38,6 +38,7 @@ import {
   type Supervisor,
   configOf,
 } from './context';
+import { execVersion } from './doctor';
 import { FactorySink } from './effects';
 import type { Env } from './env';
 import { buildServer } from './http/server';
@@ -222,6 +223,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     judgments: undefined as unknown as Judgments,
     supervisor: undefined as unknown as Supervisor,
     runs: new RunRegistry(),
+    containerRuntime: false,
     usageLimitedUntil: {},
     harnessAvailable(h: HarnessKind, config: FactoryConfig) {
       const v = ctx.harnessVersions[h];
@@ -405,7 +407,11 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       for (const h of ['claude_code', 'codex'] as const) {
         ctx.harnessVersions[h] = await harnesses[h].version().catch(() => undefined);
       }
-      logger.info({ harnesses: ctx.harnessVersions }, 'harness versions');
+      ctx.containerRuntime = (await execVersion(env.FACTORY_CONTAINER_RUNTIME, ['version'])) !== null;
+      logger.info(
+        { harnesses: ctx.harnessVersions, container_runtime: ctx.containerRuntime },
+        'harness versions',
+      );
       // Section 10.1: check the pinned Jev model per project in the background; until it answers, calls proceed.
       void (async () => {
         for (const p of await database.db.select().from(projects))

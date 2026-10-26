@@ -294,3 +294,6 @@ Fixes from the run:
 - GH #48's frontend task escalated with "The run crashed (exit 1: success) again after a retry": the operator's
   Claude account had reached its 5-hour usage limit. The adapter now reports a usage limit with its reset time,
   runs on that harness wait until then, and the new Act rule R2L retries the task without using R2 (0019).
+- After `/factory retry`, GH #48's frontend, tester and reviewer tasks were accepted, and the deployer task failed
+  with `spawn docker ENOENT`: the plan used the container-only deployer on a host without Docker. Plans now only
+  use roles that can run here, and the adapter names a missing runtime (0020).

@@ -192,6 +192,13 @@ export abstract class CliAdapter implements HarnessAdapter {
         error: null,
       };
     } catch (err) {
+      if (req.container && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+        const runtime = req.container.runtime ?? 'docker';
+        return fail(
+          'failed',
+          `container runtime ${runtime} not found: this role runs in a container (install ${runtime})`,
+        );
+      }
       return fail('failed', err instanceof Error ? err.message : String(err));
     } finally {
       if (req.container) writeBackLogins(paths, this.opts.operator);

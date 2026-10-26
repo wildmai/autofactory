@@ -72,6 +72,17 @@ describe('validatePlan (section 11.1)', () => {
     expect(cyclic.join('\n')).toMatch(/cycle/);
   });
 
+  it('rejects a role that cannot run on this host (0020)', () => {
+    const roles = new Map([
+      ['backend', { writes: true }],
+      ['deployer', { writes: true, unavailable: 'it runs in a container and docker is not installed' }],
+    ]);
+    const errors = validatePlan(plan([task('a', 'backend'), task('d', 'deployer')]), { ...ctx(), roles });
+    expect(errors).toEqual([
+      'Task "d" uses role "deployer", which cannot run here: it runs in a container and docker is not installed.',
+    ]);
+  });
+
   it('rejects unknown roles, missing harnesses, empty criteria and writers without paths', () => {
     const errors = validatePlan(
       plan([

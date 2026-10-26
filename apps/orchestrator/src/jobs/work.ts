@@ -21,9 +21,11 @@ import {
   type ActInput,
   type TaskRow,
   type WorkItemRow,
+  applyRecovery,
   compileWorkerPrompt,
   decideAct,
   decideHumanApproval,
+  waitsForPerson,
 } from '@factory/engine';
 import { type HarnessEvent, type HarnessKind, throttleEvents } from '@factory/harness';
 import { getRoleVersion, loadSkills, parseRoleSpec, resolveRole, thresholdsFor } from '@factory/registry';
@@ -413,21 +415,46 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     input.failureClass = fc.probs;
     outcome = decideAct(input);
   }
-  if (outcome.kind === 'need' && outcome.need === 'supervisor') {
-    const briefing = [
+  const briefing = () =>
+    [
       `Task ${task.key}: ${task.title} (cycle ${task.cycle} of ${task.maxCycles})`,
       `Criteria: ${JSON.stringify(task.acceptance)}`,
+      `Run: ${input.run.status}${input.run.error ? ` (${input.run.error})` : ''}`,
       `Checks: ${current.map((c) => `${c.name}=${c.ok ? 'ok' : 'FAILED'} (${c.summary})`).join('; ')}`,
       `Acceptance answers: ${acceptance.map((a) => `${a.id}=${a.p.toFixed(2)}`).join(', ')}`,
       `Failure class probabilities: ${input.failureClass ? JSON.stringify(input.failureClass) : 'not asked (nothing failed; only acceptance answers are below the auto threshold)'}`,
       `Report: ${JSON.stringify(output)}`,
     ].join('\n');
-    const d = await ctx.supervisor.decide(project, item, task, briefing);
+  if (outcome.kind === 'need' && outcome.need === 'supervisor') {
+    const d = await ctx.supervisor.decide(project, item, task, briefing());
     decisionRunId = d.runId ?? decisionRunId;
     input.supervisorDecision = d.decision;
     outcome = decideAct(input);
   }
   if (outcome.kind !== 'decision') throw new Error('act: no decision');
+
+  // Docs/decisions/0022: an escalation that does not wait for a person goes to the supervisor to recover (R14),
+  // up to policies.auto_recoveries times per work item.
+  if (outcome.action === 'escalate' && !waitsForPerson(outcome)) {
+    const used = await recoveriesUsed(ctx.db, item.id);
+    const max = config.policies.auto_recoveries;
+    if (used < max) {
+      const d = await ctx.supervisor.decide(
+        project,
+        item,
+        task,
+        `Escalation: ${outcome.ruleId}: ${outcome.reason}${outcome.questions?.length ? ` Questions: ${outcome.questions.join(' ')}` : ''}\n${briefing()}`,
+        'recover',
+      );
+      decisionRunId = d.runId ?? decisionRunId;
+      outcome = applyRecovery(d.decision, input, outcome);
+    } else if (max > 0) {
+      outcome = {
+        ...outcome,
+        reason: `${outcome.reason} Automatic recovery is used up (${used} of ${max}).`,
+      };
+    }
+  }
 
   const reason = outcome.questions?.length
     ? `${outcome.reason} Questions: ${outcome.questions.join(' ')}`
@@ -478,6 +505,14 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   });
   await ctx.engine.task(task.id, { type: 'act', action: outcome.action, reason });
   ctx.notify();
+}
+
+/** R14 decisions so far on this work item (docs/decisions/0022). */
+async function recoveriesUsed(db: Db, workItemId: string): Promise<number> {
+  const r = await db.execute<{ n: number }>(
+    sql`select count(*)::int as n from decisions where work_item_id = ${workItemId} and rule_id = 'R14'`,
+  );
+  return r.rows[0]?.n ?? 0;
 }
 
 /**

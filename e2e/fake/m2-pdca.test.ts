@@ -43,6 +43,18 @@ const openIssue = (_bindingId: string, title?: string) => stack!.openIssue(title
 const detail = (_projectId: string, key: string) => stack!.detail(key);
 const reach = (_projectId: string, key: string, state: string, timeoutMs?: number) =>
   stack!.reach(key, state, timeoutMs);
+/** The supervisor's answer to a recover briefing (docs/decisions/0022). */
+const recover = (d: {
+  action: string;
+  reason: string;
+  rework_instructions?: string;
+  question_for_human?: string;
+}) => ({
+  when: { prompt_includes: 'Mode: recover' },
+  report: { rework_instructions: null, question_for_human: null, ...d },
+});
+/** Escalations wait for a person, as before 0022. */
+const noRecovery = { policies: { auto_recoveries: 0 } };
 
 describe('M2 triage, supervisor and PDCA (fake)', () => {
   it('waits out a usage limit and runs the task again, without a crash retry or escalation (0019)', async () => {
@@ -80,14 +92,21 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
   });
 
   it('a person approves an escalated task: its work merges and the rest of the plan runs (0021)', async () => {
-    const { remote, projectId, bindingId } = await start([], {
-      turns: [
-        turns.plan(featurePlan()),
-        turns.task('be', greetFiles, { status: 'blocked', open_questions: ['Should greet trim the name?'] }),
-        turns.task('qa', edgeTest),
-        turns.review('rv'),
-      ],
-    });
+    const { remote, projectId, bindingId } = await start(
+      [],
+      {
+        turns: [
+          turns.plan(featurePlan()),
+          turns.task('be', greetFiles, {
+            status: 'blocked',
+            open_questions: ['Should greet trim the name?'],
+          }),
+          turns.task('qa', edgeTest),
+          turns.review('rv'),
+        ],
+      },
+      noRecovery,
+    );
     const issue = await openIssue(bindingId);
     await reach(projectId, issue.externalKey, 'escalated');
     const { item } = await detail(projectId, issue.externalKey);
@@ -120,12 +139,16 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
   });
 
   it('refuses /factory approve when the escalated task failed, and stays escalated (0021)', async () => {
-    const { projectId, bindingId } = await start([], {
-      turns: [
-        turns.plan(featurePlan()),
-        { when: { prompt_includes: '# Task be:' }, times: 2, is_error: true, exit_code: 1 },
-      ],
-    });
+    const { projectId, bindingId } = await start(
+      [],
+      {
+        turns: [
+          turns.plan(featurePlan()),
+          { when: { prompt_includes: '# Task be:' }, times: 2, is_error: true, exit_code: 1 },
+        ],
+      },
+      noRecovery,
+    );
     const issue = await openIssue(bindingId);
     await reach(projectId, issue.externalKey, 'escalated');
     const { item } = await detail(projectId, issue.externalKey);
@@ -135,6 +158,90 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     const d = await detail(projectId, issue.externalKey);
     expect(d.item.state).toBe('escalated');
     expect(d.tasks.find((t) => t.key === 'be')?.state).toBe('escalated');
+  });
+
+  it('recovers from a blocked task: the supervisor answers its question and the plan finishes (0022)', async () => {
+    const { projectId, bindingId } = await start([], {
+      turns: [
+        turns.plan(featurePlan()),
+        turns.task('be', greetFiles, { status: 'blocked', open_questions: ['Should greet trim the name?'] }),
+        recover({
+          action: 'rework',
+          reason: 'Best practice answers this.',
+          rework_instructions: 'Do not trim.',
+        }),
+        // Only matches when the rework prompt carries the supervisor's instructions.
+        { ...turns.task('be', greetFiles), when: { prompt_includes: 'Instructions: Do not trim.' } },
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    });
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
+
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.tasks.map((t) => [t.key, t.state, t.cycle])).toEqual([
+      ['be', 'accepted', 2],
+      ['qa', 'accepted', 1],
+      ['rv', 'accepted', 1],
+    ]);
+    expect(d.decisions.map((x) => [x.ruleId, x.action, x.decidedBy])).toEqual([
+      ['R14', 'rework', 'supervisor'],
+      ['R5', 'accept', 'rule'],
+      ['R5', 'accept', 'rule'],
+      ['R5', 'accept', 'rule'],
+    ]);
+    expect(app!.tracker.commentsOn(issue.externalId).some((c) => c.body.includes('needs a person'))).toBe(
+      false,
+    );
+  });
+
+  it('escalates when the recovery has a question only the author can answer (0022)', async () => {
+    const { projectId, bindingId } = await start([], {
+      turns: [
+        turns.plan(featurePlan()),
+        turns.task('be', greetFiles, { status: 'blocked', open_questions: ['Which greeting?'] }),
+        recover({
+          action: 'escalate',
+          reason: 'The issue does not say which greeting the product uses.',
+          question_for_human: 'Should it say Hello or Hi?',
+        }),
+      ],
+    });
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'escalated');
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.decisions.at(-1)).toMatchObject({ ruleId: 'R14', action: 'escalate', decidedBy: 'supervisor' });
+    await waitFor(
+      async () =>
+        app!.tracker.commentsOn(issue.externalId).some((c) => c.body.includes('Should it say Hello or Hi?')),
+      { what: 'escalation comment with the question' },
+    );
+  });
+
+  it('asks a person once the automatic recoveries are used up (0022)', async () => {
+    const blocked = turns.task('be', greetFiles, { status: 'blocked', open_questions: ['Trim?'] });
+    const { projectId, bindingId } = await start(
+      [],
+      {
+        turns: [
+          turns.plan(featurePlan()),
+          { ...blocked, times: 2 },
+          recover({ action: 'rework', reason: 'Try again.', rework_instructions: 'Decide it yourself.' }),
+        ],
+      },
+      { policies: { auto_recoveries: 1 } },
+    );
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'escalated');
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.decisions.map((x) => [x.ruleId, x.action])).toEqual([
+      ['R14', 'rework'],
+      ['R4', 'escalate'],
+    ]);
+    expect((d.decisions.at(-1) as { reason?: string }).reason).toContain(
+      'Automatic recovery is used up (1 of 1)',
+    );
   });
 
   it('accepts every task on cycle 1 and opens a ready PR', async () => {

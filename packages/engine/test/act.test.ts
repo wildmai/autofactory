@@ -1,6 +1,13 @@
-import type { WorkReport } from '@factory/contracts';
+import type { Decision, WorkReport } from '@factory/contracts';
 import { describe, expect, it } from 'vitest';
-import { type ActInput, decideAct, decideHumanApproval } from '../src/act';
+import {
+  type ActInput,
+  applyRecovery,
+  applySupervisorDecision,
+  decideAct,
+  decideHumanApproval,
+  waitsForPerson,
+} from '../src/act';
 
 const report = (over: Partial<WorkReport> = {}): WorkReport => ({
   status: 'done',
@@ -203,5 +210,63 @@ describe('human approval of an escalated task (docs/decisions/0021)', () => {
     expect(
       decideHumanApproval(base({ checks: [{ name: 'lint', ok: false, required: false }] })),
     ).toMatchObject({ action: 'accept' });
+  });
+});
+
+describe('recovering from an escalation (docs/decisions/0022)', () => {
+  const dec = (over: Partial<Decision> = {}): Decision => ({
+    action: 'rework',
+    reason: 'r',
+    rework_instructions: null,
+    question_for_human: null,
+    ...over,
+  });
+  const escalation = (ruleId: string, questions: string[] = []) => {
+    const o = decideAct(base({ report: report({ status: 'blocked', open_questions: ['q'] }) }));
+    if (o.kind !== 'decision') throw new Error('expected a decision');
+    return { ...o, ruleId, questions };
+  };
+
+  it('only the budget and a supervisor question for the author wait for a person', () => {
+    expect(waitsForPerson(escalation('R1'))).toBe(true);
+    expect(waitsForPerson(escalation('R8', ['Which locale?']))).toBe(true);
+    expect(waitsForPerson(escalation('R8'))).toBe(false);
+    expect(waitsForPerson(escalation('R4', ['q']))).toBe(false);
+    expect(waitsForPerson(escalation('R11', ['q']))).toBe(false);
+    for (const r of ['R2', 'R3', 'R6', 'R7', 'R13']) expect(waitsForPerson(escalation(r))).toBe(false);
+  });
+
+  it('applies the recovery as R14, with rework instructions in the reason the agent reads', () => {
+    const o = applyRecovery(dec({ rework_instructions: 'Trim the name.' }), base(), escalation('R4', ['q']));
+    expect(o).toMatchObject({ action: 'rework', ruleId: 'R14', decidedBy: 'supervisor' });
+    expect(o.reason).toContain('Recovered from R4');
+    expect(o.reason).toContain('Instructions: Trim the name.');
+    expect(
+      applyRecovery(dec({ action: 'replan', reason: 'Give T6 the evidence.' }), base(), escalation('R13')),
+    ).toMatchObject({
+      action: 'replan',
+      reason: expect.stringContaining('Give T6 the evidence.'),
+    });
+  });
+
+  it('accepts only a succeeded run with required checks ok', () => {
+    expect(applyRecovery(dec({ action: 'accept' }), base(), escalation('R13')).action).toBe('accept');
+    expect(applyRecovery(dec({ action: 'accept' }), failing(), escalation('R13')).action).toBe('rework');
+  });
+
+  it('escalates with the question for the author, or says it gave up', () => {
+    expect(
+      applyRecovery(
+        dec({ action: 'escalate', question_for_human: 'Which locale?' }),
+        base(),
+        escalation('R4'),
+      ),
+    ).toMatchObject({ action: 'escalate', questions: ['Which locale?'] });
+    expect(applyRecovery(dec({ action: 'escalate' }), base(), escalation('R13')).reason).toContain('gave up');
+  });
+
+  it('R8 rework carries the supervisor instructions in its reason', () => {
+    const o = applySupervisorDecision(dec({ rework_instructions: 'Add a test.' }), true, 1, 3);
+    expect(o).toMatchObject({ action: 'rework', reason: 'r Instructions: Add a test.' });
   });
 });

@@ -304,3 +304,9 @@ Fixes from the run:
   finish; it is refused, with the reason, when that task's run or a required check failed or when tasks are
   unfinished. The approval comment counts how tasks were accepted, and the escalation comment says what each
   reply does (0021).
+- Toward finishing issues without a person (only clarifying questions wait for one): an Act escalation now goes to
+  the supervisor in `Mode: recover` first (R14). It accepts work that passed its checks, reworks with instructions
+  (answering the agent's questions itself), retries or replans; it escalates only with a question for the issue's
+  author. The budget (R1) and a supervisor question for the author (R8) still wait for a person, and
+  `policies.auto_recoveries` (default 3) bounds recoveries per item. R8 rework instructions now reach the agent
+  (0022).

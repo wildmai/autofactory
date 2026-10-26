@@ -97,6 +97,12 @@ export const OPEN_POINTS = [
   'to the first task (the analyst spec task when the playbook asks for one).',
 ].join('\n');
 
+// Docs/decisions/0022: only a question for the issue's author waits for a person; the supervisor decides the rest.
+const ESCALATE_RULE =
+  'Escalate only when the issue lacks information that only its author can give, and put that one question in question_for_human. Do not escalate to pick between ways to continue, for a tool or permission the agent lacked, or for evidence it could not attach: choose the action yourself.';
+const DECIDE_RULES = `## Rules\n\nPick accept, rework, replan, retry or escalate. Never accept when a required check failed. Give rework instructions when you choose rework. ${ESCALATE_RULE}`;
+const RECOVER_RULES = `## Rules\n\nThe factory would escalate this task (the reason is in the facts). Finish the work without a person instead:\n- accept: the run succeeded, every required check passed, and the work is good enough; evidence that is missing can be proven by a later task.\n- rework: give the agent exact instructions. Answer its open questions yourself with best practice and the issue text, and say how to get around what blocked it.\n- retry: the failure looks transient.\n- replan: the task cannot succeed as planned (wrong role, a tool the role does not have, a wrong split). Say in the reason what the new plan must change.\n${ESCALATE_RULE}`;
+
 export function createAgentSupervisor(ctx: AppContext): Supervisor {
   async function plan(
     project: ProjectRow,
@@ -197,17 +203,15 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     item: WorkItemRow,
     task: TaskRow,
     briefing: string,
+    mode: 'decide' | 'recover' = 'decide',
   ): Promise<{ decision: Decision; runId: string | null }> {
     const prompt = capBriefing([
       {
         name: 'header',
-        full: `# Supervisor briefing\n\nMode: decide\nWork item: ${item.externalKey}\nTask: ${task.key} (${task.roleId})`,
+        full: `# Supervisor briefing\n\nMode: ${mode}\nWork item: ${item.externalKey}\nTask: ${task.key} (${task.roleId})`,
       },
       { name: 'facts', full: `## Facts from the ledger\n\n${briefing}` },
-      {
-        name: 'rules',
-        full: '## Rules\n\nPick accept, rework, replan, retry or escalate. Never accept when a required check failed. Give rework instructions when you choose rework, and a question when you escalate.',
-      },
+      { name: 'rules', full: mode === 'recover' ? RECOVER_RULES : DECIDE_RULES },
     ]);
     const r = await runRole(ctx, {
       project,

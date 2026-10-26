@@ -45,12 +45,14 @@ export type ActOutcome =
     }
   | { kind: 'need'; need: 'failure_class' | 'supervisor' };
 
+export type ActDecision = Extract<ActOutcome, { kind: 'decision' }>;
+
 const decide = (
   action: ActAction,
   ruleId: string,
   reason: string,
-  extra: Partial<Extract<ActOutcome, { kind: 'decision' }>> = {},
-): ActOutcome => ({
+  extra: Partial<ActDecision> = {},
+): ActDecision => ({
   kind: 'decision',
   action,
   ruleId,
@@ -171,12 +173,15 @@ export function decideAct(i: ActInput): ActOutcome {
 
 /** R8: apply the supervisor's action, but never accept with a failed check. */
 export function applySupervisorDecision(
-  d: Decision,
+  decision: Decision,
   checksOk: boolean,
   cycle: number,
   maxCycles: number,
 ): ActOutcome {
+  // The agent reads the decision's reason as the supervisor's note, so rework instructions travel in it.
+  let d = decision;
   const base = { decidedBy: 'supervisor' as const, reworkNote: d.rework_instructions };
+  if (d.action === 'rework' && d.rework_instructions) d = { ...d, reason: withInstructions(d) };
   if (d.action === 'accept' && !checksOk) {
     return cycle < maxCycles
       ? decide('rework', 'R8', `Supervisor accepted, but a required check failed: ${d.reason}`, base)
@@ -217,4 +222,53 @@ export function decideHumanApproval(i: ActInput): ActOutcome {
   return decide('accept', 'human_approve', 'Accepted by a person with `/factory approve`.', {
     decidedBy: 'human',
   });
+}
+
+const withInstructions = (d: Decision): string =>
+  d.rework_instructions ? `${d.reason} Instructions: ${d.rework_instructions}` : d.reason;
+
+/**
+ * Docs/decisions/0022: escalations that wait for a person. The budget (R1) is a limit a person sets; a supervisor
+ * question for the issue's author (R8) is the one thing the factory cannot answer itself. An agent's own questions
+ * (R4, R11) and every failure go to the supervisor to recover first.
+ */
+export function waitsForPerson(o: ActDecision): boolean {
+  return o.ruleId === 'R1' || (o.ruleId === 'R8' && (o.questions?.length ?? 0) > 0);
+}
+
+/**
+ * R14 (docs/decisions/0022): the supervisor's recovery from an escalation. Accept only work whose run succeeded with
+ * every required check ok; escalate only with a question for the issue's author.
+ */
+export function applyRecovery(d: Decision, i: ActInput, escalation: ActDecision): ActDecision {
+  const base = { decidedBy: 'supervisor' as const, reworkNote: d.rework_instructions };
+  const from = `Recovered from ${escalation.ruleId} (${escalation.reason})`;
+  const checksOk = i.checks.every((c) => c.ok || !c.required);
+  switch (d.action) {
+    case 'accept':
+      if (i.run.status === 'succeeded' && checksOk)
+        return decide('accept', 'R14', `${from}: ${d.reason}`, base);
+      return decide(
+        'rework',
+        'R14',
+        `${from}: the supervisor would accept, but the run or a required check failed. ${withInstructions(d)}`,
+        base,
+      );
+    case 'rework':
+      return decide('rework', 'R14', `${from}: ${withInstructions(d)}`, base);
+    case 'retry':
+      return decide('retry', 'R14', `${from}: ${d.reason}`, base);
+    case 'replan':
+      return decide('replan', 'R14', `${from}: ${withInstructions(d)}`, base);
+    case 'escalate':
+      return decide(
+        'escalate',
+        'R14',
+        d.question_for_human ? d.reason : `${from}; the supervisor gave up: ${d.reason}`,
+        {
+          ...base,
+          questions: d.question_for_human ? [d.question_for_human] : [],
+        },
+      );
+  }
 }

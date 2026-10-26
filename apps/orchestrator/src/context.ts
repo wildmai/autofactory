@@ -74,11 +74,13 @@ export interface Supervisor {
     note: string | null,
     attempt: number,
   ): Promise<PlanOutcome>;
+  /** `recover` resolves an escalation without a person (docs/decisions/0022). */
   decide(
     project: ProjectRow,
     item: WorkItemRow,
     task: TaskRow,
     briefing: string,
+    mode?: 'decide' | 'recover',
   ): Promise<{ decision: Decision; runId: string | null }>;
   triage(project: ProjectRow, item: WorkItemRow): Promise<TriageResult>;
 }

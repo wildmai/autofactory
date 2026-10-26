@@ -119,6 +119,8 @@ export const FactoryConfigSchema = z.object({
       max_cycles_per_task: z.number().int().min(1).default(3),
       max_parallel_tasks: z.number().int().min(1).default(3),
       escalate_on_repeated_failure: z.boolean().default(true),
+      /** Escalations the supervisor may resolve per work item before a person is asked (docs/decisions/0022). */
+      auto_recoveries: z.number().int().min(0).default(3),
       preview_deploy: z.boolean().default(true),
       merge_on_approve: z.boolean().default(false),
       allowed_paths_default: z.array(z.string()).default(['src/**', 'tests/**', 'docs/**']),

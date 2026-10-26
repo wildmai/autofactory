@@ -102,6 +102,7 @@ export async function packNpm(opts: { skipConsoleBuild?: boolean } = {}): Promis
     filter: (src) => !src.endsWith('.map'),
   });
   cpSync(join(ROOT, 'apps', 'cli', 'README.md'), join(STAGE, 'README.md'));
+  cpSync(join(ROOT, 'LICENSE'), join(STAGE, 'LICENSE'));
 
   const manifest = {
     name: PACKAGE_NAME,
@@ -110,9 +111,9 @@ export async function packNpm(opts: { skipConsoleBuild?: boolean } = {}): Promis
       'Software Factory: turns labelled GitHub or Linear issues into reviewed pull requests with Claude Code and Codex.',
     type: 'module',
     bin: { factory: 'dist/factory.js', autofactory: 'dist/factory.js' },
-    files: ['dist', 'assets', 'README.md'],
+    files: ['dist', 'assets', 'README.md', 'LICENSE'],
     engines: { node: '>=22' },
-    license: 'UNLICENSED',
+    license: 'Apache-2.0',
     keywords: ['agents', 'claude-code', 'codex', 'github', 'linear', 'automation'],
     dependencies,
     optionalDependencies: cli.optionalDependencies,

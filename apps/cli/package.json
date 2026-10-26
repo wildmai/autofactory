@@ -27,5 +27,6 @@
     "@factory/fake-harness": "workspace:^",
     "@factory/registry": "workspace:^",
     "@types/pg": "^8.23.1"
-  }
+  },
+  "license": "Apache-2.0"
 }

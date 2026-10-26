@@ -7,7 +7,7 @@ approve. The spec is [plan.md](plan.md); deviations from it are in [docs/decisio
 ## Run it
 
 ```sh
-npm install -g autofactory   # once published; or build the package yourself, below
+npm install -g autofactory   # or: npx autofactory
 factory                      # sets itself up, starts Postgres, opens the setup wizard
 ```
 
@@ -31,8 +31,11 @@ Checks: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm e2e:fake`, `pnpm e2e:c
 ```sh
 pnpm pack:npm                 # dist/npm/autofactory-<version>.tgz (bundle + config, migrations, console)
 pnpm e2e:package              # installs that tarball with npm and runs the installed `factory`
-npm publish dist/npm/autofactory-<version>.tgz   # when you choose to publish
+npm publish dist/npm/autofactory-<version>.tgz   # bump apps/cli/package.json "version" first
 ```
 
-The package is `UNLICENSED` until a license is chosen. See
-[docs/decisions/0016](docs/decisions/0016-cli-and-npm-package.md).
+See [docs/decisions/0016](docs/decisions/0016-cli-and-npm-package.md).
+
+## License
+
+[Apache-2.0](LICENSE).

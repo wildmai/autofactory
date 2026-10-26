@@ -89,3 +89,7 @@ current folder or a `DATABASE_URL` meant for another app.
 change the key.
 
 The built-in Postgres does not run as root. As root, set `FACTORY_DATABASE_URL` to a PostgreSQL 16 database.
+
+## License
+
+Apache-2.0

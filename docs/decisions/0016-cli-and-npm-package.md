@@ -65,5 +65,5 @@ is built per package. The release is one bundle: `pnpm pack:npm` uses esbuild to
 dependencies at the versions installed in the repository. The bundle ships with `assets/config`,
 `assets/drizzle` and `assets/console` (the built console). The CLI passes these paths to the orchestrator
 explicitly, so nothing depends on the current directory. The package is named `autofactory`, with `factory`
-and `autofactory` binaries, and is not published from the build host. `pnpm e2e:package` packs it, installs the
+and `autofactory` binaries, licensed Apache-2.0, and published publicly to npm as `autofactory` (account `charlie2022`). `pnpm e2e:package` packs it, installs the
 tarball into a temporary prefix with npm, and starts it.

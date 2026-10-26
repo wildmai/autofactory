@@ -260,3 +260,8 @@ label, and the client cache is keyed by the project's `updated_at`, so a label o
 without a restart (Linear too). Regression test in `apps/orchestrator/test/setup.test.ts` (stub `gh` on PATH).
 The reinstalled tarball then picked up the test issue (GH #36) within one 30 s poll; Jev answered feature at
 0.65, the supervisor triage succeeded ($0.21, 4 turns) and planning started.
+
+## autofactory 0.1.1
+
+`FACTORY_POLL_SECONDS` and the trigger-label fix. `pnpm pack:npm` (256.6 kB), `pnpm e2e:package`, `pnpm e2e:fake`
+(27), `pnpm test` (323), lint and typecheck green.

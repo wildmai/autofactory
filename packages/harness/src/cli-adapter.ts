@@ -29,9 +29,16 @@ export type LineInfo = {
   events: HarnessEvent[];
   usage?: Partial<Usage>;
   final?: { isError: boolean; output: unknown | null; text: string | null; reason?: string };
+  /** The account's usage limit was hit; resetsAt (ISO) when the CLI reports it. */
+  usageLimit?: { resetsAt: string | null };
 };
 
-export type TurnState = { sessionId: string | null; usage: Usage; final: LineInfo['final'] | null };
+export type TurnState = {
+  sessionId: string | null;
+  usage: Usage;
+  final: LineInfo['final'] | null;
+  usageLimit: LineInfo['usageLimit'] | null;
+};
 
 export type CliAdapterOptions = {
   /** Path to the CLI binary (the real one, or tools/fake-harness/<name>). */
@@ -130,6 +137,16 @@ export abstract class CliAdapter implements HarnessAdapter {
       if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
 
       let output = this.readOutput(paths, turn.state);
+      if (turn.state.usageLimit && (output === null || turn.state.final?.isError)) {
+        const at = turn.state.usageLimit.resetsAt;
+        return {
+          ...fail(
+            'failed',
+            `usage_limit: the agent's usage limit is reached${at ? `; it resets at ${at}` : ''}`,
+          ),
+          usageLimit: turn.state.usageLimit,
+        };
+      }
       if (output === null && (turn.exitCode !== 0 || turn.state.final?.isError || !turn.state.final)) {
         const why =
           turn.state.final?.reason ?? (turn.stderr.trim().split('\n').slice(-3).join(' ') || 'no result');
@@ -211,7 +228,12 @@ export abstract class CliAdapter implements HarnessAdapter {
     // runs.argv holds every turn; a literal '&&' separates the repair turn from the first.
     if (argvLog.length > 0) argvLog.push('&&');
     argvLog.push(...redactArgv([bin, ...argv], secretValues(env)));
-    const state: TurnState = { sessionId: null, usage: emptyUsage(this.costSource), final: null };
+    const state: TurnState = {
+      sessionId: null,
+      usage: emptyUsage(this.costSource),
+      final: null,
+      usageLimit: null,
+    };
     const res = await spawnStreaming(bin, argv, {
       cwd: req.cwd,
       env,
@@ -230,6 +252,8 @@ export abstract class CliAdapter implements HarnessAdapter {
         if (info.sessionId && !state.sessionId) state.sessionId = info.sessionId;
         if (info.usage) addUsage(state.usage, info.usage);
         if (info.final) state.final = info.final;
+        if (info.usageLimit)
+          state.usageLimit = { resetsAt: info.usageLimit.resetsAt ?? state.usageLimit?.resetsAt ?? null };
         for (const e of info.events) onEvent(e);
       },
     });

@@ -4,6 +4,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { asc, eq, runs } from '@factory/db';
 import type { FakeScenario } from '@factory/fake-harness';
 import { type FakeJev, type FakeJevRule, choice } from '@factory/fake-jev';
 import { type TestApp, waitFor } from '@factory/orchestrator/testing';
@@ -44,6 +45,40 @@ const reach = (_projectId: string, key: string, state: string, timeoutMs?: numbe
   stack!.reach(key, state, timeoutMs);
 
 describe('M2 triage, supervisor and PDCA (fake)', () => {
+  it('waits out a usage limit and runs the task again, without a crash retry or escalation (0019)', async () => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 4;
+    const { projectId, bindingId } = await start([], {
+      turns: [
+        turns.plan(featurePlan()),
+        { when: { prompt_includes: '# Task be:' }, usage_limit: { resets_at: resetsAt } },
+        turns.task('be', greetFiles),
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    });
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
+
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.tasks.map((t) => [t.key, t.state])).toEqual([
+      ['be', 'accepted'],
+      ['qa', 'accepted'],
+      ['rv', 'accepted'],
+    ]);
+    expect(d.decisions.map((x) => x.ruleId)).toContain('R2L');
+    expect(d.decisions.some((x) => x.action === 'escalate')).toBe(false);
+    const be = await app!.ctx.db
+      .select()
+      .from(runs)
+      .where(eq(runs.roleId, 'backend'))
+      .orderBy(asc(runs.startedAt));
+    expect(be.map((r) => [r.status, r.error?.slice(0, 11) ?? null])).toEqual([
+      ['failed', 'usage_limit'],
+      ['succeeded', null],
+    ]);
+    expect(be[1]!.startedAt!.getTime()).toBeGreaterThanOrEqual(resetsAt * 1000);
+  });
+
   it('accepts every task on cycle 1 and opens a ready PR', async () => {
     const { remote, projectId, bindingId } = await start([], {
       turns: [

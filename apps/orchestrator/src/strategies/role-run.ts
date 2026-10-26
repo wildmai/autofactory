@@ -2,7 +2,7 @@ import { appendEvent, eq, newId, runs } from '@factory/db';
 import type { WorkItemRow } from '@factory/engine';
 import { throttleEvents } from '@factory/harness';
 import { currentRoleVersion, loadSkills, resolveRole } from '@factory/registry';
-import { type AppContext, type ProjectRow, configOf } from '../context';
+import { type AppContext, type ProjectRow, configOf, noteUsageLimit } from '../context';
 import { agentEnv } from '../jobs/work';
 import { refreshSpent } from '../spend';
 
@@ -92,6 +92,7 @@ export async function runRole(
       publish,
       controller.signal,
     );
+    noteUsageLimit(ctx, role.harness, r);
     await ctx.db
       .update(runs)
       .set({

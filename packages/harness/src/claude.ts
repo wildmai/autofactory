@@ -61,6 +61,21 @@ export function parseClaudeLine(line: string): LineInfo {
   const ts = new Date().toISOString();
   const info: LineInfo = { events: [] };
   if (typeof e.session_id === 'string') info.sessionId = e.session_id;
+  // A usage limit (seen with 2.1.310): a rejected rate_limit_event, then a synthetic 429 assistant message and
+  // an error result. Accepted calls also send rate_limit_event, with status "allowed".
+  const limitInfo = (
+    e.type === 'rate_limit_event'
+      ? e.rate_limit_info
+      : (e.api_error_params as { rate_limit_info?: unknown } | undefined)?.rate_limit_info
+  ) as { status?: unknown; resetsAt?: unknown } | undefined;
+  if (
+    (e.type === 'rate_limit_event' && limitInfo?.status === 'rejected') ||
+    e.api_error_status === 429 ||
+    e.api_error === 'usage_limit_reached'
+  ) {
+    const reset = limitInfo?.resetsAt;
+    info.usageLimit = { resetsAt: typeof reset === 'number' ? new Date(reset * 1000).toISOString() : null };
+  }
   switch (e.type) {
     case 'system':
       if (e.subtype === 'init')

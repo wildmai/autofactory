@@ -79,6 +79,16 @@ export function decideAct(i: ActInput): ActOutcome {
       : `spent $${i.spentUsd.toFixed(2)} of the $${i.budgetUsd.toFixed(2)} budget`;
     return decide('escalate', 'R1', `Budget: ${why}.`);
   }
+  // R2L usage limit (decision 0019): nothing crashed, so it does not use R2's retry. The task is ready again
+  // and the scheduler starts it once the harness's limit resets.
+  if (i.run.status === 'failed' && i.run.error?.startsWith('usage_limit')) {
+    const at = i.run.error.match(/resets at (\S+)$/)?.[1];
+    return decide(
+      'retry',
+      'R2L',
+      `The agent's usage limit is reached; the task runs again when it resets${at ? ` (${at})` : ''}.`,
+    );
+  }
   // R2 timeout or crash
   if (i.run.status === 'timeout' || i.run.status === 'failed' || i.run.status === 'cancelled') {
     const what = i.run.status === 'timeout' ? 'timed out' : `crashed (${i.run.error ?? 'no error text'})`;

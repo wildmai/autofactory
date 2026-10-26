@@ -149,7 +149,9 @@ export type AppContext = {
   judgments: Judgments;
   supervisor: Supervisor;
   runs: RunRegistry;
-  /** Installed, and matching the pin unless allow_unpinned (section 8.4). */
+  /** Until when each harness's account is out of usage (decision 0019); new runs wait. In memory only. */
+  usageLimitedUntil: Partial<Record<HarnessKind, Date>>;
+  /** Installed, matching the pin unless allow_unpinned (section 8.4), and not at its usage limit (0019). */
   harnessAvailable(h: HarnessKind, config: FactoryConfig): boolean;
   /** A comment on a tracked issue: commands (section 7.5) or new information for needs_info. */
   handleComment(workItemId: string, comment: NormalizedComment, tracker: TrackerClient): Promise<void>;
@@ -194,4 +196,20 @@ export function playbookFor(
   const name =
     item.kind === 'scheduled' ? (item.triage as { playbook?: string } | null)?.playbook : item.kind;
   return name ? (registry.playbooks.get(name) ?? null) : null;
+}
+
+/** Without a reported reset time, a usage-limited harness is tried again after this long (0019). */
+export const USAGE_LIMIT_FALLBACK_MS = 15 * 60_000;
+
+/** Records a run that hit the account's usage limit, so runs on that harness wait until it resets (0019). */
+export function noteUsageLimit(
+  ctx: Pick<AppContext, 'usageLimitedUntil' | 'logger'>,
+  harness: HarnessKind,
+  result: { usageLimit?: { resetsAt: string | null } },
+): void {
+  if (!result.usageLimit) return;
+  const at = result.usageLimit.resetsAt;
+  const until = at ? new Date(at) : new Date(Date.now() + USAGE_LIMIT_FALLBACK_MS);
+  ctx.usageLimitedUntil[harness] = until;
+  ctx.logger.warn({ harness, until: until.toISOString() }, 'usage limit reached; runs on this harness wait');
 }

@@ -47,6 +47,17 @@ describe('Act rules (section 6.3)', () => {
       'R2:escalate',
     ],
     ['R2 timeout', base({ run: { status: 'timeout', error: null } }), 'R2:retry'],
+    [
+      'R2L usage limit, after an R2 retry',
+      base({
+        run: {
+          status: 'failed',
+          error: 'usage_limit: the limit is reached; it resets at 2026-10-26T05:40:00.000Z',
+        },
+        rulesThisCycle: ['R2', 'R2L'],
+      }),
+      'R2L:retry',
+    ],
     ['R3 invalid output', base({ run: { status: 'invalid_output', error: null } }), 'R3:retry'],
     [
       'R3 invalid output again',

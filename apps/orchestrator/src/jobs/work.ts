@@ -24,10 +24,10 @@ import {
   compileWorkerPrompt,
   decideAct,
 } from '@factory/engine';
-import { type HarnessEvent, throttleEvents } from '@factory/harness';
+import { type HarnessEvent, type HarnessKind, throttleEvents } from '@factory/harness';
 import { getRoleVersion, loadSkills, parseRoleSpec, resolveRole, thresholdsFor } from '@factory/registry';
 import { integrationBranch } from '@factory/workspace';
-import { type AppContext, configOf, loadProject, sandboxFor } from '../context';
+import { type AppContext, configOf, loadProject, noteUsageLimit, sandboxFor } from '../context';
 import { latestRun } from '../effects';
 import { refreshSpent, spendToday } from '../spend';
 
@@ -222,6 +222,7 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
   } finally {
     ctx.runs.release(runId);
   }
+  noteUsageLimit(ctx, task.harness as HarnessKind, result);
 
   const cancelled = result.error === 'cancelled';
   await ctx.db

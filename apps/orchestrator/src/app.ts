@@ -222,9 +222,12 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     judgments: undefined as unknown as Judgments,
     supervisor: undefined as unknown as Supervisor,
     runs: new RunRegistry(),
+    usageLimitedUntil: {},
     harnessAvailable(h: HarnessKind, config: FactoryConfig) {
       const v = ctx.harnessVersions[h];
       if (!v || config.harnesses[h].slots === 0) return false;
+      const limited = ctx.usageLimitedUntil[h];
+      if (limited && limited.getTime() > Date.now()) return false;
       const pinned = config.harnesses[h].pinned_version;
       return !pinned || pinned === v || config.harnesses.allow_unpinned;
     },

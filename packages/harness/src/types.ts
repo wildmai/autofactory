@@ -61,6 +61,8 @@ export type RunResult = {
   /** argv of every process the run started, with secrets redacted, for runs.argv. */
   argv: string[];
   error: string | null;
+  /** The agent's account hit its usage limit (decision 0019): when it resets (ISO), or null if not reported. */
+  usageLimit?: { resetsAt: string | null };
 };
 
 export type HarnessEvent = {

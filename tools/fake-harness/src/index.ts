@@ -20,5 +20,7 @@ export type FakeTurn = {
   cost_usd?: number;
   input_tokens?: number;
   output_tokens?: number;
+  /** Print what Claude Code does when the account's usage limit is reached, then exit 1. */
+  usage_limit?: { resets_at?: number };
 };
 export type FakeScenario = { turns: FakeTurn[] };

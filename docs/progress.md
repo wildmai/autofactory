@@ -291,3 +291,6 @@ Fixes from the run:
   more questions; needs_info had no exit but another reply. The factory now asks once: after a reply, low
   readiness goes to planning, and the supervisor decides the open points with best practice and lists them as
   assumptions (0018).
+- GH #48's frontend task escalated with "The run crashed (exit 1: success) again after a retry": the operator's
+  Claude account had reached its 5-hour usage limit. The adapter now reports a usage limit with its reset time,
+  runs on that harness wait until then, and the new Act rule R2L retries the task without using R2 (0019).

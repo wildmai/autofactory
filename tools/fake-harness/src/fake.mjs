@@ -3,7 +3,8 @@
 // `when` matches and that has uses left (`times`, default 1); when none is left, the last matching turn repeats.
 // Turn: { when?: { prompt_includes?, resume?, role_includes? }, times?, events?: [{type:'text'|'tool', ...}],
 //         files?: {path: content}, report?: object, report_raw?: string, exit_code?, sleep_ms?, is_error?,
-//         cost_usd?, input_tokens?, output_tokens? }
+//         cost_usd?, input_tokens?, output_tokens?, usage_limit?: { resets_at?: epoch seconds } }
+// usage_limit replays what Claude Code 2.1.310 prints when the account's usage limit is reached.
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -88,6 +89,32 @@ async function runClaude() {
   const turn = pickTurn(path, scenario, { prompt, resume, role });
   const sessionId = resume ?? randomUUID();
   out({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model', cwd: process.cwd() });
+  if (turn.usage_limit) {
+    const info = { status: 'rejected', resetsAt: turn.usage_limit.resets_at, rateLimitType: 'five_hour' };
+    const limit = { api_error_status: 429, api_error: 'usage_limit_reached' };
+    out({ type: 'rate_limit_event', rate_limit_info: info, session_id: sessionId });
+    out({
+      type: 'assistant',
+      session_id: sessionId,
+      message: {
+        role: 'assistant',
+        model: '<synthetic>',
+        content: [{ type: 'text', text: "You've hit your limit" }],
+      },
+      error: 'rate_limit',
+      ...limit,
+      api_error_params: { rate_limit_info: info },
+    });
+    out({
+      type: 'result',
+      subtype: 'success',
+      is_error: true,
+      session_id: sessionId,
+      total_cost_usd: 0,
+      ...limit,
+    });
+    process.exit(1);
+  }
   for (const e of turn.events ?? []) {
     const block =
       e.type === 'tool'

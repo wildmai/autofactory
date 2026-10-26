@@ -91,12 +91,53 @@ describe('parseClaudeLine against a real 2.1.309 stream', () => {
   });
 });
 
+describe('parseClaudeLine on a usage limit', () => {
+  const resetsAt = 1792993200; // 2026-10-26T05:40:00Z
+  const info = { status: 'rejected', resetsAt, rateLimitType: 'five_hour' };
+
+  it('reads the reset time from a rejected rate_limit_event and the 429 message', () => {
+    const event = parseClaudeLine(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: info }));
+    expect(event.usageLimit).toEqual({ resetsAt: '2026-10-26T05:40:00.000Z' });
+    const message = parseClaudeLine(
+      JSON.stringify({
+        type: 'assistant',
+        error: 'rate_limit',
+        api_error_status: 429,
+        api_error: 'usage_limit_reached',
+        api_error_params: { rate_limit_info: info },
+        message: { content: [{ type: 'text', text: "You've hit your session limit" }] },
+      }),
+    );
+    expect(message.usageLimit).toEqual({ resetsAt: '2026-10-26T05:40:00.000Z' });
+  });
+
+  it('ignores accepted calls', () => {
+    const allowed = { type: 'rate_limit_event', rate_limit_info: { ...info, status: 'allowed' } };
+    expect(parseClaudeLine(JSON.stringify(allowed)).usageLimit).toBeUndefined();
+  });
+});
+
 describe('ClaudeCodeAdapter with the fake harness', () => {
   const adapter = () =>
     new ClaudeCodeAdapter({ bin: fakeBin('claude'), factoryHome: tmp(), killGraceMs: 200 });
 
   it('reports its version', async () => {
     expect(await adapter().version()).toBe('2.1.309');
+  });
+
+  it('reports a usage limit with its reset time instead of a crash', async () => {
+    const sc = scenario({ turns: [{ usage_limit: { resets_at: 1792993200 } }] });
+    const r = await adapter().run(
+      request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r).toMatchObject({
+      status: 'failed',
+      exitCode: 1,
+      usageLimit: { resetsAt: '2026-10-26T05:40:00.000Z' },
+    });
+    expect(r.error).toMatch(/^usage_limit: .*resets at 2026-10-26T05:40:00.000Z/);
   });
 
   it('runs, streams events, writes files and returns a valid report', async () => {

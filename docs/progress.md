@@ -241,3 +241,12 @@ Tested against the published 0.1.0 in a scratch prefix and home:
 - interactive through a pseudo-terminal (the token is not echoed);
 - no repository (browser setup);
 - `--help`, an unknown option and a malformed repository.
+
+## Configurable reconcile poll
+
+A user on the npm package (no `FACTORY_PUBLIC_URL`) labelled an issue and saw nothing for minutes: the 5-minute
+reconcile poll was the only pickup path and could not be changed.
+- `FACTORY_POLL_SECONDS` (default 300, minimum 30, rejected at start-up otherwise) sets the reconcile interval.
+- The Webhook check detail and the `factory start` banner name the interval ("picked up within 5 min").
+- Documented in the CLI README, `.env.example` and new `factory.env` headers.
+- Decision: 0017.

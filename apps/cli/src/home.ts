@@ -48,6 +48,7 @@ const HEADER = `# Software Factory settings, written by \`factory init\` / \`fac
 # FACTORY_ADMIN_TOKEN signs in to the console. Other settings: \`factory help\`.
 # FACTORY_DATABASE_URL=postgres://user:pass@host:5432/factory   (unset = embedded Postgres in this folder)
 # JEV_API_KEY=
+# FACTORY_POLL_SECONDS=300   (how often GitHub/Linear are checked for labelled issues without webhooks; min 30)
 `;
 
 /** Creates factory.env with generated secrets when missing; returns whether it was created. */

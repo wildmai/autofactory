@@ -63,7 +63,7 @@ export function printer(write: (s: string) => void = (s) => process.stderr.write
       write(
         `  ${dim('Next'.padEnd(9))} ${
           f.project
-            ? `when the binding shows Verified in Settings, label an issue "${label ?? 'factory'}" to start work`
+            ? `when the binding shows Verified in Settings, label an issue "${label ?? 'factory'}" to start work${pickup(f.app.ctx.env)}`
             : 'open the sign-in link and finish setup in the browser'
         }`,
       );
@@ -71,4 +71,11 @@ export function printer(write: (s: string) => void = (s) => process.stderr.write
       write('');
     },
   };
+}
+
+/** Without webhooks a labelled issue waits for the next reconcile poll (docs/decisions/0017): say how long. */
+function pickup(env: { FACTORY_PUBLIC_URL?: string; FACTORY_POLL_SECONDS: number }): string {
+  if (env.FACTORY_PUBLIC_URL) return '';
+  const s = env.FACTORY_POLL_SECONDS;
+  return dim(` (picked up within ${s % 60 === 0 ? `${s / 60} min` : `${s} s`}; FACTORY_POLL_SECONDS)`);
 }

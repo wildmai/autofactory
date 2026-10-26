@@ -138,6 +138,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
         gh: ghExec(token),
         webhookSecret: binding.webhookSecretId ? await secrets.getById(binding.webhookSecretId) : null,
         publicUrl: env.FACTORY_PUBLIC_URL ?? null,
+        pollSeconds: env.FACTORY_POLL_SECONDS,
         waitForPing: (hookId, ms) => waitForEvent(database, 'webhook.ping', (d) => d.hook_id === hookId, ms),
       });
     } else {
@@ -150,6 +151,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
         gql: linearTransport(token),
         webhookSecret: binding.webhookSecretId ? await secrets.getById(binding.webhookSecretId) : null,
         publicUrl: env.FACTORY_PUBLIC_URL ?? null,
+        pollSeconds: env.FACTORY_POLL_SECONDS,
         triggerLabel: config?.triggers.label,
         statusMapping: config?.status_mapping.linear as Record<string, string> | undefined,
       });
@@ -363,7 +365,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     every(o.loops?.schedulesMs ?? 30_000, async () => {
       if ((await schedulesJob(ctx)) > 0) ctx.notify();
     });
-    every(o.loops?.reconcileMs ?? 5 * 60_000, async () => {
+    every(o.loops?.reconcileMs ?? env.FACTORY_POLL_SECONDS * 1000, async () => {
       const verified = await database.db
         .select({ id: bindings.id })
         .from(bindings)

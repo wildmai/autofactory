@@ -9,6 +9,7 @@ import {
   marker,
   mergeLabels,
   parseMarker,
+  pollingDetail,
   renderDone,
   renderEscalation,
   renderPhaseComment,
@@ -57,6 +58,14 @@ describe('trigger policy', () => {
       accepted: false,
       reason: expect.stringContaining('write access'),
     });
+  });
+});
+
+describe('polling detail', () => {
+  it('names the reconcile interval in minutes or seconds', () => {
+    expect(pollingDetail()).toBe('no FACTORY_PUBLIC_URL; polling every 5 min');
+    expect(pollingDetail(60)).toBe('no FACTORY_PUBLIC_URL; polling every 1 min');
+    expect(pollingDetail(45)).toBe('no FACTORY_PUBLIC_URL; polling every 45 s');
   });
 });
 

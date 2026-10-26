@@ -31,4 +31,10 @@ export function evaluateTrigger(
   return { accepted: true };
 }
 
+/** The Webhook check's detail when there is no public URL: how often the reconcile poll looks instead. */
+export function pollingDetail(seconds = 300): string {
+  const every = seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s`;
+  return `no FACTORY_PUBLIC_URL; polling every ${every}`;
+}
+
 export const isBotLogin = (login: string): boolean => login.endsWith('[bot]');

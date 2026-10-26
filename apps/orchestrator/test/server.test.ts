@@ -68,6 +68,12 @@ describe('env and flags', () => {
     expect(env.port).toBe(7300);
     expect(env.FACTORY_HOME.endsWith('.factory')).toBe(true);
   });
+  it('polls every 300 s by default; FACTORY_POLL_SECONDS sets it, down to 30', () => {
+    expect(loadEnv(base).FACTORY_POLL_SECONDS).toBe(300);
+    expect(loadEnv({ ...base, FACTORY_POLL_SECONDS: '60' }).FACTORY_POLL_SECONDS).toBe(60);
+    expect(() => loadEnv({ ...base, FACTORY_POLL_SECONDS: '10' })).toThrow(/FACTORY_POLL_SECONDS/);
+    expect(() => loadEnv({ ...base, FACTORY_POLL_SECONDS: 'soon' })).toThrow(/FACTORY_POLL_SECONDS/);
+  });
   it('names missing variables', () => {
     expect(() => loadEnv({})).toThrow(/DATABASE_URL/);
   });

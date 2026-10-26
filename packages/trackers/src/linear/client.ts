@@ -1,6 +1,6 @@
 // Section 7.1: Linear through thin GraphQL over HTTPS (Linear has no official CLI). Field names follow Linear's
 // public schema; the live contract test introspects it (docs/decisions/0007).
-import { isBotLogin } from '../intake';
+import { isBotLogin, pollingDetail } from '../intake';
 import { factoryLabels, mergeLabels } from '../labels';
 import type {
   ApplyResult,
@@ -61,6 +61,8 @@ export type LinearClientOptions = {
   webhookSecret: string | null;
   publicUrl: string | null;
   triggerLabel?: string;
+  /** FACTORY_POLL_SECONDS, named in the Webhook check when polling is the only pickup path. */
+  pollSeconds?: number;
   /** Factory state → workflow state name, from status_mapping.linear (the "States mapped" check). */
   statusMapping?: Record<string, string>;
 };
@@ -246,7 +248,7 @@ export class LinearClient implements TrackerClient {
         check: 'Webhook',
         ok: true,
         warning: true,
-        detail: 'no FACTORY_PUBLIC_URL; polling every 5 min',
+        detail: pollingDetail(this.opts.pollSeconds),
         fix: 'Expose FACTORY_PUBLIC_URL, or rely on polling',
       });
     } else {

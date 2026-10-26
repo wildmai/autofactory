@@ -1,4 +1,4 @@
-import { isBotLogin } from './intake';
+import { isBotLogin, pollingDetail } from './intake';
 import { mergeLabels } from './labels';
 import type {
   ApplyResult,
@@ -145,7 +145,7 @@ export class FakeTracker implements TrackerClient {
         check: 'Webhook',
         ok: true,
         warning: true,
-        detail: 'no FACTORY_PUBLIC_URL; polling every 5 min',
+        detail: pollingDetail(),
         fix: 'Expose FACTORY_PUBLIC_URL, or rely on polling',
       },
     ];

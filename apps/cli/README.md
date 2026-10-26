@@ -80,7 +80,8 @@ current folder or a `DATABASE_URL` meant for another app.
 | `FACTORY_HOME` | `~/.factory` |
 | `FACTORY_DATABASE_URL` | unset: built-in Postgres on port 7301 (`FACTORY_PG_PORT`) |
 | `FACTORY_BIND` | `127.0.0.1:7300` |
-| `FACTORY_PUBLIC_URL` | unset. Set it, with TLS in front, to receive webhooks from GitHub or Linear; without it the factory polls every 5 minutes |
+| `FACTORY_PUBLIC_URL` | unset. Set it, with TLS in front, to receive webhooks from GitHub or Linear; without it the factory polls every `FACTORY_POLL_SECONDS` |
+| `FACTORY_POLL_SECONDS` | `300`: how often each GitHub or Linear binding is checked for labelled issues and new comments; at least `30` |
 | `JEV_API_KEY` | unset: the supervisor agent makes the triage and acceptance judgments |
 | `LOG_LEVEL`, `FACTORY_LOG_FORMAT`, `FACTORY_LOG_FILE` | `info`, by terminal, `~/.factory/logs/factory.log` |
 | `FACTORY_NOTIFY_WEBHOOK`, `FACTORY_SMTP_URL`, `FACTORY_NOTIFY_EMAIL` | notifications on escalation and approval |

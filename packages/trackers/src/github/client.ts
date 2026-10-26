@@ -1,5 +1,5 @@
 import { execa } from 'execa';
-import { isBotLogin } from '../intake';
+import { isBotLogin, pollingDetail } from '../intake';
 import { factoryLabels, isFactoryLabel, mergeLabels } from '../labels';
 import { isFactoryComment } from '../render/markdown';
 import {
@@ -48,6 +48,8 @@ export type GithubClientOptions = {
   webhookSecret?: string | null;
   publicUrl?: string | null;
   triggerLabel?: string;
+  /** FACTORY_POLL_SECONDS, named in the Webhook check when polling is the only pickup path. */
+  pollSeconds?: number;
   pinnedGhVersion?: string | null;
   /** Bound by the Webhook check to wait for the ping delivery. */
   waitForPing?: (hookId: string, timeoutMs: number) => Promise<boolean>;
@@ -160,7 +162,7 @@ export class GithubClient implements TrackerClient {
       'Expose FACTORY_PUBLIC_URL, or rely on polling',
       async () => {
         if (!this.opts.publicUrl || !this.opts.webhookSecret)
-          throw new Error('no FACTORY_PUBLIC_URL; polling every 5 min');
+          throw new Error(pollingDetail(this.opts.pollSeconds));
         const url = `${this.opts.publicUrl.replace(/\/$/, '')}/webhooks/github`;
         const hooks = await this.ghJson<Array<{ id: number; config: { url?: string } }>>([
           'api',

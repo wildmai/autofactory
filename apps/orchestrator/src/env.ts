@@ -8,6 +8,8 @@ const EnvSchema = z.object({
   FACTORY_ADMIN_TOKEN: z.string().min(1),
   FACTORY_HOME: z.string().default(join(homedir(), '.factory')),
   FACTORY_PUBLIC_URL: z.string().url().optional(),
+  /** docs/decisions/0017: seconds between reconcile polls per binding; the only pickup path without webhooks. */
+  FACTORY_POLL_SECONDS: z.coerce.number().int().min(30).default(300),
   FACTORY_BIND: z.string().default('127.0.0.1:7300'),
   JEV_API_KEY: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),

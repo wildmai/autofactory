@@ -39,7 +39,7 @@ export type ActOutcome =
       action: ActAction;
       ruleId: string;
       reason: string;
-      decidedBy: 'rule' | 'supervisor';
+      decidedBy: 'rule' | 'supervisor' | 'human';
       questions?: string[];
       reworkNote?: string | null;
     }
@@ -193,5 +193,28 @@ export function applySupervisorDecision(
   return decide(d.action, 'R8', d.reason, {
     ...base,
     questions: d.question_for_human ? [d.question_for_human] : [],
+  });
+}
+
+/**
+ * Docs/decisions/0021: a person accepted an escalated task with `/factory approve`. The engine only allows that for
+ * a succeeded run with every required check ok; this re-checks it, since the Act job reads the ledger later.
+ */
+export function decideHumanApproval(i: ActInput): ActOutcome {
+  if (i.run.status !== 'succeeded')
+    return decide(
+      'escalate',
+      'human_approve',
+      `Cannot accept on approval: the last run did not succeed (${i.run.error ?? i.run.status}).`,
+    );
+  const failed = i.checks.filter((c) => !c.ok && c.required).map((c) => c.name);
+  if (failed.length)
+    return decide(
+      'escalate',
+      'human_approve',
+      `Cannot accept on approval: required check ${failed.join(', ')} failed.`,
+    );
+  return decide('accept', 'human_approve', 'Accepted by a person with `/factory approve`.', {
+    decidedBy: 'human',
   });
 }

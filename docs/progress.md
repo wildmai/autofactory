@@ -297,3 +297,10 @@ Fixes from the run:
 - After `/factory retry`, GH #48's frontend, tester and reviewer tasks were accepted, and the deployer task failed
   with `spawn docker ENOENT`: the plan used the container-only deployer on a host without Docker. Plans now only
   use roles that can run here, and the adapter names a missing runtime (0020).
+- On GH #60 a person answered an escalation with `/factory approve`, as the comment suggested. The item went
+  straight to `accepting`: the escalated frontend task's CSS was never merged, the tester and reviewer tasks never
+  ran, and the PR (merged as "every task passed") held only an earlier test-helper fix. On an escalated item,
+  approve now accepts the escalated task as a human decision (`human_approve`), merges it as usual and lets the plan
+  finish; it is refused, with the reason, when that task's run or a required check failed or when tasks are
+  unfinished. The approval comment counts how tasks were accepted, and the escalation comment says what each
+  reply does (0021).

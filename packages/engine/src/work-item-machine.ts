@@ -116,6 +116,7 @@ export type WorkItemEffect =
   | { type: 'runs.pause' }
   | { type: 'runs.kill' }
   | { type: 'tasks.retry_escalated' }
+  | { type: 'tasks.approve_escalated' }
   | { type: 'schedule' }
   | { type: 'status.sync' };
 
@@ -126,7 +127,15 @@ export type WorkItemContext = {
   duplicateAboveAuto?: boolean;
   /** A person already replied to the clarifying questions once (decision 0018: one round, then plan). */
   questionsAnswered?: boolean;
+  /** The current plan's tasks, for `escalated + command.approve` (docs/decisions/0021). */
+  approval?: ApprovalState;
 };
+
+/**
+ * Task keys of the current plan: escalated tasks a person may accept (latest run succeeded, required checks ok),
+ * escalated tasks they may not, and tasks that are neither accepted nor escalated.
+ */
+export type ApprovalState = { approvable: string[]; blocked: string[]; unfinished: string[] };
 
 export type WorkItemTransition = {
   next: WorkState;
@@ -423,7 +432,23 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
           ],
         };
       }
+      // Decision 0021: approve accepts the escalated tasks' work and lets the plan finish; it never integrates
+      // past a task that is not accepted.
       if (event.type === 'command.approve' && event.hasWriteAccess) {
+        const a = ctx.approval ?? { approvable: [], blocked: [], unfinished: [] };
+        if (a.blocked.length) return null;
+        if (a.approvable.length) {
+          return {
+            next: ctx.pausedFrom ?? 'in_progress',
+            pausedFrom: null,
+            effects: [
+              { type: 'attention.clear' },
+              { type: 'tasks.approve_escalated' },
+              { type: 'status.sync' },
+            ],
+          };
+        }
+        if (a.unfinished.length) return null;
         return {
           next: 'accepting',
           pausedFrom: null,

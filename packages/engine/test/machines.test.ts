@@ -207,10 +207,42 @@ describe('work item transitions (section 6.1)', () => {
       ['attention.clear', 'tasks.retry_escalated', 'schedule', 'status.sync'],
     ],
     [
-      'escalated + approve',
-      w('escalated', { pausedFrom: 'in_progress' }),
+      'escalated + approve, escalated task can be accepted → previous (0021)',
+      w('escalated', {
+        pausedFrom: 'in_progress',
+        approval: { approvable: ['be'], blocked: [], unfinished: ['qa'] },
+      }),
+      { type: 'command.approve', hasWriteAccess: true },
+      'in_progress',
+      ['attention.clear', 'tasks.approve_escalated', 'status.sync'],
+    ],
+    [
+      'escalated + approve, an escalated task failed → refused (0021)',
+      w('escalated', {
+        pausedFrom: 'in_progress',
+        approval: { approvable: ['be'], blocked: ['qa'], unfinished: [] },
+      }),
+      { type: 'command.approve', hasWriteAccess: true },
+      null,
+    ],
+    [
+      'escalated + approve, tasks unfinished and none escalated → refused (0021)',
+      w('escalated', {
+        pausedFrom: 'in_progress',
+        approval: { approvable: [], blocked: [], unfinished: ['qa'] },
+      }),
+      { type: 'command.approve', hasWriteAccess: true },
+      null,
+    ],
+    [
+      'escalated + approve, every task accepted → accepting',
+      w('escalated', {
+        pausedFrom: 'in_progress',
+        approval: { approvable: [], blocked: [], unfinished: [] },
+      }),
       { type: 'command.approve', hasWriteAccess: true },
       'accepting',
+      ['attention.clear', 'integrate', 'status.sync'],
     ],
     ['wrong event is ignored', w('received'), { type: 'plan.valid' }, null],
   ];
@@ -278,6 +310,13 @@ describe('task transitions (section 6.2)', () => {
     ['merge conflict → rework', t('deciding', 1), { type: 'merge.conflict', files: ['a'] }, 'ready'],
     ['merge conflict at max cycles', t('deciding', 3), { type: 'merge.conflict', files: ['a'] }, 'escalated'],
     ['escalated + retry', t('escalated'), { type: 'command.retry' }, 'ready'],
+    [
+      'escalated + approve → deciding (0021)',
+      t('escalated'),
+      { type: 'command.approve' },
+      'deciding',
+      ['act.decide'],
+    ],
     ['supersede an unfinished task', t('running'), { type: 'supersede' }, 'superseded', ['run.kill']],
     ['accepted is never superseded', t('accepted'), { type: 'supersede' }, null],
     ['cancel', t('ready'), { type: 'cancel' }, 'cancelled'],

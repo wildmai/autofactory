@@ -1,6 +1,6 @@
 import type { WorkReport } from '@factory/contracts';
 import { describe, expect, it } from 'vitest';
-import { type ActInput, decideAct } from '../src/act';
+import { type ActInput, decideAct, decideHumanApproval } from '../src/act';
 
 const report = (over: Partial<WorkReport> = {}): WorkReport => ({
   status: 'done',
@@ -179,5 +179,29 @@ describe('Act rules (section 6.3)', () => {
     expect(decideAct(base({ report: report({ status: 'blocked', open_questions: ['q1'] }) }))).toMatchObject({
       questions: ['q1'],
     });
+  });
+});
+
+describe('human approval of an escalated task (docs/decisions/0021)', () => {
+  it('accepts as a human decision, whatever the report and acceptance answers say', () => {
+    expect(
+      decideHumanApproval(
+        base({
+          report: report({ status: 'blocked', open_questions: ['q'] }),
+          acceptance: [{ id: 'AC1', p: 0.1 }],
+        }),
+      ),
+    ).toMatchObject({ kind: 'decision', action: 'accept', ruleId: 'human_approve', decidedBy: 'human' });
+  });
+
+  it('does not accept a failed required check or a failed run', () => {
+    expect(decideHumanApproval(failing())).toMatchObject({ action: 'escalate', ruleId: 'human_approve' });
+    expect(decideHumanApproval(base({ run: { status: 'failed', error: 'boom' } }))).toMatchObject({
+      action: 'escalate',
+      reason: expect.stringContaining('boom'),
+    });
+    expect(
+      decideHumanApproval(base({ checks: [{ name: 'lint', ok: false, required: false }] })),
+    ).toMatchObject({ action: 'accept' });
   });
 });

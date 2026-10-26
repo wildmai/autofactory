@@ -79,6 +79,64 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     expect(be[1]!.startedAt!.getTime()).toBeGreaterThanOrEqual(resetsAt * 1000);
   });
 
+  it('a person approves an escalated task: its work merges and the rest of the plan runs (0021)', async () => {
+    const { remote, projectId, bindingId } = await start([], {
+      turns: [
+        turns.plan(featurePlan()),
+        turns.task('be', greetFiles, { status: 'blocked', open_questions: ['Should greet trim the name?'] }),
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    });
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'escalated');
+    const { item } = await detail(projectId, issue.externalKey);
+    const res = await app!.request('POST', `/api/work-items/${item.id}/commands`, { command: 'approve' });
+    expect(res.status).toBe(200);
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
+
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.tasks.map((t) => [t.key, t.state])).toEqual([
+      ['be', 'accepted'],
+      ['qa', 'accepted'],
+      ['rv', 'accepted'],
+    ]);
+    expect(d.decisions.map((x) => [x.ruleId, x.action, x.decidedBy])).toEqual([
+      ['R4', 'escalate', 'rule'],
+      ['human_approve', 'accept', 'human'],
+      ['R5', 'accept', 'rule'],
+      ['R5', 'accept', 'rule'],
+    ]);
+    // The approved task's commits reached the integration branch, next to the later tasks' work.
+    expect(remoteFile(remote, 'factory/gh-1', 'src/greet.js')).toContain('Hello');
+    expect(remoteFile(remote, 'factory/gh-1', 'tests/greet-edge.test.js')).toContain('empty name');
+    await waitFor(
+      async () =>
+        app!.tracker
+          .commentsOn(issue.externalId)
+          .some((c) => c.body.includes('2 of 3 tasks passed') && c.body.includes('A person accepted `be`')),
+      { what: 'approval comment naming the human-accepted task' },
+    );
+  });
+
+  it('refuses /factory approve when the escalated task failed, and stays escalated (0021)', async () => {
+    const { projectId, bindingId } = await start([], {
+      turns: [
+        turns.plan(featurePlan()),
+        { when: { prompt_includes: '# Task be:' }, times: 2, is_error: true, exit_code: 1 },
+      ],
+    });
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'escalated');
+    const { item } = await detail(projectId, issue.externalKey);
+    const res = await app!.request('POST', `/api/work-items/${item.id}/commands`, { command: 'approve' });
+    expect(res.status).toBe(409);
+    expect((res.json as { error: string }).error).toContain('cannot be accepted (`be`)');
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.item.state).toBe('escalated');
+    expect(d.tasks.find((t) => t.key === 'be')?.state).toBe('escalated');
+  });
+
   it('accepts every task on cycle 1 and opens a ready PR', async () => {
     const { remote, projectId, bindingId } = await start([], {
       turns: [

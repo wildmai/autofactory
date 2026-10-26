@@ -176,7 +176,11 @@ export function renderEscalation(p: {
         ]
       : []),
     '',
-    'Reply with `/factory retry`, `/factory replan <note>`, `/factory approve` or `/factory stop`.',
+    'Reply with one of:',
+    '- `/factory retry`: run the escalated task again.',
+    '- `/factory replan <note>`: plan the rest of the work again, with your note.',
+    '- `/factory approve`: accept the escalated task as it is and let the plan finish. It is refused when the run or a required check failed.',
+    '- `/factory stop`: stop work on this issue.',
   ].join('\n');
 }
 

@@ -37,6 +37,7 @@ export type TaskEvent =
   | { type: 'act'; action: ActAction; reason: string }
   | { type: 'merge.conflict'; files: string[] }
   | { type: 'command.retry' }
+  | { type: 'command.approve' }
   | { type: 'cancel' }
   | { type: 'supersede' };
 
@@ -171,9 +172,11 @@ export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransiti
       }
       return null;
     case 'escalated':
-      return event.type === 'command.retry'
-        ? { next: 'ready', clearSession: true, effects: [{ type: 'schedule' }] }
-        : null;
+      if (event.type === 'command.retry')
+        return { next: 'ready', clearSession: true, effects: [{ type: 'schedule' }] };
+      // Decision 0021: the Act job reads this transition from the ledger and accepts as a human decision.
+      if (event.type === 'command.approve') return { next: 'deciding', effects: [{ type: 'act.decide' }] };
+      return null;
     default:
       return null;
   }

@@ -140,6 +140,14 @@ export class FactorySink implements EffectSink {
           for (const t of esc) await this.ctx.engine.task(t.id, { type: 'command.retry' }, { tx });
           break;
         }
+        case 'tasks.approve_escalated': {
+          const esc = await tx.db
+            .select({ id: tasks.id })
+            .from(tasks)
+            .where(and(eq(tasks.workItemId, item.id), eq(tasks.state, 'escalated')));
+          for (const t of esc) await this.ctx.engine.task(t.id, { type: 'command.approve' }, { tx });
+          break;
+        }
         case 'schedule':
           await this.send(tx, 'tick', {}, 'tick');
           break;
@@ -278,6 +286,7 @@ export class FactorySink implements EffectSink {
           select count(*)::int as n from outbox where op = 'pr.upsert'
             and payload->'link'->>'entityType' = 'pr' and payload->'link'->>'entityId' = ${item.id}`);
         const hasPr = (pr.rows[0]?.n ?? 0) > 0;
+        const summary = await this.acceptanceSummary(tx, item);
         return this.comment(
           tx,
           item,
@@ -286,8 +295,8 @@ export class FactorySink implements EffectSink {
             externalKey: item.externalKey,
             prUrl: hasPr ? linkText('pr', item.id) : null,
             summary: hasPr
-              ? 'Every task passed its checks and acceptance review.'
-              : `Every task passed its checks and acceptance review. The work is on branch \`${integrationBranch(item.externalKey)}\`.`,
+              ? summary
+              : `${summary} The work is on branch \`${integrationBranch(item.externalKey)}\`.`,
           }),
         );
       }
@@ -321,6 +330,31 @@ export class FactorySink implements EffectSink {
         );
       }
     }
+  }
+
+  /** How the active plan's tasks were accepted, from the ledger (docs/decisions/0021), not assumed. */
+  private async acceptanceSummary(tx: TxContext, item: WorkItemRow): Promise<string> {
+    const res = await tx.db.execute<{ key: string; state: string; human: boolean }>(sql`
+      select t.key, t.state, exists (
+        select 1 from decisions d join tasks o on o.id = d.task_id
+        where o.work_item_id = t.work_item_id and o.key = t.key and d.action = 'accept' and d.decided_by = 'human'
+      ) as human
+      from tasks t join plans p on p.id = t.plan_id and p.active
+      where t.work_item_id = ${item.id}
+      order by t.created_at, t.key`);
+    const rows = res.rows;
+    const code = (keys: string[]) => keys.map((k) => `\`${k}\``).join(', ');
+    const human = rows.filter((r) => r.state === 'accepted' && r.human).map((r) => r.key);
+    const open = rows.filter((r) => r.state !== 'accepted').map((r) => r.key);
+    const reviewed = rows.length - human.length - open.length;
+    const parts = [
+      human.length || open.length
+        ? `${reviewed} of ${rows.length} tasks passed their checks and acceptance review.`
+        : 'Every task passed its checks and acceptance review.',
+    ];
+    if (human.length) parts.push(`A person accepted ${code(human)} with \`/factory approve\`.`);
+    if (open.length) parts.push(`Not accepted: ${code(open)}.`);
+    return parts.join(' ');
   }
 
   private async syncStatus(tx: TxContext, item: WorkItemRow): Promise<void> {

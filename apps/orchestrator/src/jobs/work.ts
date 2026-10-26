@@ -23,6 +23,7 @@ import {
   type WorkItemRow,
   compileWorkerPrompt,
   decideAct,
+  decideHumanApproval,
 } from '@factory/engine';
 import { type HarnessEvent, type HarnessKind, throttleEvents } from '@factory/harness';
 import { getRoleVersion, loadSkills, parseRoleSpec, resolveRole, thresholdsFor } from '@factory/registry';
@@ -376,7 +377,8 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     sameFailureStreak: task.sameFailureStreak,
   };
 
-  let outcome = decideAct(input);
+  const approvedBy = await humanApproval(ctx.db, task, item);
+  let outcome = approvedBy === null ? decideAct(input) : decideHumanApproval(input);
   let judgmentId: string | null = acceptance.find((a) => a.judgmentId)?.judgmentId ?? null;
   let decisionRunId: string | null = run?.id ?? null;
   if (outcome.kind === 'need' && outcome.need === 'failure_class') {
@@ -465,6 +467,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     judgmentId,
     runId: decisionRunId,
     decidedBy: outcome.decidedBy,
+    actor: approvedBy || null,
   });
   await appendEvent(ctx.db, {
     projectId: project.id,
@@ -475,6 +478,23 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   });
   await ctx.engine.task(task.id, { type: 'act', action: outcome.action, reason });
   ctx.notify();
+}
+
+/**
+ * Docs/decisions/0021: the task is deciding because a person ran `/factory approve` on its escalation (its latest
+ * ledger transition is escalated → deciding by command.approve). Returns who approved, '' when unknown, or null.
+ */
+async function humanApproval(db: Db, task: TaskRow, item: WorkItemRow): Promise<string | null> {
+  const last = await db.execute<{ event: string | null; actor: string | null }>(sql`
+    select e.data->>'event' as event, (
+      select w.data->>'actor' from events w
+      where w.work_item_id = ${item.id} and w.type = 'work_item.state' and w.data->>'event' = 'command.approve'
+      order by w.created_at desc, w.id desc limit 1
+    ) as actor
+    from events e where e.task_id = ${task.id} and e.type = 'task.state'
+    order by e.created_at desc, e.id desc limit 1`);
+  const row = last.rows[0];
+  return row?.event === 'command.approve' ? (row.actor ?? '') : null;
 }
 
 function reviewAsReport(r: Review | null): WorkReport | null {

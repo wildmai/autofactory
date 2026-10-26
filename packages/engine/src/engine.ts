@@ -18,6 +18,7 @@ import {
   transitionTask,
 } from './task-machine';
 import {
+  type ApprovalState,
   type WorkItemEffect,
   type WorkItemEvent,
   type WorkItemTransition,
@@ -45,6 +46,34 @@ export interface EffectSink {
       transition: TaskTransition;
     },
   ): Promise<void>;
+}
+
+/**
+ * What `/factory approve` on an escalated item would accept (docs/decisions/0021), from the active plan. An
+ * escalated task is approvable when its latest run succeeded and no required check of that attempt failed.
+ */
+export async function approvalState(tx: Pick<TxContext, 'db'>, workItemId: string): Promise<ApprovalState> {
+  const res = await tx.db.execute<{ key: string; state: string; approvable: boolean }>(sql`
+    select t.key, t.state,
+      coalesce(r.status = 'succeeded', false) and not exists (
+        select 1 from checks c
+        where c.task_id = t.id and c.cycle = t.cycle and not c.ok
+          and c.created_at >= coalesce(r.started_at, 'epoch'::timestamptz)
+          and coalesce(c.detail->>'required', 'true') <> 'false'
+      ) as approvable
+    from tasks t
+    join plans p on p.id = t.plan_id and p.active
+    left join lateral (
+      select status, started_at from runs where task_id = t.id order by created_at desc limit 1
+    ) r on true
+    where t.work_item_id = ${workItemId}
+    order by t.created_at, t.key`);
+  const out: ApprovalState = { approvable: [], blocked: [], unfinished: [] };
+  for (const r of res.rows) {
+    if (r.state === 'escalated') (r.approvable ? out.approvable : out.blocked).push(r.key);
+    else if (r.state !== 'accepted') out.unfinished.push(r.key);
+  }
+  return out;
 }
 
 export type EngineLogger = { info(obj: object, msg: string): void; debug(obj: object, msg: string): void };
@@ -91,12 +120,15 @@ export class Engine {
               select count(*)::int as n from events where work_item_id = ${id} and type = 'work_item.state'
                 and data->>'from' = 'needs_info' and data->>'event' = 'comment.added'`)
           : null;
+      const approval =
+        event.type === 'command.approve' && from === 'escalated' ? await approvalState(tx, id) : undefined;
       const t: WorkItemTransition | null = transitionWorkItem(
         {
           state: from,
           pausedFrom: item.pausedFrom as WorkState | null,
           duplicateAboveAuto: opts.duplicateAboveAuto,
           questionsAnswered: (answered?.rows[0]?.n ?? 0) > 0,
+          approval,
         },
         event,
       );

@@ -1,6 +1,6 @@
 // Section 7.5: commands from tracker comments and the console, stored in `commands` and applied through the engine.
 import { type TxContext, appendEvent, commands, eq, newId, withTx, workItems } from '@factory/db';
-import type { WorkItemEvent, WorkItemRow } from '@factory/engine';
+import { type WorkItemEvent, type WorkItemRow, approvalState } from '@factory/engine';
 import {
   type ParsedCommand,
   type Provider,
@@ -133,9 +133,19 @@ async function dispatch(
       .select({ state: workItems.state })
       .from(workItems)
       .where(eq(workItems.id, item.id));
+    if (c.command === 'approve' && now?.state === 'escalated')
+      return approveRefusal(await approvalState(tx, item.id));
     return `\`${c.command}\` does not apply while the item is ${now?.state ?? 'unknown'}`;
   }
   return null;
+}
+
+/** Why `/factory approve` cannot accept an escalated item (docs/decisions/0021). */
+function approveRefusal(a: { blocked: string[]; unfinished: string[] }): string {
+  const list = (keys: string[]) => keys.map((k) => `\`${k}\``).join(', ');
+  if (a.blocked.length)
+    return `a failed run or required check cannot be accepted (${list(a.blocked)}). Use \`/factory retry\` or \`/factory replan <note>\``;
+  return `there is nothing to accept yet (not finished: ${list(a.unfinished)}). Use \`/factory retry\` to continue or \`/factory replan <note>\``;
 }
 
 /**

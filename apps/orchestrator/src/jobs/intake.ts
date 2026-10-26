@@ -8,6 +8,7 @@ import {
   eq,
   inboundEvents,
   newId,
+  outbox,
   plans,
   roleVersions,
   roles,
@@ -617,11 +618,19 @@ async function planErrors(
 
 /**
  * needs_info (section 6.1): a read-only analyst `clarify` run turns the issue into at most five questions,
- * posted as one comment. A human reply moves the item back to triage.
+ * posted as one comment. A human reply moves the item back to triage. The job is not retried by the queue and
+ * is re-sent on restart, so it runs once per needs_info entry and posts a generic question when the run fails:
+ * the "Questions follow" comment is never left without questions.
  */
 export async function analystJob(ctx: AppContext, data: { workItemId: string }): Promise<void> {
   const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
   if (!item || item.state !== 'needs_info') return;
+  const idempotencyKey = `${item.id}:comment:clarify:${item.updatedAt.getTime()}`;
+  const posted = await ctx.db
+    .select({ id: outbox.id })
+    .from(outbox)
+    .where(eq(outbox.idempotencyKey, idempotencyKey));
+  if (posted.length) return;
   const { project } = await loadProject(ctx.db, item.projectId);
   const prompt = capBriefing([
     { name: 'header', full: `# Analyst briefing\n\nMode: clarify\nWork item: ${item.externalKey}` },
@@ -637,16 +646,23 @@ export async function analystJob(ctx: AppContext, data: { workItemId: string }):
     },
     await issueSection(ctx, project, item),
   ]);
-  const r = await runRole(ctx, {
-    project,
-    item,
-    roleId: 'analyst',
-    kind: 'worker',
-    schema: getSchema('work_report'),
-    prompt,
-    label: 'clarify',
-  });
-  const report = r.output as WorkReport | null;
+  let report: WorkReport | null = null;
+  try {
+    const r = await runRole(ctx, {
+      project,
+      item,
+      roleId: 'analyst',
+      kind: 'worker',
+      schema: getSchema('work_report'),
+      prompt,
+      label: 'clarify',
+    });
+    // Stopped with the orchestrator (or the item): post nothing, so recover() runs it again on the next start.
+    if (r.error === 'cancelled') return;
+    report = r.output as WorkReport | null;
+  } catch (err) {
+    ctx.logger.warn({ err, work_item: item.id }, 'clarify run failed; posting the generic question');
+  }
   const questions = (report?.open_questions ?? []).slice(0, 5);
   const body = [
     marker('status', { item: item.externalKey, step: 'clarify' }),
@@ -662,7 +678,7 @@ export async function analystJob(ctx: AppContext, data: { workItemId: string }):
     projectId: project.id,
     provider: item.provider as Provider,
     op: { op: 'comment.upsert', issue: item.externalId, body },
-    idempotencyKey: `${item.id}:comment:clarify:${item.updatedAt.getTime()}`,
+    idempotencyKey,
   });
   ctx.notify();
 }

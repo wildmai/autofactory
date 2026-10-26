@@ -504,7 +504,11 @@ describe('Section 2 scenarios (fake)', () => {
     );
     expect(scheduled.title).toMatch(/^Nightly dependency check · /);
 
-    // Internal work: the Monday calibration report is a factory:internal issue.
+    // Internal work: the Monday calibration report is a factory:internal issue. It reports settled judgments
+    // only, so the item is approved first: its triage judgment then has an outcome.
+    const { item } = await full(s, issue.externalKey);
+    await s.app.request('POST', `/api/work-items/${item.id}/commands`, { command: 'approve' });
+    await s.reach(issue.externalKey, 'done');
     await maintenanceJob(
       s.app.ctx,
       { job: 'calibration', projectId: s.projectId, runAt: '2026-10-26T04:00:00Z' },

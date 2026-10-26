@@ -279,3 +279,13 @@ Fixes from the run:
   rejected; it now says what follows.
 - The Monday 04:00 calibration job opened an internal issue (GH #40) that said only "No judgments settled this
   week"; an empty report is no longer filed.
+- An item left in needs_info without questions (GH #37 on another host showed "Questions follow" and nothing
+  after it). The clarify job is not retried by the queue, `recover()` did not cover needs_info, and a run
+  cancelled by Ctrl+C was read as "no questions" and queued the generic one. Now the job runs once per needs_info
+  entry (it skips when its comment is already queued), posts the generic question only when the run itself
+  fails, posts nothing when the run is cancelled, and `recover()` sends it again on start. Reproduced live by
+  stopping the factory 6 s into the clarify run of GH #47 (generic question after restart) and checked with the
+  rebuilt tarball on GH #48 (the five real questions 20 s after restart). Tests in `recover.test.ts`.
+
+Open: an owner who answers the questions with "you decide" (GH #37) is triaged at readiness 2 again and asked
+again; needs_info has no exit but another reply.

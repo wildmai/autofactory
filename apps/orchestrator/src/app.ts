@@ -430,8 +430,8 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
 
 /**
  * Section 6.4: on boot, runs still marked running with no live process become failed with error
- * orchestrator_restart (handled by R2), and jobs for in-flight states are re-enqueued (duplicates are
- * dropped by their singleton keys).
+ * orchestrator_restart (handled by R2), and jobs for in-flight states, needs_info's clarify run included, are
+ * re-enqueued (duplicates are dropped by their singleton keys).
  */
 export async function recover(ctx: AppContext): Promise<void> {
   const stale = await ctx.db
@@ -466,10 +466,13 @@ export async function recover(ctx: AppContext): Promise<void> {
   const items = await ctx.db
     .select()
     .from(workItems)
-    .where(inArray(workItems.state, ['triaging', 'planning', 'replanning', 'accepting']));
+    .where(inArray(workItems.state, ['triaging', 'needs_info', 'planning', 'replanning', 'accepting']));
   for (const w of items) {
     const stamp = w.updatedAt.getTime();
-    if (w.state === 'triaging')
+    // The clarify job skips items whose questions were already queued, so this only reruns an interrupted one.
+    if (w.state === 'needs_info')
+      await ctx.queue.send('analyst', { workItemId: w.id }, { singletonKey: `analyst:${w.id}:${stamp}` });
+    else if (w.state === 'triaging')
       await ctx.queue.send(
         'judge',
         { workItemId: w.id, checkpoint: 'intake.triage' },

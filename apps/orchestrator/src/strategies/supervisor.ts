@@ -82,6 +82,18 @@ async function roleCatalog(ctx: AppContext): Promise<string> {
   return `## Roles you can assign\n\n${lines.join('\n')}`;
 }
 
+/**
+ * Decision 0018: after one answered round of questions a low-readiness item is planned anyway. The answers are in
+ * the issue comments; whatever they leave open (or hand back, as in "you decide") is decided here.
+ */
+export const OPEN_POINTS = [
+  'The clarifying questions were asked and answered once; what is still open is for the factory to decide.',
+  'Decide each open point with common best practice for this repository (its existing structure, style and',
+  'tests) and the goal stated in the issue and comments. Do not ask again. Name every such decision in the plan',
+  'summary as an assumption, so a person can correct it with `/factory replan <note>`, and pass the decisions',
+  'to the first task (the analyst spec task when the playbook asks for one).',
+].join('\n');
+
 export function createAgentSupervisor(ctx: AppContext): Supervisor {
   async function plan(
     project: ProjectRow,
@@ -100,7 +112,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       },
       {
         name: 'triage',
-        full: `## Triage\n\n${triage ? `kind ${triage.kind}, readiness ${triage.readiness} of 5, size ${triage.size ?? '?'}, high risk ${triage.highRisk ? 'yes' : 'no'}, areas ${triage.areas.join(', ') || 'none'}` : '(none)'}`,
+        full: `## Triage\n\n${triage ? `kind ${triage.kind}, readiness ${triage.readiness} of 5, size ${triage.size ?? '?'}, high risk ${triage.highRisk ? 'yes' : 'no'}, areas ${triage.areas.join(', ') || 'none'}` : '(none)'}${triage && triage.readiness <= 2 ? `\n\n${OPEN_POINTS}` : ''}`,
       },
       {
         name: 'playbook',

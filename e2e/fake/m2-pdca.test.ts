@@ -358,6 +358,67 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     await reach(projectId, issue.externalKey, 'cancelled');
   });
 
+  it('asks once: after a reply that leaves the choices open, it plans with best practice (0018)', async () => {
+    const vague = {
+      checkpoint: 'intake.triage',
+      times: 2,
+      answers: {
+        readiness: { score: 1, probabilities: [0.1, 0.8, 0.05, 0.03, 0.02] },
+        high_risk: { noul: 0.05 },
+      },
+    };
+    const specFirst = plan([
+      {
+        key: 'sp',
+        role: 'analyst',
+        title: 'Write the greeting spec',
+        depends_on: [],
+        allowed_paths: ['docs/**'],
+      },
+      {
+        key: 'be',
+        role: 'backend',
+        title: 'Implement greet()',
+        depends_on: ['sp'],
+        allowed_paths: ['src/**', 'tests/**'],
+      },
+      { key: 'qa', role: 'tester', title: 'Test greet()', depends_on: ['be'], allowed_paths: ['tests/**'] },
+      {
+        key: 'rv',
+        role: 'reviewer',
+        title: 'Review the change',
+        depends_on: ['be', 'qa'],
+        allowed_paths: [],
+      },
+    ]);
+    const { projectId, bindingId } = await start([vague], {
+      turns: [
+        {
+          when: { prompt_includes: 'Mode: clarify' },
+          report: report({
+            summary: 'The output format is not stated.',
+            files_changed: [],
+            acceptance: [],
+            open_questions: ['What should greet() return?'],
+          }),
+        },
+        // Only a briefing that hands the open points to the planner matches.
+        { when: { prompt_includes: 'Do not ask again' }, report: specFirst },
+      ],
+    });
+    const issue = await openIssue(bindingId, 'Greeting');
+    await reach(projectId, issue.externalKey, 'needs_info');
+    app!.tracker.comment(issue.externalId, 'You decide; use best practice.', 'alice');
+    await app!.request('POST', `/api/bindings/${bindingId}/reconcile`);
+    await reach(projectId, issue.externalKey, 'in_progress');
+    const d = await detail(projectId, issue.externalKey);
+    const clarify = app!.tracker.commentsOn(issue.externalId).filter((c) => c.body.includes('step=clarify'));
+    expect(clarify).toHaveLength(1);
+    expect(jev!.requests.filter((r) => r.checkpoint === 'intake.triage').length).toBe(2);
+    await app!.request('POST', `/api/work-items/${d.item.id}/commands`, { command: 'stop' });
+    await reach(projectId, issue.externalKey, 'cancelled');
+  });
+
   it('escalates when a run pushes spend past the budget (R1)', async () => {
     const { projectId, bindingId } = await start(
       [],

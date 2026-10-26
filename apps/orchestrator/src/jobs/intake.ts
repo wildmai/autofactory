@@ -672,7 +672,8 @@ export async function analystJob(ctx: AppContext, data: { workItemId: string }):
       ? questions.map((q, i) => `${i + 1}. ${q}`)
       : ['Please describe the expected behavior and how to tell it works.']),
     '',
-    'Reply on this issue and the factory will triage it again.',
+    'Reply on this issue and the factory will triage it again. It asks only once: whatever your reply leaves open,',
+    'or leaves to the factory ("you decide"), it decides with best practice and lists as assumptions in the plan.',
   ].join('\n');
   await enqueueOutbox(ctx.db, {
     projectId: project.id,

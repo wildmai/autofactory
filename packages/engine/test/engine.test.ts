@@ -90,6 +90,22 @@ describe('Engine', () => {
     expect(calls).toEqual([{ kind: 'wi', effects: ['judge', 'comment', 'status.sync'] }]);
   });
 
+  it('asks clarifying questions once: after a reply, low readiness goes to planning (0018)', async () => {
+    const { wiId } = await seed();
+    const routed = {
+      type: 'triage.routed',
+      route: 'auto',
+      kind: 'feature',
+      readiness: 2,
+      duplicateOf: null,
+      reason: 'vague',
+    } as const;
+    await engine.workItem(wiId, { type: 'intake.accepted' });
+    expect(await engine.workItem(wiId, routed)).toMatchObject({ to: 'needs_info' });
+    await engine.workItem(wiId, { type: 'comment.added', authorIsBot: false });
+    expect(await engine.workItem(wiId, routed)).toMatchObject({ from: 'triaging', to: 'planning' });
+  });
+
   it('ignores events that do not apply, without writing anything', async () => {
     const { wiId } = await seed();
     expect(await engine.workItem(wiId, { type: 'pr.ready' })).toBeNull();

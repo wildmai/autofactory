@@ -124,6 +124,8 @@ export type WorkItemContext = {
   pausedFrom: WorkState | null;
   /** p >= auto threshold for the duplicate question (intake.triage). */
   duplicateAboveAuto?: boolean;
+  /** A person already replied to the clarifying questions once (decision 0018: one round, then plan). */
+  questionsAnswered?: boolean;
 };
 
 export type WorkItemTransition = {
@@ -220,7 +222,7 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
           effects: [comment('rejected', reason), { type: 'status.sync' }],
         };
       }
-      if (event.readiness <= 2) {
+      if (event.readiness <= 2 && !ctx.questionsAnswered) {
         return {
           next: 'needs_info',
           kind: event.kind,
@@ -232,7 +234,8 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
           ],
         };
       }
-      if (BUILDABLE_KINDS.has(event.kind) && event.readiness >= 3) {
+      // After one answered round the planner decides what is still open with best practice (0018).
+      if (BUILDABLE_KINDS.has(event.kind) && (event.readiness >= 3 || ctx.questionsAnswered)) {
         return {
           next: 'planning',
           kind: event.kind,

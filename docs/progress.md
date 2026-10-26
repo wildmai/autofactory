@@ -287,5 +287,7 @@ Fixes from the run:
   stopping the factory 6 s into the clarify run of GH #47 (generic question after restart) and checked with the
   rebuilt tarball on GH #48 (the five real questions 20 s after restart). Tests in `recover.test.ts`.
 
-Open: an owner who answers the questions with "you decide" (GH #37) is triaged at readiness 2 again and asked
-again; needs_info has no exit but another reply.
+- An owner who answered the questions with "you decide" (GH #37) was triaged at readiness 2 again and asked five
+  more questions; needs_info had no exit but another reply. The factory now asks once: after a reply, low
+  readiness goes to planning, and the supervisor decides the open points with best practice and lists them as
+  assumptions (0018).

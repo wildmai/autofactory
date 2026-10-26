@@ -85,11 +85,18 @@ export class Engine {
       const [item] = await tx.db.select().from(workItems).where(eq(workItems.id, id)).for('update');
       if (!item) throw new Error(`work item ${id} not found`);
       const from = item.state as WorkState;
+      const answered =
+        event.type === 'triage.routed'
+          ? await tx.db.execute<{ n: number }>(sql`
+              select count(*)::int as n from events where work_item_id = ${id} and type = 'work_item.state'
+                and data->>'from' = 'needs_info' and data->>'event' = 'comment.added'`)
+          : null;
       const t: WorkItemTransition | null = transitionWorkItem(
         {
           state: from,
           pausedFrom: item.pausedFrom as WorkState | null,
           duplicateAboveAuto: opts.duplicateAboveAuto,
+          questionsAnswered: (answered?.rows[0]?.n ?? 0) > 0,
         },
         event,
       );

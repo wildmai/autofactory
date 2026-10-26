@@ -125,38 +125,46 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   const workspaceCache = new Map<string, WorkspaceManager>();
 
   const forBinding = async (binding: BindingRow): Promise<TrackerClient> => {
-    const cached = trackerCache.get(binding.id);
+    if (o.trackerFactory) {
+      const cached = trackerCache.get(binding.id);
+      if (cached) return cached;
+      const client = await o.trackerFactory(binding);
+      trackerCache.set(binding.id, client);
+      return client;
+    }
+    // Keyed by the project's last settings change too, so a new trigger label or status mapping takes effect.
+    const [p] = await database.db.select().from(projects).where(eq(projects.id, binding.projectId));
+    const config = p ? configOf(p) : null;
+    const key = `${binding.id}:${binding.secretId}:${p?.updatedAt.getTime() ?? 0}`;
+    const cached = trackerCache.get(key);
     if (cached) return cached;
+    const token = binding.secretId ? await secrets.getById(binding.secretId) : null;
+    if (!token) throw new Error(`binding ${binding.id} has no token`);
+    const webhookSecret = binding.webhookSecretId ? await secrets.getById(binding.webhookSecretId) : null;
     let client: TrackerClient;
-    if (o.trackerFactory) client = await o.trackerFactory(binding);
-    else if (binding.provider === 'github') {
-      const token = binding.secretId ? await secrets.getById(binding.secretId) : null;
-      if (!token) throw new Error(`binding ${binding.id} has no token`);
-      const ref = binding.externalRef as { owner: string; repo: string; projectNumber?: number | null };
+    if (binding.provider === 'github') {
       client = new GithubClient({
-        ref,
+        ref: binding.externalRef as { owner: string; repo: string; projectNumber?: number | null },
         gh: ghExec(token),
-        webhookSecret: binding.webhookSecretId ? await secrets.getById(binding.webhookSecretId) : null,
+        webhookSecret,
         publicUrl: env.FACTORY_PUBLIC_URL ?? null,
         pollSeconds: env.FACTORY_POLL_SECONDS,
+        triggerLabel: config?.triggers.label,
         waitForPing: (hookId, ms) => waitForEvent(database, 'webhook.ping', (d) => d.hook_id === hookId, ms),
       });
     } else {
-      const token = binding.secretId ? await secrets.getById(binding.secretId) : null;
-      if (!token) throw new Error(`binding ${binding.id} has no token`);
-      const [p] = await database.db.select().from(projects).where(eq(projects.id, binding.projectId));
-      const config = p ? configOf(p) : null;
       client = new LinearClient({
         ref: binding.externalRef as LinearRef,
         gql: linearTransport(token),
-        webhookSecret: binding.webhookSecretId ? await secrets.getById(binding.webhookSecretId) : null,
+        webhookSecret,
         publicUrl: env.FACTORY_PUBLIC_URL ?? null,
         pollSeconds: env.FACTORY_POLL_SECONDS,
         triggerLabel: config?.triggers.label,
         statusMapping: config?.status_mapping.linear as Record<string, string> | undefined,
       });
     }
-    trackerCache.set(binding.id, client);
+    for (const k of trackerCache.keys()) if (k.startsWith(`${binding.id}:`)) trackerCache.delete(k);
+    trackerCache.set(key, client);
     return client;
   };
 

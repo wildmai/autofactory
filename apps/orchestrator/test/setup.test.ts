@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 // docs/decisions/0016: project import from a file, /api/system and the Logs API.
 import { events, bindings, eq } from '@factory/db';
 import { pino } from 'pino';
@@ -61,6 +64,27 @@ describe('importProject', () => {
     expect(r.project.config).toMatchObject({ triggers: { label: 'ai' } });
     const imported = await app.ctx.db.select().from(events).where(eq(events.type, 'project.imported'));
     expect(imported.map((e) => (e.data as { action: string }).action)).toEqual(['created', 'updated']);
+  });
+
+  it('polls GitHub for the configured trigger label, and picks up a changed one', async () => {
+    // A stub gh on PATH records its arguments; the real GithubClient is built (no trackerFactory).
+    const bin = mkdtempSync(join(tmpdir(), 'factory-gh-'));
+    const log = join(bin, 'args.log');
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$*" >> ${log}\necho '[]'\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    const real = await createTestApp({ ...skeleton, reset: false, trackerFactory: undefined });
+    try {
+      const [b] = await real.ctx.db.select().from(bindings);
+      await (await real.ctx.trackers.forBinding(b!)).listIssuesUpdatedSince('');
+      expect(readFileSync(log, 'utf8')).toContain('--label ai');
+      await importProject(real.ctx, { text: yaml('ready'), source: 'f' });
+      await (await real.ctx.trackers.forBinding(b!)).listIssuesUpdatedSince('');
+      expect(readFileSync(log, 'utf8')).toContain('--label ready');
+    } finally {
+      process.env.PATH = path;
+      await real.stop();
+    }
   });
 
   it('rejects an invalid file without writing anything', async () => {

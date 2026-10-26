@@ -250,3 +250,13 @@ reconcile poll was the only pickup path and could not be changed.
 - The Webhook check detail and the `factory start` banner name the interval ("picked up within 5 min").
 - Documented in the CLI README, `.env.example` and new `factory.env` headers.
 - Decision: 0017.
+
+## GitHub client uses the configured trigger label
+
+Found while reproducing GH #31 with `npm install -g autofactory` and `triggers.label: factory-repro`: the GitHub
+client was built without `triggerLabel`, so the Labels check only created `factory` and the reconcile poll only
+listed `factory` issues; a project with any other label was never picked up. The client now gets the project's
+label, and the client cache is keyed by the project's `updated_at`, so a label or status-mapping change applies
+without a restart (Linear too). Regression test in `apps/orchestrator/test/setup.test.ts` (stub `gh` on PATH).
+The reinstalled tarball then picked up the test issue (GH #36) within one 30 s poll; Jev answered feature at
+0.65, the supervisor triage succeeded ($0.21, 4 turns) and planning started.

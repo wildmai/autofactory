@@ -34,6 +34,8 @@ export type RunRequest = {
   prompt: string;
   outputSchema: object;
   resumeSessionId?: string;
+  /** What the resumed session had cost before this run (its last run's usage.sessionCostUsd), docs/decisions/0030. */
+  resumeSessionCostUsd?: number;
   timeoutMs: number;
   maxTurns: number;
   env: Record<string, string>;
@@ -48,6 +50,8 @@ export type Usage = {
   outputTokens: number;
   costUsd: number;
   costSource: 'reported' | 'estimated';
+  /** Claude: the session's cost at the end of the run, earlier runs included (docs/decisions/0030). */
+  sessionCostUsd?: number;
 };
 
 export type RunResult = {

@@ -39,7 +39,7 @@ import {
   sandboxFor,
 } from '../context';
 import { latestRun } from '../effects';
-import { refreshSpent, spendToday } from '../spend';
+import { refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
 import { bisectCheck } from './bisect';
 import {
   type ItemFinding,
@@ -204,11 +204,20 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
   const merged = await diffStat(cwd, `origin/${config.project.default_branch}`);
   const roleRow = await currentRoleVersion(ctx.db, 'checker');
   if (!roleRow) throw new Error('role checker has no published version');
-  const role = resolveRole(roleRow, {
+  const resolved = resolveRole(roleRow, {
     skills: loadSkills(ctx.registry.configDir, ws.repoDir),
     mcp: ctx.registry.mcp,
     defaultModel: (h) => config.harnesses[h].model,
   });
+  // Docs/decisions/0030: no more than the work item and the day have left.
+  const maxCost = await runCostCap(ctx.db, {
+    roleCapUsd: resolved.budget.max_cost_usd,
+    workItemId: item.id,
+    projectId: project.id,
+    timeZone: config.project.timezone,
+    dailyUsd: config.budgets.daily_usd,
+  });
+  const role = { ...resolved, budget: { ...resolved.budget, max_cost_usd: maxCost } };
   const goals = new Map(
     ((plan?.body as { tasks?: Array<{ key: string; goal: string }> } | undefined)?.tasks ?? []).map((t) => [
       t.key,
@@ -297,6 +306,7 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
         prompt,
         outputSchema: getSchema(role.outputSchema),
         resumeSessionId,
+        resumeSessionCostUsd: await sessionCostBefore(ctx.db, resumeSessionId ?? null),
         timeoutMs: Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000,
         maxTurns: role.budget.max_turns,
         env: agentEnv(ctx),
@@ -323,6 +333,9 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
         output_tokens: result.usage.outputTokens,
         cost_usd: result.usage.costUsd,
         cost_source: result.usage.costSource,
+        ...(result.usage.sessionCostUsd !== undefined
+          ? { session_cost_usd: result.usage.sessionCostUsd }
+          : {}),
       },
       transcriptPath: result.transcriptPath,
       argv: result.argv,

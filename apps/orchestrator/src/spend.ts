@@ -28,3 +28,32 @@ export async function spendToday(db: DbOrTx, projectId: string, timeZone: string
                      and e.type in ('role.test_run', 'role.retro') and e.created_at >= (select t from midnight)), 0) as spent`);
   return Number(r.rows[0]?.spent ?? 0);
 }
+
+/**
+ * What a Claude session had cost before the next resume (docs/decisions/0030): its latest run's session_cost_usd, or,
+ * for runs recorded before 0030, its cost_usd, which was then the session's running total.
+ */
+export async function sessionCostBefore(db: DbOrTx, sessionId: string | null): Promise<number | undefined> {
+  if (!sessionId) return undefined;
+  const r = await db.execute<{ usd: string | null }>(sql`
+    select coalesce(usage->>'session_cost_usd', usage->>'cost_usd') as usd from runs
+    where session_id = ${sessionId} and usage is not null order by created_at desc limit 1`);
+  const usd = r.rows[0]?.usd;
+  return usd == null ? undefined : Number(usd);
+}
+
+/**
+ * The most one run may spend (docs/decisions/0030): the role's max_cost_usd (0 means no cap of its own), and never
+ * more than what is left of the work item's budget and of the day's cap. The CLI stops after the turn that crosses
+ * it, so a run ends close to the budget instead of a whole role cap past it.
+ */
+export async function runCostCap(
+  db: DbOrTx,
+  a: { roleCapUsd: number; workItemId: string; projectId: string; timeZone: string; dailyUsd: number },
+): Promise<number> {
+  const { spent, budget } = await refreshSpent(db, a.workItemId);
+  const today = await spendToday(db, a.projectId, a.timeZone);
+  const left = Math.min(budget - spent, a.dailyUsd - today);
+  const cap = a.roleCapUsd > 0 ? Math.min(a.roleCapUsd, left) : left;
+  return Math.max(0.01, Math.floor(cap * 100) / 100);
+}

@@ -18,6 +18,8 @@ export type FakeTurn = {
   sleep_ms?: number;
   is_error?: boolean;
   cost_usd?: number;
+  /** End like `--max-budget-usd` (error_max_budget_usd, empty usage); Claude only. */
+  max_budget_stop?: boolean;
   input_tokens?: number;
   output_tokens?: number;
   /** Print what Claude Code does when the account's usage limit is reached, then exit 1. */

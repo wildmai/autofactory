@@ -4,7 +4,8 @@
 // Turn: { when?: { prompt_includes?, resume?, role_includes? }, times?, events?: [{type:'text'|'tool', ...}],
 //         files?: {path: content}, report?: object, report_raw?: string, exit_code?, sleep_ms?, is_error?,
 //         cost_usd?, input_tokens?, output_tokens?, usage_limit?: { resets_at?: epoch seconds },
-//         permission_denials?: [{ tool_name, tool_input }] (claude only; tool calls the CLI refused) }
+//         permission_denials?: [{ tool_name, tool_input }] (claude only; tool calls the CLI refused),
+//         max_budget_stop? (claude only: ends like --max-budget-usd, error_max_budget_usd with an empty usage) }
 // usage_limit replays what Claude Code 2.1.310 prints when the account's usage limit is reached.
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -79,6 +80,22 @@ function writeFiles(cwd, files) {
   }
 }
 
+// Claude Code 2.1.311 restores a resumed session's cost: total_cost_usd and modelUsage cover the whole session,
+// while usage covers this invocation (docs/decisions/0030).
+function sessionTotals(path, sessionId, resumed, cost, usage) {
+  const statePath = `${path}.sessions.json`;
+  const all = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
+  const before = resumed ? (all[sessionId] ?? { costUSD: 0, inputTokens: 0, outputTokens: 0 }) : null;
+  const now = {
+    costUSD: (before?.costUSD ?? 0) + cost,
+    inputTokens: (before?.inputTokens ?? 0) + usage.input_tokens,
+    outputTokens: (before?.outputTokens ?? 0) + usage.output_tokens,
+  };
+  all[sessionId] = now;
+  writeFileSync(statePath, JSON.stringify(all));
+  return now;
+}
+
 const out = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -126,14 +143,19 @@ async function runClaude() {
   writeFiles(process.cwd(), turn.files);
   if (turn.sleep_ms) await sleep(turn.sleep_ms);
   const report = turn.report_raw !== undefined ? undefined : turn.report;
+  const usage = { input_tokens: turn.input_tokens ?? 1000, output_tokens: turn.output_tokens ?? 200 };
+  const session = sessionTotals(path, sessionId, Boolean(resume), turn.cost_usd ?? 0.01, usage);
+  // --max-budget-usd stops the run with an empty usage; only the session totals are left.
+  const budgetStop = Boolean(turn.max_budget_stop);
   const result = {
     type: 'result',
-    subtype: turn.is_error ? 'error_during_execution' : 'success',
-    is_error: Boolean(turn.is_error),
+    subtype: budgetStop ? 'error_max_budget_usd' : turn.is_error ? 'error_during_execution' : 'success',
+    is_error: Boolean(turn.is_error) || budgetStop,
     session_id: sessionId,
     num_turns: 1,
-    total_cost_usd: turn.cost_usd ?? 0.01,
-    usage: { input_tokens: turn.input_tokens ?? 1000, output_tokens: turn.output_tokens ?? 200 },
+    total_cost_usd: session.costUSD,
+    usage: budgetStop ? { input_tokens: 0, output_tokens: 0 } : usage,
+    modelUsage: { 'fake-model': session },
     result: turn.report_raw ?? JSON.stringify(report ?? null),
   };
   if (report !== undefined) result.structured_output = report;

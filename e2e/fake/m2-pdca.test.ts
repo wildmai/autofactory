@@ -722,11 +722,63 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     });
     expect(app!.tracker.commentsOn(issue.externalId).some((c) => c.body.includes('Budget'))).toBe(true);
 
+    // Docs/decisions/0030: the run may spend only what was left, and the escalation says how to go on.
+    const beRun = (d.runs as Array<{ id: string; roleId: string; argv: string[] }>).find(
+      (r) => r.roleId === 'backend',
+    )!;
+    const cap = Number(beRun.argv[beRun.argv.indexOf('--max-budget-usd') + 1]);
+    expect(cap).toBeGreaterThan(0);
+    expect(cap).toBeLessThanOrEqual(0.2);
+    expect(d.decisions.at(-1)!.reason).toContain('/factory budget');
+
+    // A retry with the budget spent would only escalate again, so it is refused with the way out.
+    const early = await app!.request('POST', `/api/work-items/${d.item.id}/commands`, { command: 'retry' });
+    expect(early.status).toBe(409);
+    expect((early.json as { error: string }).error).toContain('/factory budget');
+
     // Raising the budget from the console is recorded; it does not by itself restart work.
     const raised = await app!.request('POST', `/api/work-items/${d.item.id}/commands`, {
       command: 'budget',
       args: ['5'],
     });
     expect(raised.status).toBe(200);
+    expect((await detail(projectId, issue.externalKey)).item.state).toBe('escalated');
+
+    // Limits published for the role reach the pinned task's next run; its prompt and tools stay pinned.
+    type Role = { id: string; current: { version: number; spec: { budget: object }; prompt: string } };
+    const backend = ((await app!.request('GET', '/api/roles')).json as Role[]).find(
+      (r) => r.id === 'backend',
+    )!;
+    const draft = await app!.request('POST', '/api/roles/backend/versions', {
+      spec: {
+        ...backend.current.spec,
+        budget: { ...backend.current.spec.budget, max_turns: 7, max_cost_usd: 3 },
+      },
+      prompt: backend.current.prompt,
+      note: 'more budget',
+    });
+    const v = (draft.json as { version: number }).version;
+    expect((await app!.request('POST', `/api/roles/backend/versions/${v}/publish`)).status).toBe(200);
+
+    const retried = await app!.request('POST', `/api/work-items/${d.item.id}/commands`, { command: 'retry' });
+    expect(retried.status).toBe(200);
+    const again = await waitFor(
+      async () => {
+        const runs = (await detail(projectId, issue.externalKey)).runs as Array<{
+          id: string;
+          roleId: string;
+          roleVersion: number;
+          argv: string[];
+        }>;
+        return (
+          runs.find((r) => r.roleId === 'backend' && r.argv.includes('--max-turns') && r.id !== beRun.id) ??
+          null
+        );
+      },
+      { what: 'second backend run' },
+    );
+    expect(again.roleVersion).toBe(backend.current.version);
+    expect(again.argv[again.argv.indexOf('--max-turns') + 1]).toBe('7');
+    expect(Number(again.argv[again.argv.indexOf('--max-budget-usd') + 1])).toBe(3);
   });
 });

@@ -33,11 +33,17 @@ export type LineInfo = {
   usageLimit?: { resetsAt: string | null };
   /** Tool calls the CLI refused (docs/decisions/0023), as `Tool: input`. */
   permissionDenials?: string[];
+  /**
+   * Claude: the session's cost so far, and whether usage.costUsd is this invocation's alone (docs/decisions/0030).
+   * When it is not, a resumed turn's cost is this minus what the session had cost before.
+   */
+  sessionCost?: { usd: number; known: boolean };
 };
 
 export type TurnState = {
   sessionId: string | null;
   usage: Usage;
+  sessionCost: LineInfo['sessionCost'] | null;
   final: LineInfo['final'] | null;
   usageLimit: LineInfo['usageLimit'] | null;
 };
@@ -134,10 +140,22 @@ export abstract class CliAdapter implements HarnessAdapter {
       await this.materialize(req, paths, resolve);
       mkdirSync(dirname(paths.transcriptPath), { recursive: true });
 
-      let turn = await this.turn(req, paths, env, sessionId, deadline, onEvent, signal, argvLog, denials);
+      let turn = await this.turn(
+        req,
+        paths,
+        env,
+        sessionId,
+        deadline,
+        onEvent,
+        signal,
+        argvLog,
+        denials,
+        req.resumeSessionCostUsd,
+      );
       exitCode = turn.exitCode;
       sessionId = turn.state.sessionId ?? sessionId;
       addUsage(usage, turn.state.usage);
+      usage.sessionCostUsd = turn.state.sessionCost?.usd;
       if (turn.aborted) return fail('failed', 'cancelled');
       if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
 
@@ -170,9 +188,21 @@ export abstract class CliAdapter implements HarnessAdapter {
           kind: 'error',
           text: `output invalid, repair turn: ${errors.join('; ')}`,
         });
-        turn = await this.turn(req, paths, env, sessionId, deadline, onEvent, signal, argvLog, denials);
+        turn = await this.turn(
+          req,
+          paths,
+          env,
+          sessionId,
+          deadline,
+          onEvent,
+          signal,
+          argvLog,
+          denials,
+          usage.sessionCostUsd,
+        );
         exitCode = turn.exitCode;
         addUsage(usage, turn.state.usage);
+        usage.sessionCostUsd = turn.state.sessionCost?.usd ?? usage.sessionCostUsd;
         if (turn.aborted) return fail('failed', 'cancelled');
         if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
         output = this.readOutput(paths, turn.state);
@@ -222,6 +252,7 @@ export abstract class CliAdapter implements HarnessAdapter {
     signal: AbortSignal,
     argvLog: string[],
     denials: string[],
+    sessionBefore: number | undefined,
   ) {
     let env = childEnv;
     let bin = this.opts.bin;
@@ -245,6 +276,7 @@ export abstract class CliAdapter implements HarnessAdapter {
     const state: TurnState = {
       sessionId: null,
       usage: emptyUsage(this.costSource),
+      sessionCost: null,
       final: null,
       usageLimit: null,
     };
@@ -265,6 +297,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         }
         if (info.sessionId && !state.sessionId) state.sessionId = info.sessionId;
         if (info.usage) addUsage(state.usage, info.usage);
+        if (info.sessionCost) state.sessionCost = info.sessionCost;
         if (info.final) state.final = info.final;
         if (info.usageLimit)
           state.usageLimit = { resetsAt: info.usageLimit.resetsAt ?? state.usageLimit?.resetsAt ?? null };
@@ -272,6 +305,10 @@ export abstract class CliAdapter implements HarnessAdapter {
         for (const e of info.events) onEvent(e);
       },
     });
+    // Docs/decisions/0030: a resumed session that could not split its cost reported the whole session's.
+    const before = resumeSessionId ? sessionBefore : 0;
+    if (state.sessionCost && !state.sessionCost.known && before !== undefined)
+      state.usage.costUsd = Math.max(0, state.sessionCost.usd - before);
     return { ...res, state };
   }
 }

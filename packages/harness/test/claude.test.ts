@@ -147,6 +147,41 @@ describe('parseClaudeLine against a real 2.1.309 stream', () => {
   });
 });
 
+describe('parseClaudeLine on resumed sessions (2.1.311, docs/decisions/0030)', () => {
+  // r1 then r2..r6 resume one session; f5 and f7 are fresh. A resumed result reports the whole session's cost.
+  const results = JSON.parse(
+    readFileSync(join(__dirname, 'fixtures/claude-2.1.311-resume-results.json'), 'utf8'),
+  ) as Array<{ _name: string; total_cost_usd: number }>;
+  const byName = new Map(results.map((r) => [r._name, r]));
+  const cost = (name: string) => parseClaudeLine(JSON.stringify(byName.get(name))).usage!.costUsd!;
+  const total = (name: string) => byName.get(name)!.total_cost_usd;
+
+  it('takes the reported cost of a fresh session as it is', () => {
+    expect(cost('r1')).toBe(total('r1'));
+    expect(cost('f5')).toBe(total('f5'));
+    expect(cost('f7')).toBe(total('f7'));
+  });
+
+  it("counts only this invocation's share of a resumed session", () => {
+    for (const [now, before] of [
+      ['r2', 'r1'],
+      ['r3', 'r2'],
+      ['r4', 'r3'],
+      ['r5', 'r4'],
+      ['r6', 'r5'],
+    ] as const) {
+      const truth = total(now) - total(before);
+      expect(cost(now)).toBeLessThan(total(now));
+      expect(Math.abs(cost(now) - truth) / truth).toBeLessThan(0.02);
+    }
+  });
+
+  it('adds up to the session total over the whole session', () => {
+    const sum = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].reduce((s, n) => s + cost(n), 0);
+    expect(sum).toBeCloseTo(total('r6'), 4);
+  });
+});
+
 describe('parseClaudeLine on a usage limit', () => {
   const resetsAt = 1792993200; // 2026-10-26T05:40:00Z
   const info = { status: 'rejected', resetsAt, rateLimitType: 'five_hour' };
@@ -306,6 +341,41 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
       new AbortController().signal,
     );
     expect(r.sessionId).toBe('abc-session');
+  });
+
+  it("counts only a resumed run's own cost, not the session's earlier runs (0030)", async () => {
+    const sc = scenario({ turns: [{ report: validReport, cost_usd: 0.5 }] });
+    const run = (resumeSessionId?: string, resumeSessionCostUsd?: number) =>
+      adapter().run(
+        request(gitRepo(), { env: { FAKE_SCENARIO: sc }, resumeSessionId, resumeSessionCostUsd }),
+        () => {},
+        new AbortController().signal,
+      );
+    const first = await run();
+    expect(first.usage).toMatchObject({ costUsd: 0.5, sessionCostUsd: 0.5 });
+    const second = await run(first.sessionId!, first.usage.sessionCostUsd);
+    expect(second.usage).toMatchObject({ costUsd: 0.5, sessionCostUsd: 1 });
+  });
+
+  it('subtracts the earlier session cost when --max-budget-usd stops a resumed run (0030)', async () => {
+    const sc = scenario({
+      turns: [
+        { when: { resume: false }, report: validReport, cost_usd: 1.4 },
+        { when: { resume: true }, max_budget_stop: true, cost_usd: 1.6 },
+      ],
+    });
+    const run = (resumeSessionId?: string, resumeSessionCostUsd?: number) =>
+      adapter().run(
+        request(gitRepo(), { env: { FAKE_SCENARIO: sc }, resumeSessionId, resumeSessionCostUsd }),
+        () => {},
+        new AbortController().signal,
+      );
+    const first = await run();
+    const stopped = await run(first.sessionId!, first.usage.sessionCostUsd);
+    expect(stopped.status).toBe('failed');
+    expect(stopped.error).toContain('error_max_budget_usd');
+    expect(stopped.usage.costUsd).toBeCloseTo(1.6);
+    expect(stopped.usage.sessionCostUsd).toBeCloseTo(3);
   });
 
   it('deletes the per-run MCP config after the run', async () => {

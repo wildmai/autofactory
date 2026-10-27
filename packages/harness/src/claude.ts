@@ -124,6 +124,56 @@ function toolSummary(block: ContentBlock): string {
   return `${block.name ?? 'tool'}${detail ? `: ${String(detail).slice(0, 200)}` : ''}`;
 }
 
+type TokenCounts = { input: number; cache5m: number; cache1h: number; cacheRead: number; output: number };
+
+/** Relative token prices, the same for every Claude model: input 1, 5-minute cache write 1.25, 1-hour 2, read 0.1, output 5. */
+const priceWeight = (t: TokenCounts): number =>
+  t.input + 1.25 * t.cache5m + 2 * t.cache1h + 0.1 * t.cacheRead + 5 * t.output;
+const tokenSum = (t: TokenCounts): number => t.input + t.cache5m + t.cache1h + t.cacheRead + t.output;
+
+/**
+ * This invocation's cost (docs/decisions/0030). A resumed session reports `total_cost_usd` and `modelUsage` for the
+ * whole session, earlier invocations included, while `usage` covers this invocation only. When the two differ, the
+ * invocation's share of the session cost is its price-weighted tokens over the session's. A run stopped by
+ * `--max-budget-usd` reports an empty `usage`: then `known` is false and the cost is the session's, which the adapter
+ * corrects when it knows what the session had cost before.
+ */
+export function invocationCost(e: Record<string, unknown>): {
+  costUsd: number;
+  sessionUsd: number;
+  known: boolean;
+} {
+  const total = typeof e.total_cost_usd === 'number' ? e.total_cost_usd : 0;
+  const u = (e.usage ?? {}) as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === 'number' ? v : 0);
+  const created = n(u.cache_creation_input_tokens);
+  const split = (u.cache_creation ?? {}) as Record<string, unknown>;
+  const cache1h = Math.min(created, n(split.ephemeral_1h_input_tokens));
+  const run: TokenCounts = {
+    input: n(u.input_tokens),
+    cache5m: created - cache1h,
+    cache1h,
+    cacheRead: n(u.cache_read_input_tokens),
+    output: n(u.output_tokens),
+  };
+  const models = Object.values((e.modelUsage ?? {}) as Record<string, Record<string, unknown>>);
+  const whole = { costUsd: total, sessionUsd: total, known: true };
+  if (!models.length) return whole;
+  const session: TokenCounts = { input: 0, cache5m: 0, cache1h: 0, cacheRead: 0, output: 0 };
+  for (const m of models) {
+    const made = n(m.cacheCreationInputTokens);
+    const oneHour = Math.min(made, n(m.cacheCreationEphemeral1hInputTokens));
+    session.input += n(m.inputTokens);
+    session.cache5m += made - oneHour;
+    session.cache1h += oneHour;
+    session.cacheRead += n(m.cacheReadInputTokens);
+    session.output += n(m.outputTokens);
+  }
+  if (tokenSum(session) <= tokenSum(run)) return whole;
+  if (tokenSum(run) === 0) return { ...whole, known: false };
+  return { ...whole, costUsd: total * Math.min(1, priceWeight(run) / priceWeight(session)) };
+}
+
 /** Maps one Claude Code stream-json line (verified against 2.1.x in M0, see docs/decisions/0001). */
 export function parseClaudeLine(line: string): LineInfo {
   const e = JSON.parse(line) as Record<string, unknown>;
@@ -161,11 +211,13 @@ export function parseClaudeLine(line: string): LineInfo {
     }
     case 'result': {
       const u = (e.usage ?? {}) as Record<string, number | undefined>;
+      const cost = invocationCost(e);
+      info.sessionCost = { usd: cost.sessionUsd, known: cost.known };
       const usage: Partial<Usage> = {
         inputTokens:
           (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
         outputTokens: u.output_tokens ?? 0,
-        costUsd: typeof e.total_cost_usd === 'number' ? e.total_cost_usd : 0,
+        costUsd: cost.costUsd,
       };
       info.usage = usage;
       const denied = Array.isArray(e.permission_denials)

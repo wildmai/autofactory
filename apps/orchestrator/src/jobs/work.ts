@@ -36,11 +36,18 @@ import {
   roleDenies,
   throttleEvents,
 } from '@factory/harness';
-import { getRoleVersion, loadSkills, parseRoleSpec, resolveRole, thresholdsFor } from '@factory/registry';
+import {
+  currentRoleVersion,
+  getRoleVersion,
+  loadSkills,
+  parseRoleSpec,
+  resolveRole,
+  thresholdsFor,
+} from '@factory/registry';
 import { integrationBranch } from '@factory/workspace';
 import { type AppContext, configOf, loadProject, noteUsageLimit, sandboxFor } from '../context';
 import { latestRun } from '../effects';
-import { refreshSpent, spendToday } from '../spend';
+import { refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
 import {
   findingsFor,
   markFixed,
@@ -146,12 +153,30 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
 
   const roleRow = await getRoleVersion(ctx.db, task.roleId, task.roleVersion);
   if (!roleRow) throw new Error(`role ${task.roleId} v${task.roleVersion} missing`);
-  const role = resolveRole(roleRow, {
+  const pinned = resolveRole(roleRow, {
     skills: loadSkills(ctx.registry.configDir, ws.repoDir),
     mcp: ctx.registry.mcp,
     harness: task.harness,
     defaultModel: (h) => config.harnesses[h].model,
   });
+  // Docs/decisions/0030: the task keeps its pinned prompt, tools and skills, but a run's limits are the current
+  // published ones, and it may not spend more than the work item and the day have left.
+  const current = await currentRoleVersion(ctx.db, task.roleId);
+  const limits = current ? parseRoleSpec(current.spec).budget : pinned.budget;
+  const role = {
+    ...pinned,
+    budget: {
+      ...limits,
+      max_cycles: pinned.budget.max_cycles,
+      max_cost_usd: await runCostCap(ctx.db, {
+        roleCapUsd: limits.max_cost_usd,
+        workItemId: item.id,
+        projectId: project.id,
+        timeZone: config.project.timezone,
+        dailyUsd: config.budgets.daily_usd,
+      }),
+    },
+  };
 
   const deps = task.dependsOn.length
     ? await ctx.db
@@ -251,6 +276,7 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
         prompt,
         outputSchema: getSchema(role.outputSchema),
         resumeSessionId: task.sessionId ?? undefined,
+        resumeSessionCostUsd: await sessionCostBefore(ctx.db, task.sessionId),
         timeoutMs: Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000,
         maxTurns: role.budget.max_turns,
         env: agentEnv(ctx),
@@ -278,6 +304,9 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
         output_tokens: result.usage.outputTokens,
         cost_usd: result.usage.costUsd,
         cost_source: result.usage.costSource,
+        ...(result.usage.sessionCostUsd !== undefined
+          ? { session_cost_usd: result.usage.sessionCostUsd }
+          : {}),
       },
       transcriptPath: result.transcriptPath,
       argv: result.argv,

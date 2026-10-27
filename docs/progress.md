@@ -352,3 +352,14 @@ run, escalation recovery, writing agents running the project's runtime, self-mer
 service, Codex role rules and skill folders, findings reopening their owner task, and the work item checker
 (Check phase, rules C1–C4, bisect of failed checks; migration 0003). `pnpm pack:npm` (282.2 kB),
 `pnpm e2e:package`, `pnpm e2e:fake` (46), `pnpm test` (423), lint and typecheck green.
+
+## Live check of autofactory 0.2.0 (189-sketch/wildcode GH #70, #75)
+
+- GH #70's architect task escalated with "Budget: spent $16.04 of the $15.00 budget" while the architect's
+  `max_cost_usd` was $1.50, a published role budget raise did not reach the task, and `/factory retry` silently
+  escalated again. Claude Code 2.1.311 reports a resumed session's cumulative `total_cost_usd`, which the factory
+  stored as each resumed run's cost (rework cycles, repair turns, checker rounds). The adapter now records the
+  invocation's own share (and subtracts the session's earlier total when `--max-budget-usd` empties `usage`); runs
+  are capped at what the item and the day have left; a task's runs take their limits from the role's current
+  published version; `/factory retry` is refused while the budget is spent, and R1 says to `/factory budget` first
+  (0030).

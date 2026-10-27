@@ -4,7 +4,7 @@ import { throttleEvents } from '@factory/harness';
 import { currentRoleVersion, loadSkills, resolveRole } from '@factory/registry';
 import { type AppContext, type ProjectRow, configOf, noteUsageLimit } from '../context';
 import { agentEnv } from '../jobs/work';
-import { refreshSpent } from '../spend';
+import { refreshSpent, runCostCap } from '../spend';
 
 export type RoleRunResult = {
   output: unknown | null;
@@ -47,6 +47,17 @@ export async function runRole(
     permissions: { claude: { permission_mode: 'plan' as const }, codex: { sandbox: 'read-only' as const } },
   };
   if (!a.item) throw new Error('role runs need a work item');
+  // Docs/decisions/0030: no more than the work item and the day have left.
+  readOnly.budget = {
+    ...role.budget,
+    max_cost_usd: await runCostCap(ctx.db, {
+      roleCapUsd: role.budget.max_cost_usd,
+      workItemId: a.item.id,
+      projectId: a.project.id,
+      timeZone: config.project.timezone,
+      dailyUsd: config.budgets.daily_usd,
+    }),
+  };
   const runId = newId();
   await ctx.db.insert(runs).values({
     id: runId,

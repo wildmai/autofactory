@@ -85,8 +85,8 @@ export function decideAct(i: ActInput): ActOutcome {
   // R1 budget
   if (i.spentUsd >= i.budgetUsd || i.dailyCapReached) {
     const why = i.dailyCapReached
-      ? 'the daily spending cap is reached'
-      : `spent $${i.spentUsd.toFixed(2)} of the $${i.budgetUsd.toFixed(2)} budget`;
+      ? 'the daily spending cap is reached; `/factory retry` after midnight or raise `budgets.daily_usd`'
+      : `spent $${i.spentUsd.toFixed(2)} of the $${i.budgetUsd.toFixed(2)} budget; raise it with \`/factory budget <usd>\`, then \`/factory retry\``;
     return decide('escalate', 'R1', `Budget: ${why}.`);
   }
   // R2L usage limit (decision 0019): nothing crashed, so it does not use R2's retry. The task is ready again

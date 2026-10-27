@@ -93,9 +93,17 @@ export const turns = {
 export type Detail = {
   item: { id: string; state: string; kind: string | null };
   tasks: Array<{ id: string; key: string; state: string; cycle: number }>;
-  decisions: Array<{ ruleId: string | null; action: string; decidedBy: string }>;
+  decisions: Array<{ ruleId: string | null; action: string; decidedBy: string; reason: string }>;
   judgments: Array<{ checkpoint: string; source: string }>;
-  runs: Array<{ kind: string; roleId: string; status: string; harness: string }>;
+  runs: Array<{
+    id: string;
+    kind: string;
+    roleId: string;
+    roleVersion: number;
+    status: string;
+    harness: string;
+    argv: string[];
+  }>;
   plan: { version: number } | null;
   trackerLinks: Array<{ entityType: string; entityId: string; externalId: string }>;
 };

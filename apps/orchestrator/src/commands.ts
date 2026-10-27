@@ -10,6 +10,7 @@ import {
 } from '@factory/trackers';
 import { type AppContext, configOf, loadProject } from './context';
 import { enqueueOutbox } from './outbox';
+import { refreshSpent, spendToday } from './spend';
 
 export type CommandResult = { id: string; accepted: boolean; reason: string | null; duplicate: boolean };
 
@@ -124,6 +125,15 @@ async function dispatch(
       data: { from: Number(row.budgetUsd), to: usd, actor },
     });
     return null;
+  }
+  // Docs/decisions/0030: a retry with the budget spent fails its budget check at once and escalates again.
+  if (c.command === 'retry') {
+    const { spent, budget } = await refreshSpent(tx.db, item.id);
+    if (spent >= budget)
+      return `the budget is spent ($${spent.toFixed(2)} of $${budget.toFixed(2)}). Raise it first with \`/factory budget <usd>\` (more than $${budget.toFixed(2)}), then \`/factory retry\``;
+    const config = configOf((await loadProject(tx.db, item.projectId)).project);
+    if ((await spendToday(tx.db, item.projectId, config.project.timezone)) >= config.budgets.daily_usd)
+      return `the daily spending cap ($${config.budgets.daily_usd.toFixed(2)}) is reached; retry after midnight (${config.project.timezone}) or raise \`budgets.daily_usd\``;
   }
   const event = toEvent(c, true);
   if (!event) return 'nothing to do';

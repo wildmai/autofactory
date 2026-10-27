@@ -121,6 +121,8 @@ export const FactoryConfigSchema = z.object({
       escalate_on_repeated_failure: z.boolean().default(true),
       /** Escalations the supervisor may resolve per work item before a person is asked (docs/decisions/0022). */
       auto_recoveries: z.number().int().min(0).default(3),
+      /** F1 decisions per work item: findings that reopen another task's work (docs/decisions/0028). */
+      max_reopens: z.number().int().min(0).default(3),
       preview_deploy: z.boolean().default(true),
       merge_on_approve: z.boolean().default(false),
       /** Squash-merge the PR once every task is accepted and the full checks pass (docs/decisions/0024). */

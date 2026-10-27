@@ -147,6 +147,42 @@ describe('Engine', () => {
     expect(await state(ids.qa!)).toBe('pending');
   });
 
+  it('F1 reopens the owner, holds its unstarted dependents, and the reporter waits for it (0028)', async () => {
+    const { wiId } = await seed('in_progress');
+    const { planId, ids } = await seedPlan(wiId, [
+      { key: 'be' },
+      { key: 'docs', deps: ['be'] },
+      { key: 'rv' },
+    ]);
+    const accept = async (id: string) => {
+      for (const e of [
+        { type: 'slot.acquired' },
+        { type: 'run.succeeded' },
+        { type: 'checks.done' },
+      ] as const)
+        await engine.task(id, e);
+      await engine.task(id, { type: 'act', action: 'accept', reason: 'ok' });
+    };
+    await engine.promoteReady(planId);
+    await accept(ids.be!);
+    expect(await state(ids.docs!)).toBe('ready');
+    for (const e of [{ type: 'slot.acquired' }, { type: 'run.succeeded' }, { type: 'checks.done' }] as const)
+      await engine.task(ids.rv!, e);
+
+    await engine.task(ids.be!, { type: 'findings.reopen' });
+    await engine.task(ids.rv!, { type: 'act', action: 'recheck', reason: 'r', owners: ['be'] });
+    const row = async (id: string) => (await database.db.select().from(tasks).where(eq(tasks.id, id)))[0]!;
+    expect(await row(ids.be!)).toMatchObject({ state: 'ready', cycle: 2, maxCycles: 4 });
+    expect(await state(ids.docs!)).toBe('pending');
+    expect(await row(ids.rv!)).toMatchObject({ state: 'pending', cycle: 2, maxCycles: 4, dependsOn: ['be'] });
+
+    // When be is accepted again, its dependents and the reporter start; the work item is not settled before.
+    await accept(ids.be!);
+    expect(await state(ids.docs!)).toBe('ready');
+    expect(await state(ids.rv!)).toBe('ready');
+    expect(await wiState(wiId)).toBe('in_progress');
+  });
+
   it('settles the work item when the last task is accepted', async () => {
     const { wiId } = await seed('in_progress');
     const { planId, ids } = await seedPlan(wiId, [{ key: 'be' }]);

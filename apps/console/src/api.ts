@@ -178,6 +178,21 @@ export type WorkItemDetail = {
   judgments: Judgment[];
   decisions: Decision[];
   trackerLinks: TrackerLink[];
+  findings: Finding[];
+};
+/** A problem one task found in another task's work (docs/decisions/0028). */
+export type Finding = {
+  id: string;
+  taskId: string;
+  cycle: number;
+  severity: 'blocker' | 'major' | 'minor';
+  file: string;
+  line: number | null;
+  title: string;
+  detail: string;
+  ownerTaskId: string | null;
+  status: 'open' | 'routed' | 'fixed' | 'unrouted';
+  createdAt: string;
 };
 export type FactoryEvent = {
   id: number;

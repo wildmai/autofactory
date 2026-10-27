@@ -329,3 +329,9 @@ Fixes from the run:
 - A resumed Codex run (rework) got only the briefing: its role prompt, role rules and skills were only in the
   session's first prompt, which Codex can compact away. A resume now repeats the role prompt and rules and lists the
   skills with their descriptions and folders, without inlining the skill text again (0027).
+- A problem one task found in another task's work had no way back: a reviewer's `request_changes` reworked the
+  read-only reviewer, and a tester whose test failed on a backend bug was told to fix it. Reports now carry
+  `findings` (problems outside the task's own paths). Code routes each blocker or major finding to the accepted task
+  that owns the file, and rule F1 reopens it: the owner resumes its own session with the findings and the reporter's
+  failed checks, its branch takes in the integration head, and the reporter checks again once the fix is accepted.
+  `policies.max_reopens` (default 3) bounds it; minor findings are listed in the PR (0028).

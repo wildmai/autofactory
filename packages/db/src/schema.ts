@@ -78,7 +78,16 @@ export const runStatus = pgEnum('run_status', [
   'cancelled',
   'invalid_output',
 ]);
-export const actAction = pgEnum('act_action', ['accept', 'rework', 'replan', 'escalate', 'abort', 'retry']);
+export const actAction = pgEnum('act_action', [
+  'accept',
+  'rework',
+  'replan',
+  'escalate',
+  'abort',
+  'retry',
+  'recheck',
+]);
+export const findingStatus = pgEnum('finding_status', ['open', 'routed', 'fixed', 'unrouted']);
 export const decidedBy = pgEnum('decided_by', ['rule', 'supervisor', 'human']);
 export const judgeRoute = pgEnum('judge_route', ['auto', 'supervisor', 'human']);
 export const judgeSource = pgEnum('judge_source', ['jev', 'llm_fallback', 'cache']);
@@ -293,6 +302,32 @@ export const decisions = pgTable('decisions', {
   actor: text('actor'),
   createdAt: tstz('created_at').notNull().defaultNow(),
 });
+
+/** Problems one task found in another task's work, and reviewer findings (docs/decisions/0028). */
+export const findings = pgTable(
+  'findings',
+  {
+    id: uuid('id').primaryKey(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id),
+    runId: uuid('run_id').references(() => runs.id),
+    cycle: integer('cycle').notNull(),
+    severity: text('severity').notNull(),
+    file: text('file').notNull(),
+    line: integer('line'),
+    title: text('title').notNull(),
+    detail: text('detail').notNull(),
+    criterionId: text('criterion_id'),
+    ownerTaskId: uuid('owner_task_id').references(() => tasks.id),
+    status: findingStatus('status').notNull().default('open'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('findings_work_item_id_status_idx').on(t.workItemId, t.status)],
+);
 
 export const roleVersions = pgTable(
   'role_versions',

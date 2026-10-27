@@ -10,6 +10,7 @@ import {
   decisions,
   desc,
   eq,
+  findings,
   gt,
   inArray,
   inboundEvents,
@@ -296,6 +297,12 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         .select()
         .from(trackerLinks)
         .where(inArray(trackerLinks.entityId, [id, ...taskIds])),
+      // Docs/decisions/0028
+      findings: await ctx.db
+        .select()
+        .from(findings)
+        .where(eq(findings.workItemId, id))
+        .orderBy(asc(findings.createdAt)),
     };
   });
 

@@ -26,7 +26,7 @@ export const ACTIVE_TASK_STATES: ReadonlySet<TaskState> = new Set([
   'deciding',
 ]);
 
-export type ActAction = 'accept' | 'rework' | 'replan' | 'escalate' | 'abort' | 'retry';
+export type ActAction = 'accept' | 'rework' | 'replan' | 'escalate' | 'abort' | 'retry' | 'recheck';
 
 export type TaskEvent =
   | { type: 'deps.accepted' }
@@ -34,7 +34,10 @@ export type TaskEvent =
   | { type: 'run.succeeded' }
   | { type: 'run.failed' | 'run.timeout' | 'run.invalid_output'; error: string }
   | { type: 'checks.done' }
-  | { type: 'act'; action: ActAction; reason: string }
+  /** `owners`: for recheck, the keys of the reopened tasks the reporter now waits for (docs/decisions/0028). */
+  | { type: 'act'; action: ActAction; reason: string; owners?: string[] }
+  | { type: 'findings.reopen' }
+  | { type: 'deps.reopened' }
   | { type: 'merge.conflict'; files: string[] }
   | { type: 'command.retry' }
   | { type: 'command.approve' }
@@ -48,6 +51,8 @@ export type TaskEffect =
   | { type: 'merge' }
   | { type: 'subissue.close' }
   | { type: 'dependents.unblock' }
+  | { type: 'dependents.hold' }
+  | { type: 'subissue.reopen' }
   | { type: 'workitem.replan'; reason: string }
   | { type: 'workitem.escalate'; reason: string }
   | { type: 'workitem.settle' }
@@ -64,6 +69,10 @@ export type TaskTransition = {
   cycle?: number;
   /** Clear the stored session so the next run starts fresh (retry). */
   clearSession?: boolean;
+  /** New max_cycles: a reopen or a recheck adds the cycle it uses (docs/decisions/0028). */
+  maxCycles?: number;
+  /** Keys added to depends_on (a recheck waits for the tasks it reopened). */
+  addDependsOn?: string[];
 };
 
 export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransition | null {
@@ -77,6 +86,8 @@ export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransiti
     case 'pending':
       return event.type === 'deps.accepted' ? { next: 'ready', effects: [{ type: 'schedule' }] } : null;
     case 'ready':
+      // Docs/decisions/0028: a dependency was reopened before this task started.
+      if (event.type === 'deps.reopened') return { next: 'pending', effects: [] };
       return event.type === 'slot.acquired'
         ? {
             next: 'running',
@@ -161,6 +172,15 @@ export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransiti
               { type: 'workitem.escalate', reason: event.reason },
             ],
           };
+        case 'recheck':
+          // Docs/decisions/0028 (F1): the owners were reopened; this task checks again once they are accepted.
+          return {
+            next: 'pending',
+            cycle: ctx.cycle + 1,
+            maxCycles: ctx.maxCycles + 1,
+            addDependsOn: event.owners ?? [],
+            effects: [{ type: 'comment.phase', phase: 'act' }],
+          };
         case 'abort':
           return {
             next: 'failed',
@@ -170,6 +190,17 @@ export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransiti
             ],
           };
       }
+      return null;
+    case 'accepted':
+      // Docs/decisions/0028: another task found a problem in this work. Its session resumes with the findings, and
+      // the cycle it uses does not count against the ones its accepted work used.
+      if (event.type === 'findings.reopen')
+        return {
+          next: 'ready',
+          cycle: ctx.cycle + 1,
+          maxCycles: ctx.maxCycles + 1,
+          effects: [{ type: 'subissue.reopen' }, { type: 'dependents.hold' }, { type: 'schedule' }],
+        };
       return null;
     case 'escalated':
       if (event.type === 'command.retry')

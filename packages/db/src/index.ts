@@ -5,5 +5,22 @@ export { migrateDown, migrateUp, migrationsFolder } from './migrate';
 export * as schema from './schema';
 export * from './schema';
 export { SecretBox, SecretStore } from './secrets';
-export { and, asc, desc, eq, gt, gte, inArray, isNull, like, lt, lte, ne, not, or, sql } from 'drizzle-orm';
+export {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  lt,
+  lte,
+  ne,
+  not,
+  or,
+  sql,
+} from 'drizzle-orm';
 export { stableUuid, type SqlExecutor, type TxContext, withTx } from './tx';

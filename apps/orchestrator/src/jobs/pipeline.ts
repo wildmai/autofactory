@@ -1,6 +1,18 @@
 import { join } from 'node:path';
 import { runChecks } from '@factory/checks';
-import { and, appendEvent, asc, bindings, eq, plans, sql, tasks, withTx, workItems } from '@factory/db';
+import {
+  and,
+  appendEvent,
+  asc,
+  bindings,
+  eq,
+  findings,
+  plans,
+  sql,
+  tasks,
+  withTx,
+  workItems,
+} from '@factory/db';
 import { marker, renderPrBody } from '@factory/trackers';
 import type { Provider } from '@factory/trackers';
 import { integrationBranch } from '@factory/workspace';
@@ -66,10 +78,16 @@ export async function integrateJob(ctx: AppContext, data: { workItemId: string }
           : linkText('task', t.id, 'external_number')
         : null,
     });
+  const minorFindings = await ctx.db
+    .select({ title: findings.title, file: findings.file, line: findings.line })
+    .from(findings)
+    .where(and(eq(findings.workItemId, item.id), eq(findings.severity, 'minor')))
+    .orderBy(asc(findings.createdAt));
   const body = renderPrBody({
     issueRef: provider === 'github' ? `#${item.externalId}` : item.url,
     summary: (plan?.body as { summary?: string } | undefined)?.summary ?? item.title,
     tasks: taskRefs,
+    minorFindings,
   });
   const pr = {
     op: 'pr.upsert' as const,

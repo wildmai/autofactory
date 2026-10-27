@@ -80,6 +80,7 @@ export type EngineLogger = { info(obj: object, msg: string): void; debug(obj: ob
 
 const ENGINE_TASK_EFFECTS = new Set<TaskEffect['type']>([
   'dependents.unblock',
+  'dependents.hold',
   'workitem.settle',
   'workitem.replan',
   'workitem.escalate',
@@ -174,6 +175,8 @@ export class Engine {
       }
       const set: Partial<typeof tasks.$inferInsert> = { state: t.next, updatedAt: new Date() };
       if (t.cycle !== undefined) set.cycle = t.cycle;
+      if (t.maxCycles !== undefined) set.maxCycles = t.maxCycles;
+      if (t.addDependsOn?.length) set.dependsOn = [...new Set([...task.dependsOn, ...t.addDependsOn])];
       if (t.clearSession) set.sessionId = null;
       const updated = await tx.db
         .update(tasks)
@@ -219,6 +222,21 @@ export class Engine {
       case 'dependents.unblock':
         await this.promoteReady(task.planId, tx);
         return;
+      case 'dependents.hold': {
+        // Docs/decisions/0028: dependents that have not started wait for the reopened task.
+        const ready = await tx.db
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.planId, task.planId),
+              eq(tasks.state, 'ready'),
+              sql`${task.key} = any(${tasks.dependsOn})`,
+            ),
+          );
+        for (const r of ready) await this.task(r.id, { type: 'deps.reopened' }, { tx });
+        return;
+      }
       case 'workitem.settle':
         await this.settle(task.workItemId, task.planId, tx);
         return;

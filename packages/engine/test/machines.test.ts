@@ -320,6 +320,17 @@ describe('task transitions (section 6.2)', () => {
     ['supersede an unfinished task', t('running'), { type: 'supersede' }, 'superseded', ['run.kill']],
     ['accepted is never superseded', t('accepted'), { type: 'supersede' }, null],
     ['cancel', t('ready'), { type: 'cancel' }, 'cancelled'],
+    // docs/decisions/0028
+    ['recheck → pending', t('deciding'), act('recheck'), 'pending', ['comment.phase']],
+    [
+      'accepted + findings.reopen → ready',
+      t('accepted'),
+      { type: 'findings.reopen' },
+      'ready',
+      ['subissue.reopen', 'dependents.hold', 'schedule'],
+    ],
+    ['ready + deps.reopened → pending', t('ready'), { type: 'deps.reopened' }, 'pending'],
+    ['findings.reopen only reopens accepted work', t('running'), { type: 'findings.reopen' }, null],
   ];
   it.each(rows)('%s', (_name, ctx, event, next, effects) => {
     const r = transitionTask(ctx, event);
@@ -332,6 +343,20 @@ describe('task transitions (section 6.2)', () => {
     expect(transitionTask(t('deciding', 2), act('rework'))!.clearSession).toBeUndefined();
     expect(transitionTask(t('deciding', 2), act('retry'))).toMatchObject({ clearSession: true });
     expect(transitionTask(t('deciding', 2), act('retry'))!.cycle).toBeUndefined();
+  });
+
+  it('a reopen and a recheck each add the cycle they use and keep the session (0028)', () => {
+    const reopen = transitionTask(t('accepted', 3, 3), { type: 'findings.reopen' })!;
+    expect(reopen).toMatchObject({ cycle: 4, maxCycles: 4 });
+    expect(reopen.clearSession).toBeUndefined();
+    const recheck = transitionTask(t('deciding', 1, 3), {
+      type: 'act',
+      action: 'recheck',
+      reason: 'r',
+      owners: ['be'],
+    })!;
+    expect(recheck).toMatchObject({ cycle: 2, maxCycles: 4, addDependsOn: ['be'] });
+    expect(recheck.clearSession).toBeUndefined();
   });
 
   it('resumes the session on rework cycles', () => {

@@ -11,7 +11,8 @@
     "acceptance",
     "open_questions",
     "risks",
-    "follow_ups"
+    "follow_ups",
+    "findings"
   ],
   "properties": {
     "status": { "type": "string", "enum": ["done", "partial", "blocked"] },
@@ -41,6 +42,23 @@
     },
     "open_questions": { "type": "array", "items": { "type": "string" } },
     "risks": { "type": "array", "items": { "type": "string" } },
-    "follow_ups": { "type": "array", "items": { "type": "string" } }
+    "follow_ups": { "type": "array", "items": { "type": "string" } },
+    "findings": {
+      "description": "Problems in files outside this task's allowed paths: work it builds on but must not change (docs/decisions/0028).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "file", "line", "title", "detail", "criterion_id"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["blocker", "major", "minor"] },
+          "file": { "type": "string" },
+          "line": { "type": ["integer", "null"] },
+          "title": { "type": "string" },
+          "detail": { "type": "string" },
+          "criterion_id": { "type": ["string", "null"] }
+        }
+      }
+    }
   }
 }

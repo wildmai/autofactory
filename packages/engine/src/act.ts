@@ -31,6 +31,10 @@ export type ActInput = {
   failureClass?: Partial<Record<FailureClass, number>>;
   /** The supervisor's decide output, once the caller has run it (R8). */
   supervisorDecision?: Decision;
+  /** F1 (docs/decisions/0028): this run's findings that code routed to another task, by owner key. */
+  routedFindings?: Array<{ owner: string; file: string; title: string }>;
+  /** F1 decisions left on this work item (policies.max_reopens). */
+  reopensLeft?: number;
 };
 
 export type ActOutcome =
@@ -42,6 +46,8 @@ export type ActOutcome =
       decidedBy: 'rule' | 'supervisor' | 'human';
       questions?: string[];
       reworkNote?: string | null;
+      /** recheck (F1): the keys of the tasks to reopen. */
+      owners?: string[];
     }
   | { kind: 'need'; need: 'failure_class' | 'supervisor' };
 
@@ -103,6 +109,19 @@ export function decideAct(i: ActInput): ActOutcome {
     return once('R3')
       ? decide('retry', 'R3', 'The report did not match the schema after a repair turn; retrying once.')
       : decide('escalate', 'R3', 'The report is still invalid after a retry.');
+  }
+  // F1 (docs/decisions/0028): the problem is in another task's work. Reopen it and check again afterwards, instead of
+  // reworking this task, which may not change those files.
+  const routed = i.routedFindings ?? [];
+  if (routed.length && (i.reopensLeft ?? 0) > 0) {
+    const owners = [...new Set(routed.map((f) => f.owner))];
+    const problems = routed.map((f) => `${f.title} (${f.owner}: ${f.file})`).join('; ');
+    return decide(
+      'recheck',
+      'F1',
+      `Found ${routed.length} problem(s) in the work of ${owners.join(', ')}: ${problems}. Reopening ${owners.join(', ')}, then checking again.`,
+      { owners },
+    );
   }
   // R4 blocked with questions
   if (i.report?.status === 'blocked' && i.report.open_questions.length > 0) {

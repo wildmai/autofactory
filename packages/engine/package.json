@@ -9,6 +9,10 @@
   "dependencies": {
     "@factory/contracts": "workspace:^",
     "@factory/db": "workspace:^",
-    "@factory/registry": "workspace:^"
+    "@factory/registry": "workspace:^",
+    "picomatch": "^4.0.7"
+  },
+  "devDependencies": {
+    "@types/picomatch": "^4.0.3"
   }
 }

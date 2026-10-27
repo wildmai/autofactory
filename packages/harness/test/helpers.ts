@@ -58,6 +58,7 @@ export const validReport = {
   open_questions: [],
   risks: [],
   follow_ups: [],
+  findings: [],
 };
 
 export function request(cwd: string, overrides: Partial<RunRequest> = {}): RunRequest {

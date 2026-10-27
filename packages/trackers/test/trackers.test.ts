@@ -15,6 +15,7 @@ import {
   renderPhaseComment,
   renderPickedUp,
   renderPlanComment,
+  renderPrBody,
   verifyGithubSignature,
   verifyLinearSignature,
 } from '../src/index';
@@ -70,6 +71,16 @@ describe('polling detail', () => {
 });
 
 describe('labels and renderers', () => {
+  it('lists known minor findings in the PR body only when there are some (0028)', () => {
+    const base = { issueRef: '#7', summary: 'Adds greet()', tasks: [{ title: 'be: greet', ref: '#8' }] };
+    expect(renderPrBody(base)).not.toContain('Known minor findings');
+    expect(
+      renderPrBody({
+        ...base,
+        minorFindings: [{ title: 'Name the constant', file: 'src/greet.js', line: 3 }],
+      }),
+    ).toContain('**Known minor findings**\n- Name the constant (`src/greet.js:3`)');
+  });
   it('keeps human labels when setting factory labels', () => {
     expect(
       mergeLabels(['bug', 'factory:kind/feature', 'factory'], ['factory:kind/bug', 'factory:blocked']),

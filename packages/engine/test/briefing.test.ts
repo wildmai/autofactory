@@ -64,6 +64,62 @@ describe('compileWorkerPrompt (section 8.3)', () => {
   it('omits the checks section when the project has no command checks', () => {
     expect(compileWorkerPrompt({ ...base, checks: [] })).not.toContain('## Checks');
   });
+
+  it('tells every agent to report problems outside its paths as findings (0028)', () => {
+    expect(compileWorkerPrompt(base)).toContain('Report it in `findings`');
+  });
+
+  it("gives a reopened owner the reporter's findings and failed checks, without a rework section (0028)", () => {
+    const p = compileWorkerPrompt({
+      ...base,
+      rework: {
+        failedChecks: [],
+        lowAcceptance: [],
+        supervisorNote: null,
+        findings: [
+          {
+            from: { key: 'qa', role: 'tester' },
+            items: [
+              {
+                severity: 'major',
+                file: 'src/export.js',
+                line: 12,
+                title: 'Empty rows crash',
+                detail: 'TypeError',
+              },
+            ],
+            failedChecks: [{ name: 'test', summary: 'node --test failed', logTail: 'not ok 3 - empty rows' }],
+          },
+        ],
+      },
+    });
+    expect(p).toContain('## Findings from qa (tester)');
+    expect(p).toContain('- major: Empty rows crash (src/export.js:12)\n  TypeError');
+    expect(p).toContain("### qa's failed check: test");
+    expect(p).toContain('not ok 3 - empty rows');
+    expect(p).not.toContain('## Rework');
+  });
+
+  it('gives a rechecking reporter its findings and the fixes (0028)', () => {
+    const p = compileWorkerPrompt({
+      ...base,
+      rework: {
+        failedChecks: [],
+        lowAcceptance: [],
+        supervisorNote: null,
+        findings: [],
+        recheck: {
+          items: [
+            { severity: 'blocker', file: 'src/export.js', line: null, title: 'No header row', owner: 'be' },
+          ],
+          fixes: [{ key: 'be', summary: 'Added the header row' }],
+        },
+      },
+    });
+    expect(p).toContain('## Recheck');
+    expect(p).toContain('- blocker: No header row (src/export.js), owned by be');
+    expect(p).toContain('### Fix by be\nAdded the header row');
+  });
 });
 
 describe('fenceUntrusted', () => {

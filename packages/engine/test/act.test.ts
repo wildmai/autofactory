@@ -18,6 +18,7 @@ const report = (over: Partial<WorkReport> = {}): WorkReport => ({
   open_questions: [],
   risks: [],
   follow_ups: [],
+  findings: [],
   ...over,
 });
 const base = (over: Partial<ActInput> = {}): ActInput => ({
@@ -77,6 +78,38 @@ describe('Act rules (section 6.3)', () => {
       'R4:escalate',
     ],
     ['R5 accept', base(), 'R5:accept'],
+    [
+      'F1 routed findings reopen the owner (0028)',
+      base({
+        review: { verdict: 'request_changes', summary: 's', findings: [] },
+        routedFindings: [{ owner: 'be', file: 'src/greet.js', title: 'Empty name crashes' }],
+        reopensLeft: 3,
+      }),
+      'F1:recheck',
+    ],
+    [
+      'F1 comes before R4',
+      base({
+        report: report({ status: 'blocked', open_questions: ['which API?'] }),
+        routedFindings: [{ owner: 'be', file: 'src/a.js', title: 't' }],
+        reopensLeft: 1,
+      }),
+      'F1:recheck',
+    ],
+    [
+      'F1 comes after R2',
+      base({
+        run: { status: 'failed', error: 'boom' },
+        routedFindings: [{ owner: 'be', file: 'src/a.js', title: 't' }],
+        reopensLeft: 1,
+      }),
+      'R2:retry',
+    ],
+    [
+      'F1 used up: the Act rules as before',
+      failing({ routedFindings: [{ owner: 'be', file: 'src/a.js', title: 't' }], reopensLeft: 0 }),
+      'need:failure_class',
+    ],
     [
       'R5 ignores a failed optional check',
       base({ checks: [{ name: 'custom:x', ok: false, required: false }] }),
@@ -268,5 +301,24 @@ describe('recovering from an escalation (docs/decisions/0022)', () => {
   it('R8 rework carries the supervisor instructions in its reason', () => {
     const o = applySupervisorDecision(dec({ rework_instructions: 'Add a test.' }), true, 1, 3);
     expect(o).toMatchObject({ action: 'rework', reason: 'r Instructions: Add a test.' });
+  });
+});
+
+describe('F1 (docs/decisions/0028)', () => {
+  it('names every owner once and the problems in the reason', () => {
+    const o = decideAct(
+      base({
+        routedFindings: [
+          { owner: 'be', file: 'src/a.js', title: 'A' },
+          { owner: 'be', file: 'src/b.js', title: 'B' },
+          { owner: 'fe', file: 'web/x.html', title: 'X' },
+        ],
+        reopensLeft: 2,
+      }),
+    );
+    expect(o).toMatchObject({ kind: 'decision', action: 'recheck', ruleId: 'F1', owners: ['be', 'fe'] });
+    expect(o.kind === 'decision' && o.reason).toBe(
+      'Found 3 problem(s) in the work of be, fe: A (be: src/a.js); B (be: src/b.js); X (fe: web/x.html). Reopening be, fe, then checking again.',
+    );
   });
 });

@@ -38,6 +38,17 @@ evidence: string
 open_questions: string[]
 risks: string[]
 follow_ups: string[]
+/**
+ * Problems in files outside this task's allowed paths: work it builds on but must not change (docs/decisions/0028).
+ */
+findings: {
+severity: ("blocker" | "major" | "minor")
+file: string
+line: (number | null)
+title: string
+detail: string
+criterion_id: (string | null)
+}[]
 }
 
 export interface Review {

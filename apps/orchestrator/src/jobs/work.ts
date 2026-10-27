@@ -16,6 +16,7 @@ import {
   runs,
   sql,
   tasks,
+  withTx,
   workItems,
 } from '@factory/db';
 import {
@@ -40,6 +41,15 @@ import { integrationBranch } from '@factory/workspace';
 import { type AppContext, configOf, loadProject, noteUsageLimit, sandboxFor } from '../context';
 import { latestRun } from '../effects';
 import { refreshSpent, spendToday } from '../spend';
+import {
+  findingsFor,
+  markFixed,
+  needsBranchSync,
+  recheckFor,
+  recordFindings,
+  reopensUsed,
+  unrouteRun,
+} from './findings';
 
 async function loadTask(db: Db, taskId: string): Promise<{ task: TaskRow; item: WorkItemRow }> {
   const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
@@ -82,13 +92,17 @@ async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow)
     decision?.ruleId === 'merge_conflict'
       ? decision.reason.replace(/^Merge conflict in /, '').split(', ')
       : [];
+  // Docs/decisions/0028: after F1 the last cycle did not fail; its failed checks were the owners' problem.
+  const recheck = decision?.ruleId === 'F1' ? await recheckFor(ctx.db, task) : null;
   return {
-    failedChecks: failed.map((c) => ({
+    findings: await findingsFor(ctx.db, task),
+    recheck,
+    failedChecks: (recheck ? [] : failed).map((c) => ({
       name: c.name,
       summary: c.summary,
       logTail: String((c.detail as { tail?: string } | null)?.tail ?? ''),
     })),
-    lowAcceptance: acceptance.filter((a) => a.p < auto),
+    lowAcceptance: recheck ? [] : acceptance.filter((a) => a.p < auto),
     supervisorNote: decision?.decidedBy === 'supervisor' ? decision.reason : null,
     mergeConflicts: conflicts,
     deniedTools: denied,
@@ -123,6 +137,12 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
   const ws = await ctx.workspace(project);
   const { path, branch } = await ws.ensureTaskWorktree(item.externalKey, task.key);
   await ctx.db.update(tasks).set({ worktreePath: path, branch }).where(eq(tasks.id, task.id));
+  // Docs/decisions/0028: a reopened owner or a rechecking reporter works on top of everything accepted since.
+  if (await needsBranchSync(ctx.db, task)) {
+    const synced = await ws.syncTaskBranch(path, item.externalKey);
+    if (!synced.ok)
+      log.warn({ conflicts: synced.conflicts }, 'task branch not synced; the merge on accept resolves it');
+  }
 
   const roleRow = await getRoleVersion(ctx.db, task.roleId, task.roleVersion);
   if (!roleRow) throw new Error(`role ${task.roleId} v${task.roleVersion} missing`);
@@ -390,6 +410,8 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   const acceptance = runSucceeded ? await ctx.judgments.acceptanceFor(project, item, task, task.cycle) : [];
   const output = run?.output ?? null;
   const isReview = run?.kind === 'reviewer';
+  // Docs/decisions/0028: store the run's findings and route them to the tasks that own the files (rule F1).
+  const routed = run && runSucceeded ? await recordFindings(ctx.db, task, item, run, isReview) : [];
 
   const input: ActInput = {
     spentUsd: spent,
@@ -413,6 +435,8 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     cycle: task.cycle,
     maxCycles: task.maxCycles,
     sameFailureStreak: task.sameFailureStreak,
+    routedFindings: routed,
+    reopensLeft: config.policies.max_reopens - (await reopensUsed(ctx.db, item.id)),
   };
 
   const approvedBy = await humanApproval(ctx.db, task, item);
@@ -497,6 +521,39 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   const reason = outcome.questions?.length
     ? `${outcome.reason} Questions: ${outcome.questions.join(' ')}`
     : outcome.reason;
+  if (routed.length && outcome.action !== 'recheck' && run) await unrouteRun(ctx.db, run.id);
+  if (outcome.action === 'recheck') {
+    // F1: reopen every owner and let this task wait for them, in one transaction.
+    const owners = outcome.owners ?? [];
+    const ownerIds = [...new Set(routed.filter((f) => owners.includes(f.owner)).map((f) => f.ownerId))];
+    await withTx(ctx.database.pool, async (tx) => {
+      await tx.db.insert(decisions).values({
+        id: newId(),
+        workItemId: item.id,
+        taskId: task.id,
+        cycle: task.cycle,
+        action: 'recheck',
+        ruleId: outcome.ruleId,
+        reason,
+        judgmentId,
+        runId: decisionRunId,
+        decidedBy: outcome.decidedBy,
+      });
+      await appendEvent(tx.db, {
+        projectId: project.id,
+        workItemId: item.id,
+        taskId: task.id,
+        type: 'decision.created',
+        data: { action: 'recheck', rule: outcome.ruleId, reason, owners },
+      });
+      for (const id of ownerIds)
+        if (!(await ctx.engine.task(id, { type: 'findings.reopen' }, { tx, data: { by: task.key } })))
+          throw new Error(`F1: task ${id} could not be reopened`);
+      await ctx.engine.task(task.id, { type: 'act', action: 'recheck', reason, owners }, { tx });
+    });
+    ctx.notify();
+    return;
+  }
   if (outcome.action === 'accept') {
     const ws = await ctx.workspace(project);
     const merged = await ws.mergeTask(
@@ -542,6 +599,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     data: { action: outcome.action, rule: outcome.ruleId, reason },
   });
   await ctx.engine.task(task.id, { type: 'act', action: outcome.action, reason });
+  if (outcome.action === 'accept') await markFixed(ctx.db, task.id);
   ctx.notify();
 }
 
@@ -581,6 +639,7 @@ function reviewAsReport(r: Review | null): WorkReport | null {
     open_questions: [],
     risks: r.findings.map((f) => `${f.severity}: ${f.title}`),
     follow_ups: [],
+    findings: r.findings,
   };
 }
 

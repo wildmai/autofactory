@@ -32,6 +32,17 @@ export type WorkerBriefingInput = {
     mergeConflicts?: string[];
     /** Tool calls the CLI refused in the last cycle (docs/decisions/0023). */
     deniedTools?: string[];
+    /** Docs/decisions/0028: this accepted task was reopened for problems another task found in it. */
+    findings?: Array<{
+      from: { key: string; role: string };
+      items: Array<{ severity: string; file: string; line: number | null; title: string; detail: string }>;
+      failedChecks: Array<{ name: string; summary: string; logTail: string }>;
+    }>;
+    /** Docs/decisions/0028: this task reported those problems; the owners fixed them and it checks again. */
+    recheck?: {
+      items: Array<{ severity: string; file: string; line: number | null; title: string; owner: string }>;
+      fixes: Array<{ key: string; summary: string }>;
+    } | null;
   } | null;
   issue: UntrustedIssue;
   /** Injected for deterministic tests. */
@@ -67,6 +78,12 @@ export function fenceUntrusted(issue: UntrustedIssue, nonce: string, maxComments
   ].join('\n');
 }
 
+/** Docs/decisions/0028: problems in work this task builds on go back to the task that owns them. */
+export const FINDINGS_RULE =
+  'If work outside your paths is wrong (a dependency, a contract, code you review), do not work around it. ' +
+  'Report it in `findings` with the file, what is wrong and the evidence, such as a failing command and its output, ' +
+  'and finish your own part. The factory sends it to the task that owns that file. Keep problems in your own paths out of `findings`.';
+
 const list = (items: string[], empty = '(none)') =>
   items.length ? items.map((i) => `- ${i}`).join('\n') : empty;
 
@@ -76,7 +93,7 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
   const sections: string[] = [
     `# Task ${t.key}: ${t.title}\n\nWork item ${i.workItemKey} · cycle ${t.cycle} of ${t.maxCycles}`,
     `## Goal\n\n${t.goal}\n\n## Acceptance criteria\n\n${list(t.criteria.map((c) => `${c.id}: ${c.text}`))}`,
-    `## Paths\n\nYou may change only:\n${list(t.allowedPaths, '- (no files: this task is read-only)')}\n\nNever change:\n${list(i.forbiddenPaths)}`,
+    `## Paths\n\nYou may change only:\n${list(t.allowedPaths, '- (no files: this task is read-only)')}\n\nNever change:\n${list(i.forbiddenPaths)}\n\n${FINDINGS_RULE}`,
   ];
   if (i.checks?.length) {
     sections.push(
@@ -92,6 +109,37 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
   if (i.dependencies.length) {
     sections.push(
       `## Work this task builds on\n\n${i.dependencies.map((d) => `### ${d.key}: ${d.title}\n${d.summary}`).join('\n\n')}`,
+    );
+  }
+  for (const f of i.rework?.findings ?? []) {
+    const parts = [
+      `## Findings from ${f.from.key} (${f.from.role})`,
+      `Your work was accepted, then ${f.from.key} found these problems in it. Fix them in your own paths; the task you resume is the one that wrote this code.`,
+      list(
+        f.items.map(
+          (x) =>
+            `${x.severity}: ${x.title} (${x.file}${x.line === null ? '' : `:${x.line}`})\n  ${x.detail.trim().replace(/\n/g, '\n  ')}`,
+        ),
+      ),
+    ];
+    for (const c of f.failedChecks)
+      parts.push(`### ${f.from.key}'s failed check: ${c.name}\n${c.summary}\n\n\`\`\`\n${c.logTail}\n\`\`\``);
+    sections.push(parts.join('\n\n'));
+  }
+  if (i.rework?.recheck) {
+    const r = i.rework.recheck;
+    sections.push(
+      [
+        '## Recheck',
+        'You reported these problems last cycle. Their owners fixed them, and your worktree now has the fixes. Check again: report what is still wrong, and finish your own task.',
+        list(
+          r.items.map(
+            (x) =>
+              `${x.severity}: ${x.title} (${x.file}${x.line === null ? '' : `:${x.line}`}), owned by ${x.owner}`,
+          ),
+        ),
+        ...r.fixes.map((f) => `### Fix by ${f.key}\n${f.summary}`),
+      ].join('\n\n'),
     );
   }
   if (i.rework) {
@@ -113,7 +161,7 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
         `These tool calls were refused last cycle:\n${list(r.deniedTools)}\nDo the work another way: the project's check commands, the programs they run and everyday file tools are allowed, and scratch files go in $TMPDIR.`,
       );
     if (r.supervisorNote) parts.push(`Supervisor note:\n${r.supervisorNote}`);
-    sections.push(parts.join('\n\n'));
+    if (parts.length > 1) sections.push(parts.join('\n\n'));
   }
   sections.push(`## The issue\n\n${fenceUntrusted(i.issue, nonce)}`);
   sections.push(

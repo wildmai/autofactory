@@ -7,6 +7,7 @@ import {
   type Check,
   type Decision,
   type FactoryEvent,
+  type Finding,
   HARNESS_NAME,
   type Judgment,
   type Run,
@@ -108,6 +109,38 @@ function cyclesOf(task: Task, runs: Run[], checks: Check[], decisions: Decision[
     out.push([plan, doP, check, actP]);
   }
   return out;
+}
+
+const FINDING_STATUS: Record<Finding['status'], string> = {
+  open: 'noted',
+  routed: 'sent back',
+  fixed: 'fixed',
+  unrouted: 'no owner',
+};
+
+/** Findings this task reported, and findings other tasks sent back to it (docs/decisions/0028). */
+function TaskFindings({ task, detail }: { task: Task; detail: WorkItemDetail }) {
+  const keyOf = (id: string | null) => detail.tasks.find((t) => t.id === id)?.key ?? '—';
+  const rows = (detail.findings ?? []).filter((f) => f.taskId === task.id || f.ownerTaskId === task.id);
+  if (rows.length === 0) return null;
+  return (
+    <div className="stack-12" data-testid="task-findings">
+      <h3>Findings</h3>
+      {rows.map((f) => (
+        <div key={f.id} className="row" style={{ alignItems: 'baseline' }}>
+          <span className={`pill ${f.severity === 'minor' ? 'tone-idle' : 'tone-warn'}`}>{f.severity}</span>
+          <span className="s13">
+            <strong>{f.title}</strong>{' '}
+            <span className="muted">
+              {f.file}
+              {f.line === null ? '' : `:${f.line}`} · cycle {f.cycle} · {keyOf(f.taskId)} →{' '}
+              {f.ownerTaskId ? keyOf(f.ownerTaskId) : 'no owner'} · {FINDING_STATUS[f.status]}
+            </span>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function AgentLog({ run }: { run: Run | undefined }) {
@@ -404,6 +437,7 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
               ))}
             </div>
           ))}
+          <TaskFindings task={task} detail={d} />
         </section>
       )}
 

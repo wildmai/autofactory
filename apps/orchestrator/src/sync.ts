@@ -133,7 +133,7 @@ export class TrackerSync {
               `task:${t.id}:blocked-by:${b.id}`,
             );
       }
-      for (const id of superseded) await this.closeTaskIssue(tx, item, id, 'not_planned');
+      for (const id of superseded) await this.closeTaskIssue(tx, item, { id, cycle: 1 }, 'not_planned');
     }
     await this.planComment(tx, item);
 
@@ -291,30 +291,43 @@ export class TrackerSync {
   async closeTaskIssue(
     tx: TxContext,
     item: WorkItemRow,
-    taskId: string,
+    task: Pick<TaskRow, 'id' | 'cycle'>,
     reason: 'completed' | 'not_planned',
   ): Promise<void> {
-    if (!(await hasTaskIssue(tx, taskId))) return;
+    if (!(await hasTaskIssue(tx, task.id))) return;
+    // Per cycle: a task reopened by findings (docs/decisions/0028) closes again when it is accepted again.
     await this.put(
       tx,
       item,
-      { op: 'issue.close', issue: linkRef('task', taskId), reason },
-      `task:${taskId}:close`,
+      { op: 'issue.close', issue: linkRef('task', task.id), reason },
+      `task:${task.id}:close${task.cycle > 1 ? `:${task.cycle}` : ''}`,
     );
+  }
+
+  /** Docs/decisions/0028: an accepted task was reopened by findings; reopen its sub-issue and untick the plan. */
+  async reopenTaskIssue(tx: TxContext, item: WorkItemRow, task: TaskRow): Promise<void> {
+    if (await hasTaskIssue(tx, task.id))
+      await this.put(
+        tx,
+        item,
+        { op: 'issue.reopen', issue: linkRef('task', task.id) },
+        `task:${task.id}:reopen:${task.cycle}`,
+      );
+    await this.planComment(tx, item);
   }
 
   /** Work item settled: close every sub-issue still open; accepted tasks as completed. */
   async closeAll(tx: TxContext, item: WorkItemRow): Promise<void> {
     const rows = await tx.db.select().from(tasks).where(eq(tasks.workItemId, item.id));
     for (const t of rows)
-      await this.closeTaskIssue(tx, item, t.id, t.state === 'accepted' ? 'completed' : 'not_planned');
+      await this.closeTaskIssue(tx, item, t, t.state === 'accepted' ? 'completed' : 'not_planned');
     await this.planComment(tx, item);
   }
 
   /** Task left the board (accepted, failed, cancelled): close its sub-issue and tick the plan comment. */
   async taskSettled(tx: TxContext, item: WorkItemRow, task: TaskRow): Promise<void> {
     if (!TERMINAL_TASK.includes(task.state)) return;
-    await this.closeTaskIssue(tx, item, task.id, task.state === 'accepted' ? 'completed' : 'not_planned');
+    await this.closeTaskIssue(tx, item, task, task.state === 'accepted' ? 'completed' : 'not_planned');
     await this.planComment(tx, item);
   }
 

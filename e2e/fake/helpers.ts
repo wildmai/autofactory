@@ -30,6 +30,7 @@ export const report = (over: Record<string, unknown> = {}) => ({
   open_questions: [],
   risks: [],
   follow_ups: [],
+  findings: [],
   ...over,
 });
 

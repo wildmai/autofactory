@@ -220,7 +220,10 @@ export function renderPrBody(p: {
   issueRef: string;
   summary: string;
   tasks: Array<{ title: string; ref: string | null }>;
+  /** Minor findings the factory did not act on (docs/decisions/0028). */
+  minorFindings?: Array<{ title: string; file: string; line: number | null }>;
 }): string {
+  const minor = p.minorFindings ?? [];
   return [
     marker('pr'),
     `Closes ${p.issueRef}`,
@@ -230,6 +233,13 @@ export function renderPrBody(p: {
     '**Tasks**',
     ...p.tasks.map((t) => `- ${t.title}${t.ref ? ` (${t.ref})` : ''}`),
     '',
+    ...(minor.length
+      ? [
+          '**Known minor findings**',
+          ...minor.map((f) => `- ${f.title} (\`${f.file}${f.line === null ? '' : `:${f.line}`}\`)`),
+          '',
+        ]
+      : []),
     '_Opened by the software factory. A person merges._',
   ].join('\n');
 }

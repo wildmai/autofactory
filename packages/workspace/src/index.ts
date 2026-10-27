@@ -214,6 +214,26 @@ export class WorkspaceManager {
     return { ok: false, conflicts: conflicts.length ? conflicts : [r.stderr || r.stdout] };
   }
 
+  /**
+   * Docs/decisions/0028: brings a task branch up to the integration head before a reopened or rechecking run (a
+   * fast-forward when the task branch was merged already). A conflict is aborted and left for the merge on accept,
+   * which turns it into rework (section 11.3).
+   */
+  async syncTaskBranch(worktree: string, externalKey: string): Promise<MergeResult> {
+    const integration = await this.ensureIntegrationBranch(externalKey);
+    const r = await this.g(
+      worktree,
+      ['merge', '--no-edit', '-m', `factory: sync with ${integration}`, integration],
+      true,
+    );
+    if (r.exitCode === 0) return { ok: true, commit: (await this.g(worktree, ['rev-parse', 'HEAD'])).stdout };
+    const conflicts = (await this.g(worktree, ['diff', '--name-only', '--diff-filter=U'], true)).stdout
+      .split('\n')
+      .filter(Boolean);
+    await this.g(worktree, ['merge', '--abort'], true);
+    return { ok: false, conflicts: conflicts.length ? conflicts : [r.stderr || r.stdout] };
+  }
+
   /** Directory where the integration branch is checked out (for full checks before the PR). */
   async integrationCheckout(externalKey: string): Promise<string> {
     const integration = await this.ensureIntegrationBranch(externalKey);

@@ -248,6 +248,9 @@ export class FactorySink implements EffectSink {
         case 'subissue.close':
           await this.sync.taskSettled(tx, item, task);
           break;
+        case 'subissue.reopen':
+          await this.sync.reopenTaskIssue(tx, item, task);
+          break;
       }
     }
     // Failed, cancelled or superseded tasks close their sub-issue too (idempotent with subissue.close).

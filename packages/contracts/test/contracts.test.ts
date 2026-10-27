@@ -20,6 +20,7 @@ const validReport: WorkReport = {
   open_questions: [],
   risks: [],
   follow_ups: [],
+  findings: [],
 };
 
 describe('contracts', () => {
@@ -33,6 +34,23 @@ describe('contracts', () => {
     const r = validate('work_report', missing);
     expect(r.ok).toBe(false);
     expect(r.errors.join()).toContain('status');
+  });
+
+  it('requires findings on a work report, with the review finding shape (0028)', () => {
+    const finding = {
+      severity: 'major',
+      file: 'src/greet.js',
+      line: 4,
+      title: 'Empty name crashes',
+      detail: 'TypeError',
+      criterion_id: null,
+    };
+    expect(validate('work_report', { ...validReport, findings: [finding] }).ok).toBe(true);
+    expect(validate('work_report', { ...validReport, findings: [{ ...finding, severity: 'low' }] }).ok).toBe(
+      false,
+    );
+    const { findings: _f, ...missing } = validReport;
+    expect(validate('work_report', missing).errors.join()).toContain('findings');
   });
 
   it('rejects additional properties', () => {

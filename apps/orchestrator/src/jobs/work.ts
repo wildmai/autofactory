@@ -436,6 +436,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     maxCycles: task.maxCycles,
     sameFailureStreak: task.sameFailureStreak,
     routedFindings: routed,
+    readOnly: task.allowedPaths.length === 0,
     reopensLeft: config.policies.max_reopens - (await reopensUsed(ctx.db, item.id)),
   };
 

@@ -234,6 +234,61 @@ export class WorkspaceManager {
     return { ok: false, conflicts: conflicts.length ? conflicts : [r.stderr || r.stdout] };
   }
 
+  /** A detached worktree at `ref`, created once and reset to `ref` each time (nothing in it is kept). */
+  private async detachedWorktree(path: string, ref: string): Promise<string> {
+    const commit = (await this.g(this.repoDir, ['rev-parse', '--verify', `${ref}^{commit}`])).stdout;
+    if (!existsSync(path)) {
+      await this.g(this.repoDir, ['worktree', 'prune']);
+      mkdirSync(join(path, '..'), { recursive: true });
+      await this.g(this.repoDir, ['worktree', 'add', '--quiet', '--detach', path, commit]);
+      return path;
+    }
+    await this.g(path, ['checkout', '--quiet', '--force', '--detach', commit]);
+    await this.g(path, ['reset', '--quiet', '--hard', commit]);
+    // Keeps ignored files, such as the excluded skill folders.
+    await this.g(path, ['clean', '-fdq']);
+    return path;
+  }
+
+  /** Docs/decisions/0029: the checker's throwaway worktree, at the integration head. */
+  async checkerWorktree(externalKey: string): Promise<string> {
+    return this.detachedWorktree(
+      join(this.root, 'checker', slugKey(externalKey)),
+      await this.ensureIntegrationBranch(externalKey),
+    );
+  }
+
+  /** Docs/decisions/0029: a throwaway worktree at one commit, to run a check there (bisect). */
+  async probeWorktree(externalKey: string, commit: string): Promise<string> {
+    return this.detachedWorktree(join(this.root, 'probe', slugKey(externalKey)), commit);
+  }
+
+  /** Where the integration branch started: its merge base with `baseRef` (the default branch). */
+  async integrationBase(externalKey: string, baseRef: string): Promise<string> {
+    const integration = await this.ensureIntegrationBranch(externalKey);
+    return (await this.g(this.repoDir, ['merge-base', baseRef, integration])).stdout;
+  }
+
+  /** The task merges on the integration branch since `base`, oldest first (section 11.3: `--no-ff` merges). */
+  async taskMerges(externalKey: string, base: string): Promise<Array<{ commit: string; subject: string }>> {
+    const integration = await this.ensureIntegrationBranch(externalKey);
+    const r = await this.g(this.repoDir, [
+      'log',
+      '--first-parent',
+      '--merges',
+      '--reverse',
+      '--format=%H%x09%s',
+      `${base}..${integration}`,
+    ]);
+    return r.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [commit, subject] = line.split('\t');
+        return { commit: commit!, subject: subject ?? '' };
+      });
+  }
+
   /** Directory where the integration branch is checked out (for full checks before the PR). */
   async integrationCheckout(externalKey: string): Promise<string> {
     const integration = await this.ensureIntegrationBranch(externalKey);
@@ -259,6 +314,8 @@ export class WorkspaceManager {
     for (const dir of [
       join(this.root, 'worktrees', slugKey(externalKey)),
       join(this.root, 'merge', slugKey(externalKey)),
+      join(this.root, 'checker', slugKey(externalKey)),
+      join(this.root, 'probe', slugKey(externalKey)),
     ]) {
       if (existsSync(dir)) {
         await this.g(this.repoDir, ['worktree', 'remove', '--force', dir], true);

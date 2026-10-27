@@ -231,7 +231,7 @@ export function createJevJudgments(
     return [...byId.values()];
   }
 
-  async function failureClass(i: AcceptanceInput & { lastDecision: string | null }) {
+  async function failureClass(i: AcceptanceInput & { task: TaskRow; lastDecision: string | null }) {
     const config = configOf(i.project);
     const svc = await serviceFor(i.project);
     const accepted = await acceptanceFor(i.project, i.item, i.task, i.cycle);

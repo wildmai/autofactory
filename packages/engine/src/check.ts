@@ -1,0 +1,123 @@
+// Docs/decisions/0029: the work item's Act after its Check phase (rules C1–C4, first match wins).
+import type { WorkReport } from '@factory/contracts';
+
+export type ItemCheckInput = {
+  /** The full command checks on the integration branch passed. */
+  checksOk: boolean;
+  /** Failed checks that fail at the integration branch's base too: the default branch was already broken. */
+  brokenBase: string[];
+  /** Failed checks bisect could not place on one task's merge. */
+  unplacedChecks: string[];
+  /** The checker's run, when the full checks passed and it ran. */
+  checker: {
+    status: 'succeeded' | 'failed' | 'timeout' | 'invalid_output' | 'cancelled';
+    error: string | null;
+    /** The previous checker run of this round failed too. */
+    retried: boolean;
+  } | null;
+  report: WorkReport | null;
+  /** check.acceptance on the checker's report, one answer per item-level criterion. */
+  acceptance: Array<{ id: string; p: number }>;
+  thresholds: { auto: number; supervisor: number };
+  /** Blocker or major findings (or failed checks) routed to an owner task. */
+  routed: Array<{ owner: string; file: string; title: string }>;
+  /** Blocker or major findings no task owns. */
+  unrouted: Array<{ file: string; title: string }>;
+  /** F1, F2, C2 and C3 decisions left on the work item (policies.max_reopens). */
+  reopensLeft: number;
+};
+
+export type ItemCheckOutcome = {
+  rule: 'C0' | 'C1' | 'C2' | 'C3' | 'C4';
+  action: 'retry' | 'pass' | 'reopen' | 'replan' | 'escalate';
+  reason: string;
+  /** reopen: the keys of the tasks to reopen. */
+  owners?: string[];
+  /** pass: criteria judged between the supervisor and auto thresholds (listed in the PR; no auto-merge). */
+  uncertain?: string[];
+};
+
+const list = (xs: string[]) => xs.join('; ');
+
+/** The whole-issue criterion every work item's Check phase is judged on. */
+export const ISSUE_CRITERION = {
+  id: 'ISSUE',
+  text: 'The merged change does what the issue asks, end to end',
+} as const;
+
+/** The work item's criteria: each task's, as `<task key>/<id>`, then ISSUE. */
+export function itemCriteria(
+  planTasks: Array<{ key: string; acceptance: unknown }>,
+): Array<{ id: string; text: string }> {
+  return [
+    ...planTasks.flatMap((t) =>
+      (t.acceptance as Array<{ id: string; text: string }>).map((c) => ({
+        id: `${t.key}/${c.id}`,
+        text: c.text,
+      })),
+    ),
+    { ...ISSUE_CRITERION },
+  ];
+}
+
+export function decideItemCheck(i: ItemCheckInput): ItemCheckOutcome {
+  const { auto, supervisor } = i.thresholds;
+  const run = i.checker;
+  // C0 / C4: a checker run that crashed or returned an invalid report is retried once.
+  if (run && run.status !== 'succeeded') {
+    const what = `${run.status}${run.error ? ` (${run.error})` : ''}`;
+    return run.retried
+      ? { rule: 'C4', action: 'escalate', reason: `The checker run failed again: ${what}.` }
+      : { rule: 'C0', action: 'retry', reason: `The checker run failed: ${what}; running it once more.` };
+  }
+  if (i.brokenBase.length)
+    return {
+      rule: 'C4',
+      action: 'escalate',
+      reason: `Check ${i.brokenBase.join(', ')} already fails on the default branch, before any of this work: a person has to fix the branch first.`,
+    };
+  // C2: problems placed on a task's work go back to that task.
+  if (i.routed.length && i.reopensLeft > 0) {
+    const owners = [...new Set(i.routed.map((f) => f.owner))];
+    return {
+      rule: 'C2',
+      action: 'reopen',
+      owners,
+      reason: `Found ${i.routed.length} problem(s) in the work of ${owners.join(', ')}: ${list(i.routed.map((f) => `${f.title} (${f.owner}: ${f.file})`))}. Reopening ${owners.join(', ')}.`,
+    };
+  }
+  // report_consistent is not a criterion the checker claims: only an answer below the supervisor threshold fails it.
+  const claimed = (id: string) =>
+    id === 'report_consistent' || i.report?.acceptance.find((a) => a.id === id)?.met === true;
+  const unmet = i.acceptance.filter((a) => a.p < supervisor || (a.p < auto && !claimed(a.id)));
+  const problems = [
+    ...(i.checksOk ? [] : i.unplacedChecks.length ? [`failed checks: ${i.unplacedChecks.join(', ')}`] : []),
+    ...(run && i.report?.status !== 'done'
+      ? [`the checker reported ${i.report?.status ?? 'no report'}`]
+      : []),
+    ...i.unrouted.map((f) => `${f.title} (${f.file})`),
+    ...i.routed.map((f) => `${f.title} (${f.owner}: ${f.file})`),
+    ...(unmet.length
+      ? [`criteria not met: ${unmet.map((a) => `${a.id} (${a.p.toFixed(2)})`).join(', ')}`]
+      : []),
+  ];
+  // C1: everything passed; answers in the supervisor band that the checker proved are listed, not blocking.
+  if (problems.length === 0 && i.checksOk && run)
+    return {
+      rule: 'C1',
+      action: 'pass',
+      uncertain: i.acceptance.filter((a) => a.p < auto && a.id !== 'report_consistent').map((a) => a.id),
+      reason: 'The merged work passed the full checks and the checker found every criterion met.',
+    };
+  if (i.reopensLeft > 0)
+    return {
+      rule: 'C3',
+      action: 'replan',
+      reason: `The checker found problems no single task owns: ${list(problems)}. Replan to fix them.`,
+    };
+  return {
+    rule: 'C4',
+    action: 'escalate',
+    reason: `The merged work still has problems and the reopen limit is used up: ${list(problems)}.`,
+  };
+}

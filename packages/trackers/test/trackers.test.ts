@@ -81,6 +81,15 @@ describe('labels and renderers', () => {
       }),
     ).toContain('**Known minor findings**\n- Name the constant (`src/greet.js:3`)');
   });
+  it('lists criteria judged uncertain in the PR body (0029)', () => {
+    const base = { issueRef: '#7', summary: 'Adds greet()', tasks: [] };
+    expect(renderPrBody(base)).not.toContain('Judged uncertain');
+    expect(
+      renderPrBody({ ...base, uncertain: [{ id: 'ISSUE', text: 'Does what the issue asks' }] }),
+    ).toContain(
+      '**Judged uncertain** (a person should check these before merging)\n- ISSUE: Does what the issue asks',
+    );
+  });
   it('keeps human labels when setting factory labels', () => {
     expect(
       mergeLabels(['bug', 'factory:kind/feature', 'factory'], ['factory:kind/bug', 'factory:blocked']),

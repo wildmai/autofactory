@@ -42,6 +42,7 @@ import { execVersion } from './doctor';
 import { FactorySink } from './effects';
 import type { Env } from './env';
 import { buildServer } from './http/server';
+import { checkerJob } from './jobs/checker';
 import {
   analystJob,
   ingest,
@@ -300,6 +301,11 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       'integrate',
       { concurrency: 1 },
       wrap('integrate', (d: { workItemId: string }) => integrateJob(ctx, d)),
+    );
+    await queue.work(
+      'checker',
+      { concurrency: 1 },
+      wrap('checker', (d: { workItemId: string }) => checkerJob(ctx, d)),
     );
     await queue.work(
       'verify',

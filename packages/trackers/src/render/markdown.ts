@@ -222,8 +222,11 @@ export function renderPrBody(p: {
   tasks: Array<{ title: string; ref: string | null }>;
   /** Minor findings the factory did not act on (docs/decisions/0028). */
   minorFindings?: Array<{ title: string; file: string; line: number | null }>;
+  /** Criteria the checker proved but Jev judged below the auto threshold (docs/decisions/0029). */
+  uncertain?: Array<{ id: string; text: string }>;
 }): string {
   const minor = p.minorFindings ?? [];
+  const uncertain = p.uncertain ?? [];
   return [
     marker('pr'),
     `Closes ${p.issueRef}`,
@@ -237,6 +240,13 @@ export function renderPrBody(p: {
       ? [
           '**Known minor findings**',
           ...minor.map((f) => `- ${f.title} (\`${f.file}${f.line === null ? '' : `:${f.line}`}\`)`),
+          '',
+        ]
+      : []),
+    ...(uncertain.length
+      ? [
+          '**Judged uncertain** (a person should check these before merging)',
+          ...uncertain.map((c) => `- ${c.id}: ${c.text}`),
           '',
         ]
       : []),

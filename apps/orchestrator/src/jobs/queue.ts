@@ -11,6 +11,7 @@ export const QUEUES = [
   'checks',
   'act',
   'integrate',
+  'checker',
   'verify',
   'reconcile',
   'tick',
@@ -39,6 +40,7 @@ const NO_RETRY: ReadonlySet<QueueName> = new Set([
   'analyst',
   'checks',
   'integrate',
+  'checker',
   'role-test',
 ]);
 

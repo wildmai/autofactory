@@ -1,19 +1,7 @@
 import { join } from 'node:path';
 import { runChecks } from '@factory/checks';
-import {
-  and,
-  appendEvent,
-  asc,
-  bindings,
-  eq,
-  findings,
-  plans,
-  sql,
-  tasks,
-  withTx,
-  workItems,
-} from '@factory/db';
-import { marker, renderPrBody } from '@factory/trackers';
+import { and, appendEvent, asc, eq, plans, sql, tasks, withTx, workItems } from '@factory/db';
+import { marker } from '@factory/trackers';
 import type { Provider } from '@factory/trackers';
 import { integrationBranch } from '@factory/workspace';
 import { type AppContext, configOf, loadProject } from '../context';
@@ -21,11 +9,13 @@ import { latestRun } from '../effects';
 import { enqueueOutbox, linkRef, linkText } from '../outbox';
 import { openInternalIssue } from '../schedules';
 import { spendToday } from '../spend';
-import { hasTaskIssue } from '../sync';
+import { checkerOn, placeFailedChecks } from './checker';
+import { markReady, publishPr } from './pr';
 
 /**
  * Section 11.3: when every task is accepted, run the full checks on the integration branch, push it,
- * open a draft PR, and mark it ready when the checks pass.
+ * open a draft PR, and mark it ready when the checks pass. Docs/decisions/0029: with the checker on, passing checks
+ * start the checker, and failing ones are placed by bisect.
  */
 export async function integrateJob(ctx: AppContext, data: { workItemId: string }): Promise<void> {
   const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
@@ -53,99 +43,15 @@ export async function integrateJob(ctx: AppContext, data: { workItemId: string }
     },
   });
 
-  const branch = await ws.pushIntegration(item.externalKey);
-  const provider = item.provider as Provider;
-  const [plan] = await ctx.db
-    .select()
-    .from(plans)
-    .where(and(eq(plans.workItemId, item.id), eq(plans.active, true)));
-  const planTasks = plan
-    ? await ctx.db.select().from(tasks).where(eq(tasks.planId, plan.id)).orderBy(asc(tasks.createdAt))
-    : [];
-  // The code host is GitHub when it is bound (section 7.4); a Linear issue gets the PR URL as a link. With no
-  // GitHub binding the pushed integration branch is the deliverable (docs/decisions/0007).
-  const [host] = await ctx.db
-    .select({ id: bindings.id })
-    .from(bindings)
-    .where(and(eq(bindings.projectId, project.id), eq(bindings.provider, 'github')));
-  const taskRefs = [];
-  for (const t of planTasks)
-    taskRefs.push({
-      title: `${t.key}: ${t.title}`,
-      ref: (await hasTaskIssue({ db: ctx.db }, t.id))
-        ? provider === 'github'
-          ? `#${linkText('task', t.id, 'external_number')}`
-          : linkText('task', t.id, 'external_number')
-        : null,
-    });
-  const minorFindings = await ctx.db
-    .select({ title: findings.title, file: findings.file, line: findings.line })
-    .from(findings)
-    .where(and(eq(findings.workItemId, item.id), eq(findings.severity, 'minor')))
-    .orderBy(asc(findings.createdAt));
-  const body = renderPrBody({
-    issueRef: provider === 'github' ? `#${item.externalId}` : item.url,
-    summary: (plan?.body as { summary?: string } | undefined)?.summary ?? item.title,
-    tasks: taskRefs,
-    minorFindings,
-  });
-  const pr = {
-    op: 'pr.upsert' as const,
-    head: branch,
-    base: config.project.default_branch,
-    title: `${item.externalKey}: ${item.title}`,
-    body,
-    issue: item.externalId,
-  };
-  const link = { entityType: 'pr', entityId: item.id };
-  const head = (await ws.head(branch)).slice(0, 12);
-  const sendPr = async (draft: boolean) => {
-    if (!host) return;
-    await enqueueOutbox(ctx.db, {
-      projectId: project.id,
-      provider: 'github',
-      op: { ...pr, draft },
-      idempotencyKey: `${item.id}:pr:${draft ? 'draft' : 'ready'}:${head}`,
-      link,
-    });
-    if (provider === 'linear')
-      await enqueueOutbox(ctx.db, {
-        projectId: project.id,
-        provider: 'linear',
-        op: { ...pr, draft, url: linkText('pr', item.id, 'url') },
-        idempotencyKey: `${item.id}:pr:attach`,
-      });
-  };
-  await sendPr(true);
-  if (!host)
-    await appendEvent(ctx.db, {
-      projectId: project.id,
-      workItemId: item.id,
-      type: 'integration.pushed',
-      data: { branch, head, pr: null },
-    });
-
-  if (failed.length) {
+  await publishPr(ctx, item, { draft: true });
+  const on = checkerOn(item, project);
+  // Docs/decisions/0029: a failed check is placed on the task merge that broke it, then rules C2–C4 decide.
+  if (failed.length && on && (await placeFailedChecks(ctx, item, ws, checkout, failed))) return;
+  if (failed.length && !on) {
     const reason = `Full checks failed on ${integrationBranch(item.externalKey)}: ${failed.map((f) => f.summary).join('; ')}`;
     await ctx.engine.workItem(item.id, { type: 'integration.failed', reason });
-  } else {
-    await sendPr(false);
-    // Docs/decisions/0024: merge without a person when the project allows it and the plan did not ask for one.
-    // Queued in the pr.ready transaction, after the ready PR (FIFO per target); onSent moves the item to done.
-    const needsPerson = (plan?.body as { needs_human_approval?: boolean } | undefined)?.needs_human_approval;
-    const autoMerge = Boolean(host) && config.policies.auto_merge && !needsPerson;
-    await withTx(ctx.database.pool, async (tx) => {
-      if (autoMerge)
-        await enqueueOutbox(tx.db, {
-          projectId: project.id,
-          provider: 'github',
-          op: { op: 'pr.merge', pr: linkRef('pr', item.id, 'external_number'), title: pr.title },
-          idempotencyKey: `${item.id}:pr:merge:${head}`,
-          link: { entityType: 'work_item', entityId: item.id },
-        });
-      await ctx.engine.workItem(item.id, { type: 'pr.ready' }, { tx });
-    });
-  }
+  } else if (on) await ctx.engine.workItem(item.id, { type: 'integration.passed' });
+  else await markReady(ctx, item);
   ctx.notify();
 }
 

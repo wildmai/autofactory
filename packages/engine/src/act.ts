@@ -33,8 +33,10 @@ export type ActInput = {
   supervisorDecision?: Decision;
   /** F1 (docs/decisions/0028): this run's findings that code routed to another task, by owner key. */
   routedFindings?: Array<{ owner: string; file: string; title: string }>;
-  /** F1 decisions left on this work item (policies.max_reopens). */
+  /** F1, F2, C2 and C3 decisions left on this work item (policies.max_reopens). */
   reopensLeft?: number;
+  /** F2 (docs/decisions/0029): the task has no allowed paths, so a rework cannot fix what it found. */
+  readOnly?: boolean;
 };
 
 export type ActOutcome =
@@ -122,6 +124,28 @@ export function decideAct(i: ActInput): ActOutcome {
       `Found ${routed.length} problem(s) in the work of ${owners.join(', ')}: ${problems}. Reopening ${owners.join(', ')}, then checking again.`,
       { owners },
     );
+  }
+  // F2 (docs/decisions/0029): a task that may not change files found problems nothing could place. Reworking it
+  // cannot help, so the supervisor replans with what it found.
+  if (i.readOnly && (i.reopensLeft ?? 0) > 0) {
+    const severe = [...(i.review?.findings ?? []), ...(i.review ? [] : (i.report?.findings ?? []))].filter(
+      (f) => f.severity === 'blocker' || f.severity === 'major',
+    );
+    const problems = [
+      ...severe.map((f) => `${f.severity}: ${f.title} (${f.file})`),
+      ...(i.review?.verdict === 'request_changes' && severe.length === 0
+        ? [`the review asks for changes: ${i.review.summary}`]
+        : []),
+      ...i.checks.filter((c) => !c.ok && c.required).map((c) => `check ${c.name} failed`),
+      ...(i.report && i.report.status !== 'done' ? [`the report says ${i.report.status}`] : []),
+      ...i.acceptance.filter((a) => a.p < supervisor).map((a) => `${a.id} not met (${a.p.toFixed(2)})`),
+    ];
+    if (problems.length)
+      return decide(
+        'replan',
+        'F2',
+        `This task may not change files, and found problems no task owns: ${problems.join('; ')}. Replan to fix them.`,
+      );
   }
   // R4 blocked with questions
   if (i.report?.status === 'blocked' && i.report.open_questions.length > 0) {

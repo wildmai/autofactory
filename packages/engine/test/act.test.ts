@@ -111,6 +111,40 @@ describe('Act rules (section 6.3)', () => {
       'need:failure_class',
     ],
     [
+      'F2 a read-only task with an unplaced finding replans (0029)',
+      base({
+        review: {
+          verdict: 'request_changes',
+          summary: 's',
+          findings: [
+            { severity: 'major', file: 'docs/x.md', line: null, title: 't', detail: 'd', criterion_id: null },
+          ],
+        },
+        readOnly: true,
+        reopensLeft: 2,
+      }),
+      'F2:replan',
+    ],
+    [
+      'F2 comes after F1',
+      base({
+        review: { verdict: 'request_changes', summary: 's', findings: [] },
+        routedFindings: [{ owner: 'be', file: 'src/a.js', title: 't' }],
+        readOnly: true,
+        reopensLeft: 2,
+      }),
+      'F1:recheck',
+    ],
+    [
+      'F2 not for a task that can change files: the failure class decides',
+      base({
+        review: { verdict: 'request_changes', summary: 's', findings: [] },
+        reopensLeft: 2,
+      }),
+      'need:failure_class',
+    ],
+    ['F2 not when the read-only task found nothing', base({ readOnly: true, reopensLeft: 2 }), 'R5:accept'],
+    [
       'R5 ignores a failed optional check',
       base({ checks: [{ name: 'custom:x', ok: false, required: false }] }),
       'R5:accept',

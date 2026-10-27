@@ -85,6 +85,11 @@ export type WorkItemEvent =
   | { type: 'pr.ready' }
   | { type: 'answer.posted' }
   | { type: 'integration.failed'; reason: string }
+  /** Docs/decisions/0029: the work item's Check phase (the checker) and its Act (rules C1–C4). */
+  | { type: 'integration.passed' }
+  | { type: 'check.retry' }
+  | { type: 'check.reopen'; reason: string }
+  | { type: 'check.replan'; note: string }
   | { type: 'pr.merged'; hasWriteAccess: boolean }
   | { type: 'budget.exceeded'; reason: string };
 
@@ -105,13 +110,15 @@ export type WorkItemEffect =
         | 'escalation'
         | 'paused'
         | 'resumed'
-        | 'cancelled';
+        | 'cancelled'
+        | 'check';
       reason?: string;
     }
   | { type: 'attention'; reason: string }
   | { type: 'attention.clear' }
   | { type: 'plan.apply' }
   | { type: 'integrate' }
+  | { type: 'checker.run' }
   | { type: 'subissues.close' }
   | { type: 'runs.pause' }
   | { type: 'runs.kill' }
@@ -355,6 +362,22 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
           ],
         };
       }
+      // Docs/decisions/0029: the full checks passed; the checker checks the merged work against the issue.
+      if (event.type === 'integration.passed' || event.type === 'check.retry')
+        return { next: 'accepting', effects: [{ type: 'checker.run' }] };
+      // C2: the owners of the findings were reopened; the item works again and comes back to its Check phase.
+      if (event.type === 'check.reopen')
+        return { next: 'in_progress', effects: [comment('check', event.reason), { type: 'status.sync' }] };
+      // C3: nothing could be placed; the supervisor replans with the checker's findings.
+      if (event.type === 'check.replan')
+        return {
+          next: 'replanning',
+          effects: [
+            comment('check', event.note),
+            { type: 'supervisor', mode: 'replan', note: event.note },
+            { type: 'status.sync' },
+          ],
+        };
       // Question playbook (section 9.3, docs/decisions/0005): the analyst's answer is the deliverable, no PR.
       if (event.type === 'answer.posted') {
         return {

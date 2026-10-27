@@ -183,7 +183,7 @@ export type WorkItemDetail = {
 /** A problem one task found in another task's work (docs/decisions/0028). */
 export type Finding = {
   id: string;
-  taskId: string;
+  taskId: string | null;
   cycle: number;
   severity: 'blocker' | 'major' | 'minor';
   file: string;

@@ -1,0 +1,19 @@
+id: checker
+name: Checker
+group: worker
+description: Checks the merged work against the issue, end to end, in the work item's Check phase (docs/decisions/0029).
+harness: claude_code
+model: null
+prompt_file: prompt.md
+workspace: worktree
+permissions:
+  claude: { permission_mode: acceptEdits }
+  codex:  { sandbox: workspace-write }
+tools:
+  # It may run the project's runtime and check commands (added per run, docs/decisions/0014 and 0023).
+  allow: ["Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)"]
+  deny:  ["Edit", "Write", "Bash(git push:*)", "Bash(git commit:*)"]
+skills: ["test-evidence", "smoke-tests"]
+mcp_servers: []
+budget: { max_minutes: 20, max_cycles: 1, max_cost_usd: 2, max_turns: 80 }
+output_schema: work_report

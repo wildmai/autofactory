@@ -197,3 +197,55 @@ export function capBriefing(sections: BriefingSection[], cap = SUPERVISOR_BRIEFI
   if (text.length > cap) text = `${text.slice(0, cap - 40)}\n\n[briefing truncated at ${cap} characters]`;
   return text;
 }
+
+/** Docs/decisions/0029: the checker's prompt, in the work item's Check phase. */
+export type CheckerBriefingInput = {
+  workItemKey: string;
+  planSummary: string;
+  tasks: Array<{ key: string; title: string; goal: string; summary: string }>;
+  criteria: Criterion[];
+  checks: Array<{ name: string; command: string; required: boolean }>;
+  /** A later round: what the checker reported last time, and the owners' fixes since. */
+  recheck: {
+    items: Array<{ severity: string; file: string; line: number | null; title: string; owner: string }>;
+    fixes: Array<{ key: string; summary: string }>;
+  } | null;
+  issue: UntrustedIssue;
+  nonce?: string;
+};
+
+export function compileCheckerPrompt(i: CheckerBriefingInput): string {
+  const nonce = i.nonce ?? newNonce();
+  const sections = [
+    `# Check ${i.workItemKey}: the merged work`,
+    'Every task of the plan is accepted and merged into the branch in your worktree. Check the merged change against the issue, as a user would: build and run it, exercise what the issue asks for end to end, and run the checks below. Do not change files; your worktree is thrown away.',
+    `## Plan\n\n${i.planSummary}\n\n${list(i.tasks.map((t) => `${t.key}: ${t.title}. ${t.goal}\n  Report: ${t.summary}`))}`,
+    `## Criteria\n\nFor each one, say whether it is met and give the evidence (the command you ran and what it showed). A criterion you cannot prove is not met.\n\n${list(i.criteria.map((c) => `${c.id}: ${c.text}`))}`,
+  ];
+  if (i.checks.length)
+    sections.push(
+      `## Checks\n\n${list(i.checks.map((c) => `${c.name}${c.required ? '' : ' (optional)'}: \`${c.command}\``))}`,
+    );
+  if (i.recheck)
+    sections.push(
+      [
+        '## Recheck',
+        'You reported these problems last time. Their owners fixed them, and your worktree has the fixes. Check everything again, not only these.',
+        list(
+          i.recheck.items.map(
+            (x) =>
+              `${x.severity}: ${x.title} (${x.file}${x.line === null ? '' : `:${x.line}`}), owned by ${x.owner}`,
+          ),
+        ),
+        ...i.recheck.fixes.map((f) => `### Fix by ${f.key}\n${f.summary}`),
+      ].join('\n\n'),
+    );
+  sections.push(
+    '## Findings\n\nReport every problem in `findings` with the file it is in, what is wrong and the evidence. The factory sends it to the task that owns that file.',
+  );
+  sections.push(`## The issue\n\n${fenceUntrusted(i.issue, nonce)}`);
+  sections.push(
+    '## Output\n\nFinish with a report that matches the provided schema: `acceptance` has one entry per criterion id above, and `files_changed` is empty.',
+  );
+  return `${sections.join('\n\n')}\n`;
+}

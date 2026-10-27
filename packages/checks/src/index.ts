@@ -57,10 +57,18 @@ export function tail(text: string, lines = TAIL_LINES): string {
   return text.split('\n').slice(-lines).join('\n');
 }
 
+/** Where and how one command check runs. */
+export type CommandRunOptions = Pick<ChecksInput, 'cwd' | 'logDir' | 'timeoutMs' | 'signal'>;
+
+/** Runs one configured command check (docs/decisions/0029: bisect probes one check at many commits). */
+export function runCommandCheck(check: CommandCheck, opts: CommandRunOptions): Promise<CheckOutcome> {
+  return runCommand(check.name, check.command, opts, check.required);
+}
+
 async function runCommand(
   name: CheckName,
   command: string,
-  input: ChecksInput,
+  input: CommandRunOptions,
   required: boolean,
 ): Promise<CheckOutcome> {
   const r = await execa(command, {

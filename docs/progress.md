@@ -335,3 +335,12 @@ Fixes from the run:
   that owns the file, and rule F1 reopens it: the owner resumes its own session with the findings and the reporter's
   failed checks, its branch takes in the integration head, and the reporter checks again once the fix is accepted.
   `policies.max_reopens` (default 3) bounds it; minor findings are listed in the PR (0028).
+- The work item's Check phase only ran the full checks: nobody checked the merged change against the issue, a
+  failed merged check escalated even when one task's merge broke it, and a reviewer's unplaceable finding reworked
+  the reviewer. Now a `checker` role runs the merged work end to end in a throwaway worktree, Jev judges every
+  task's criteria plus `ISSUE` on its report, and rules C1–C4 decide: PR ready (uncertain answers listed, no
+  auto-merge), reopen the owners (C2, findings routed by file), replan (C3), or escalate (C4). A failed merged check
+  is rerun, run at the base (a broken default branch escalates) and bisected over the task merges to the task that
+  broke it. A read-only task's unplaceable finding replans (F2). `policies.checker` (default true) turns it on;
+  F1, F2, C2 and C3 share `policies.max_reopens`. Migration `0003` adds the `checker` run kind and lets a finding
+  have no reporting task (0029).

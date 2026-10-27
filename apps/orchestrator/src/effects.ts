@@ -117,6 +117,9 @@ export class FactorySink implements EffectSink {
         case 'integrate':
           await this.send(tx, 'integrate', { workItemId: item.id }, `integrate:${item.id}:${stamp}`);
           break;
+        case 'checker.run':
+          await this.send(tx, 'checker', { workItemId: item.id }, `checker:${item.id}:${stamp}`);
+          break;
         case 'subissues.close':
           await this.sync.closeAll(tx, item);
           break;
@@ -328,6 +331,7 @@ export class FactorySink implements EffectSink {
           paused: 'paused this item. Resume with `/factory resume`.',
           resumed: 'resumed this item.',
           cancelled: 'stopped work on this item.',
+          check: `checked the merged work. ${reason ?? ''}`,
         };
         return this.comment(
           tx,

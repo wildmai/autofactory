@@ -68,7 +68,14 @@ export const taskState = pgEnum('task_state', [
   'superseded',
 ]);
 export const harnessKind = pgEnum('harness_kind', ['claude_code', 'codex']);
-export const runKind = pgEnum('run_kind', ['worker', 'supervisor', 'reviewer', 'jev_fallback', 'test_run']);
+export const runKind = pgEnum('run_kind', [
+  'worker',
+  'supervisor',
+  'reviewer',
+  'jev_fallback',
+  'test_run',
+  'checker',
+]);
 export const runStatus = pgEnum('run_status', [
   'queued',
   'running',
@@ -311,9 +318,8 @@ export const findings = pgTable(
     workItemId: uuid('work_item_id')
       .notNull()
       .references(() => workItems.id),
-    taskId: uuid('task_id')
-      .notNull()
-      .references(() => tasks.id),
+    /** The reporting task; null for the work item's checker (docs/decisions/0029). */
+    taskId: uuid('task_id').references(() => tasks.id),
     runId: uuid('run_id').references(() => runs.id),
     cycle: integer('cycle').notNull(),
     severity: text('severity').notNull(),

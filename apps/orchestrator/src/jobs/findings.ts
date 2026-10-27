@@ -8,6 +8,7 @@ import {
   findings,
   inArray,
   isNotNull,
+  isNull,
   newId,
   type runs,
   sql,
@@ -84,10 +85,11 @@ export async function recordFindings(
     }));
 }
 
-/** F1 decisions so far on this work item (policies.max_reopens). */
+/** Decisions that findings started on this work item: F1, F2, C2 and C3 (policies.max_reopens). */
 export async function reopensUsed(db: Db, workItemId: string): Promise<number> {
   const r = await db.execute<{ n: number }>(
-    sql`select count(*)::int as n from decisions where work_item_id = ${workItemId} and rule_id = 'F1'`,
+    sql`select count(*)::int as n from decisions
+        where work_item_id = ${workItemId} and rule_id in ('F1', 'F2', 'C2', 'C3')`,
   );
   return r.rows[0]?.n ?? 0;
 }
@@ -115,18 +117,23 @@ export async function findingsFor(db: Db, task: TaskRow) {
     .from(findings)
     .where(and(eq(findings.ownerTaskId, task.id), eq(findings.status, 'routed')));
   const groups = new Map<string, typeof rows>();
-  for (const f of rows)
-    groups.set(`${f.taskId}:${f.cycle}`, [...(groups.get(`${f.taskId}:${f.cycle}`) ?? []), f]);
+  for (const f of rows) {
+    const k = `${f.taskId ?? 'checker'}:${f.cycle}`;
+    groups.set(k, [...(groups.get(k) ?? []), f]);
+  }
   const out = [];
   for (const items of groups.values()) {
     const { taskId, cycle } = items[0]!;
-    const [from] = await db.select().from(tasks).where(eq(tasks.id, taskId));
-    const failed = await db
-      .select()
-      .from(checks)
-      .where(and(eq(checks.taskId, taskId), eq(checks.cycle, cycle), eq(checks.ok, false)));
+    // No reporting task: the work item's checker found it (docs/decisions/0029); a failed check's log is in the detail.
+    const [from] = taskId ? await db.select().from(tasks).where(eq(tasks.id, taskId)) : [];
+    const failed = taskId
+      ? await db
+          .select()
+          .from(checks)
+          .where(and(eq(checks.taskId, taskId), eq(checks.cycle, cycle), eq(checks.ok, false)))
+      : [];
     out.push({
-      from: { key: from?.key ?? '?', role: from?.roleId ?? '?' },
+      from: from ? { key: from.key, role: from.roleId } : { key: 'checker', role: 'checker' },
       items: items.map((f) => ({
         severity: f.severity,
         file: f.file,
@@ -152,6 +159,26 @@ export async function recheckFor(db: Db, task: TaskRow) {
     .where(
       and(eq(findings.taskId, task.id), eq(findings.cycle, task.cycle - 1), isNotNull(findings.ownerTaskId)),
     );
+  return recheckOf(db, rows);
+}
+
+/** The same for the work item's checker (docs/decisions/0029): what its previous round sent to owners. */
+export async function checkerRecheckFor(db: Db, workItemId: string, round: number) {
+  const rows = await db
+    .select()
+    .from(findings)
+    .where(
+      and(
+        eq(findings.workItemId, workItemId),
+        isNull(findings.taskId),
+        eq(findings.cycle, round - 1),
+        isNotNull(findings.ownerTaskId),
+      ),
+    );
+  return recheckOf(db, rows);
+}
+
+async function recheckOf(db: Db, rows: Array<typeof findings.$inferSelect>) {
   if (rows.length === 0) return null;
   const ownerIds = [...new Set(rows.map((f) => f.ownerTaskId!))];
   const owners = await db.select().from(tasks).where(inArray(tasks.id, ownerIds));
@@ -184,4 +211,95 @@ export async function needsBranchSync(db: Db, task: TaskRow): Promise<boolean> {
     where (owner_task_id = ${task.id} and status = 'routed')
        or (task_id = ${task.id} and cycle = ${task.cycle - 1} and status in ('routed', 'fixed'))`);
   return (r.rows[0]?.n ?? 0) > 0;
+}
+
+/** A finding of the work item's Check phase (docs/decisions/0029), with the owner bisect found, if any. */
+export type ItemFinding = { finding: Finding; ownerKey?: string | null };
+
+/**
+ * Stores the Check phase's findings for one round: the checker's (routed by file, as 0028) and failed checks
+ * (routed to the merge bisect placed them on). No reporting task. Returns the blocker or major ones, routed or not.
+ */
+export async function recordItemFindings(
+  db: Db,
+  item: WorkItemRow,
+  planTasks: TaskRow[],
+  runId: string | null,
+  round: number,
+  found: ItemFinding[],
+): Promise<{
+  routed: Array<{ owner: string; ownerId: string; file: string; title: string }>;
+  unrouted: Array<{ file: string; title: string }>;
+}> {
+  const routing = [];
+  for (const t of planTasks) {
+    const r = await latestRun({ db }, t.id);
+    routing.push({
+      id: t.id,
+      key: t.key,
+      state: t.state,
+      allowedPaths: t.allowedPaths,
+      filesChanged: (r?.output as { files_changed?: string[] } | null)?.files_changed ?? [],
+    });
+  }
+  const byFile = routeFindings(
+    found.filter((f) => f.ownerKey === undefined).map((f) => f.finding),
+    { id: '', allowedPaths: [] },
+    routing,
+  );
+  const placed = found
+    .filter((f) => f.ownerKey !== undefined)
+    .map((f) => {
+      const owner = planTasks.find((t) => t.key === f.ownerKey);
+      return {
+        finding: f.finding,
+        status: owner ? 'routed' : 'unrouted',
+        ownerId: owner?.id ?? null,
+      } as const;
+    });
+  const out = {
+    routed: [] as Array<{ owner: string; ownerId: string; file: string; title: string }>,
+    unrouted: [] as Array<{ file: string; title: string }>,
+  };
+  for (const r of [...byFile, ...placed]) {
+    await db.insert(findings).values({
+      id: newId(),
+      workItemId: item.id,
+      taskId: null,
+      runId,
+      cycle: round,
+      severity: r.finding.severity,
+      file: r.finding.file,
+      line: r.finding.line,
+      title: r.finding.title,
+      detail: r.finding.detail,
+      criterionId: r.finding.criterion_id,
+      ownerTaskId: r.ownerId,
+      status: r.status,
+    });
+    if (r.status === 'routed')
+      out.routed.push({
+        owner: planTasks.find((t) => t.id === r.ownerId)?.key ?? '?',
+        ownerId: r.ownerId!,
+        file: r.finding.file,
+        title: r.finding.title,
+      });
+    else if (r.status === 'unrouted') out.unrouted.push({ file: r.finding.file, title: r.finding.title });
+  }
+  return out;
+}
+
+/** C2 did not apply: the round's findings were not sent back to their owners. */
+export async function unrouteRound(db: Db, workItemId: string, round: number): Promise<void> {
+  await db
+    .update(findings)
+    .set({ status: 'unrouted' })
+    .where(
+      and(
+        eq(findings.workItemId, workItemId),
+        isNull(findings.taskId),
+        eq(findings.cycle, round),
+        eq(findings.status, 'routed'),
+      ),
+    );
 }

@@ -123,6 +123,8 @@ export const FactoryConfigSchema = z.object({
       auto_recoveries: z.number().int().min(0).default(3),
       /** F1 decisions per work item: findings that reopen another task's work (docs/decisions/0028). */
       max_reopens: z.number().int().min(0).default(3),
+      /** The work item's Check phase runs the checker on the merged work (docs/decisions/0029). */
+      checker: z.boolean().default(true),
       preview_deploy: z.boolean().default(true),
       merge_on_approve: z.boolean().default(false),
       /** Squash-merge the PR once every task is accepted and the full checks pass (docs/decisions/0024). */

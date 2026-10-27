@@ -33,10 +33,13 @@ export type TriageResult = {
   playbook?: string;
 };
 
+/** What check.acceptance judges: a task, or the work item's checker run (docs/decisions/0029, no task id). */
+export type AcceptanceSubject = { id: string | null; key: string; title: string; acceptance: unknown };
+
 export type AcceptanceInput = {
   project: ProjectRow;
   item: WorkItemRow;
-  task: TaskRow;
+  task: AcceptanceSubject;
   cycle: number;
   report: unknown;
   checks: Array<{ name: string; ok: boolean; summary: string; tail: string | null }>;
@@ -55,7 +58,7 @@ export interface Judgments {
     cycle: number,
   ): Promise<Array<{ id: string; p: number; judgmentId: string | null }>>;
   failureClass(
-    input: AcceptanceInput & { lastDecision: string | null },
+    input: AcceptanceInput & { task: TaskRow; lastDecision: string | null },
   ): Promise<{ probs: Record<string, number>; judgmentId: string | null }>;
 }
 

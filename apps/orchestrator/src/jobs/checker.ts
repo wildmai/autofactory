@@ -1,0 +1,470 @@
+// Docs/decisions/0029: the work item's Check phase (the checker run) and its Act (rules C1–C4).
+import { join } from 'node:path';
+import { type CheckOutcome, commandChecks } from '@factory/checks';
+import { type WorkReport, getSchema } from '@factory/contracts';
+import {
+  type Db,
+  and,
+  appendEvent,
+  asc,
+  decisions,
+  desc,
+  eq,
+  isNull,
+  newId,
+  plans,
+  runs,
+  sql,
+  tasks,
+  withTx,
+  workItems,
+} from '@factory/db';
+import {
+  type ItemCheckInput,
+  type ItemCheckOutcome,
+  type WorkItemRow,
+  compileCheckerPrompt,
+  decideItemCheck,
+  itemCriteria,
+} from '@factory/engine';
+import { throttleEvents } from '@factory/harness';
+import { currentRoleVersion, loadSkills, resolveRole, thresholdsFor } from '@factory/registry';
+import { type WorkspaceManager, diffStat } from '@factory/workspace';
+import {
+  type AppContext,
+  type ProjectRow,
+  configOf,
+  loadProject,
+  noteUsageLimit,
+  sandboxFor,
+} from '../context';
+import { latestRun } from '../effects';
+import { refreshSpent, spendToday } from '../spend';
+import { bisectCheck } from './bisect';
+import {
+  type ItemFinding,
+  checkerRecheckFor,
+  recordItemFindings,
+  reopensUsed,
+  unrouteRound,
+} from './findings';
+import { markReady } from './pr';
+import { agentEnv } from './work';
+
+/** Items of these kinds have no PR, so they skip the checker. */
+const SKIPS_CHECKER = new Set(['question', 'idea']);
+
+export const checkerOn = (item: WorkItemRow, project: ProjectRow): boolean =>
+  configOf(project).policies.checker && !SKIPS_CHECKER.has(item.kind ?? '');
+
+/** The Check round: one more than the C2 and C3 decisions so far (each sends the item back to work). */
+async function checkRound(db: Db, workItemId: string): Promise<number> {
+  const r = await db.execute<{ n: number }>(
+    sql`select count(*)::int as n from decisions
+        where work_item_id = ${workItemId} and task_id is null and rule_id in ('C2', 'C3')`,
+  );
+  return (r.rows[0]?.n ?? 0) + 1;
+}
+
+async function activePlanTasks(db: Db, workItemId: string) {
+  const [plan] = await db
+    .select()
+    .from(plans)
+    .where(and(eq(plans.workItemId, workItemId), eq(plans.active, true)));
+  const planTasks = plan
+    ? await db.select().from(tasks).where(eq(tasks.planId, plan.id)).orderBy(asc(tasks.createdAt))
+    : [];
+  return { plan, planTasks: planTasks.filter((t) => t.state === 'accepted') };
+}
+
+/**
+ * Failed full checks on the merged branch (section 11.3): each failed command check is placed by bisect on the
+ * task merge that broke it, then C2–C4 decide. Returns false when every failure was flaky (the checks passed).
+ */
+export async function placeFailedChecks(
+  ctx: AppContext,
+  item: WorkItemRow,
+  ws: WorkspaceManager,
+  checkout: string,
+  failed: CheckOutcome[],
+): Promise<boolean> {
+  const { project, config } = await loadProject(ctx.db, item.projectId);
+  const round = await checkRound(ctx.db, item.id);
+  const { planTasks } = await activePlanTasks(ctx.db, item.id);
+  const commands = new Map(commandChecks(config.checks).map((c) => [c.name, c]));
+  const brokenBase: string[] = [];
+  const unplaced: string[] = [];
+  const found: ItemFinding[] = [];
+  for (const f of failed) {
+    const check = commands.get(f.name);
+    // Path and size checks are not commands; they cannot be run at another commit.
+    if (!check) {
+      unplaced.push(f.name);
+      continue;
+    }
+    const r = await bisectCheck({
+      ws,
+      externalKey: item.externalKey,
+      baseRef: `origin/${config.project.default_branch}`,
+      check,
+      checkout,
+      logDir: join(
+        ctx.env.FACTORY_HOME,
+        'artifacts',
+        `bisect-${item.id}`,
+        String(round),
+        f.name.replace(':', '-'),
+      ),
+    });
+    await appendEvent(ctx.db, {
+      projectId: project.id,
+      workItemId: item.id,
+      type: 'integration.bisected',
+      data: {
+        check: f.name,
+        result: r.kind,
+        ...(r.kind === 'placed' ? { task: r.taskKey, commit: r.commit, probes: r.probes } : {}),
+      },
+    });
+    if (r.kind === 'flaky') continue;
+    if (r.kind === 'broken_base') {
+      brokenBase.push(f.name);
+      continue;
+    }
+    // A failure bisect could not place on a task merge is stored unrouted: C3 replans it.
+    found.push({
+      ownerKey: r.taskKey,
+      finding: {
+        severity: 'major',
+        file: `check:${f.name}`,
+        line: null,
+        title: `${f.summary} on the merged branch`,
+        detail: `${f.summary}. It passes before ${r.taskKey ?? 'a commit that is not a task merge'} was merged (${r.commit?.slice(0, 12) ?? 'head'}) and fails after.\n\nLog tail:\n${String(f.detail?.tail ?? '')}`,
+        criterion_id: null,
+      },
+    });
+  }
+  if (!brokenBase.length && !unplaced.length && !found.length) return false;
+  const { routed, unrouted } = await recordItemFindings(ctx.db, item, planTasks, null, round, found);
+  const outcome = decideItemCheck({
+    checksOk: false,
+    brokenBase,
+    unplacedChecks: unplaced,
+    checker: null,
+    report: null,
+    acceptance: [],
+    thresholds: thresholdsFor(config, 'check.acceptance'),
+    routed,
+    unrouted,
+    reopensLeft: config.policies.max_reopens - (await reopensUsed(ctx.db, item.id)),
+  });
+  await applyItemCheck(ctx, item, outcome, { round, runId: null, judgmentId: null, routed, criteria: [] });
+  return true;
+}
+
+/** The checker run: the merged change against the issue, in a throwaway worktree of the integration head. */
+export async function checkerJob(ctx: AppContext, data: { workItemId: string }): Promise<void> {
+  const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
+  if (!item || item.state !== 'accepting') return;
+  const { project, config } = await loadProject(ctx.db, item.projectId);
+  const log = ctx.logger.child({ project: project.slug, work_item: item.id, job: 'checker' });
+  const round = await checkRound(ctx.db, item.id);
+  const [retry] = await ctx.db
+    .select({ id: decisions.id })
+    .from(decisions)
+    .where(
+      and(
+        eq(decisions.workItemId, item.id),
+        isNull(decisions.taskId),
+        eq(decisions.ruleId, 'C0'),
+        eq(decisions.cycle, round),
+      ),
+    );
+  const { plan, planTasks } = await activePlanTasks(ctx.db, item.id);
+  const criteria = itemCriteria(planTasks);
+  const reopensLeft = config.policies.max_reopens - (await reopensUsed(ctx.db, item.id));
+
+  const { spent, budget } = await refreshSpent(ctx.db, item.id);
+  if (
+    spent >= budget ||
+    (await spendToday(ctx.db, project.id, config.project.timezone)) >= config.budgets.daily_usd
+  ) {
+    await applyItemCheck(
+      ctx,
+      item,
+      { rule: 'C4', action: 'escalate', reason: 'The budget is used up before the checker could run.' },
+      { round, runId: null, judgmentId: null, routed: [], criteria },
+    );
+    return;
+  }
+
+  const ws = await ctx.workspace(project);
+  const cwd = await ws.checkerWorktree(item.externalKey);
+  // What Jev sees of the merged change; it differs between rounds whenever the work changed.
+  const merged = await diffStat(cwd, `origin/${config.project.default_branch}`);
+  const roleRow = await currentRoleVersion(ctx.db, 'checker');
+  if (!roleRow) throw new Error('role checker has no published version');
+  const role = resolveRole(roleRow, {
+    skills: loadSkills(ctx.registry.configDir, ws.repoDir),
+    mcp: ctx.registry.mcp,
+    defaultModel: (h) => config.harnesses[h].model,
+  });
+  const goals = new Map(
+    ((plan?.body as { tasks?: Array<{ key: string; goal: string }> } | undefined)?.tasks ?? []).map((t) => [
+      t.key,
+      t.goal,
+    ]),
+  );
+  const taskReports = [];
+  for (const t of planTasks) {
+    const r = await latestRun(ctx, t.id);
+    taskReports.push({
+      key: t.key,
+      title: t.title,
+      goal: goals.get(t.key) ?? t.title,
+      summary: String((r?.output as { summary?: string } | null)?.summary ?? '(no report)'),
+    });
+  }
+  const projectChecks = commandChecks(config.checks);
+  const tracker = await ctx.trackers.forProject(project.id, item.provider as 'github' | 'linear');
+  const comments = tracker
+    ? ((await tracker.getIssue(item.externalId).catch(() => null))?.comments ?? [])
+    : [];
+  const prompt = compileCheckerPrompt({
+    workItemKey: item.externalKey,
+    planSummary: (plan?.body as { summary?: string } | undefined)?.summary ?? item.title,
+    tasks: taskReports,
+    criteria,
+    checks: projectChecks,
+    recheck: round > 1 ? await checkerRecheckFor(ctx.db, item.id, round) : null,
+    issue: {
+      key: item.externalKey,
+      title: item.title,
+      body: item.body,
+      comments: comments.filter((c) => !c.authorIsBot),
+    },
+  });
+
+  // A later round resumes the previous checker session, so it remembers what it found; a retry starts fresh.
+  const [previous] = await ctx.db
+    .select({ sessionId: runs.sessionId })
+    .from(runs)
+    .where(and(eq(runs.workItemId, item.id), eq(runs.kind, 'checker'), eq(runs.status, 'succeeded')))
+    .orderBy(desc(runs.createdAt))
+    .limit(1);
+  const resumeSessionId = retry ? undefined : (previous?.sessionId ?? undefined);
+  const adapter = ctx.harnesses[role.harness];
+  const runId = newId();
+  await ctx.db.insert(runs).values({
+    id: runId,
+    workItemId: item.id,
+    kind: 'checker',
+    roleId: role.id,
+    roleVersion: role.version,
+    harness: role.harness,
+    harnessVersion: ctx.harnessVersions[role.harness] ?? 'unknown',
+    cycle: round,
+    argv: [],
+    status: 'running',
+    sessionId: resumeSessionId ?? null,
+    startedAt: new Date(),
+  });
+  await appendEvent(ctx.db, {
+    projectId: project.id,
+    workItemId: item.id,
+    runId,
+    type: 'run.started',
+    data: { key: 'checker', cycle: round, harness: role.harness, role: role.id },
+  });
+  ctx.notify();
+  const controller = ctx.runs.register(runId, item.id, null);
+  const publish = throttleEvents((e) => {
+    void appendEvent(ctx.db, {
+      projectId: project.id,
+      workItemId: item.id,
+      runId,
+      type: 'run.log',
+      data: e,
+    }).then(() => ctx.notify());
+  });
+  let result: Awaited<ReturnType<typeof adapter.run>>;
+  try {
+    result = await adapter.run(
+      {
+        runId,
+        cwd,
+        role,
+        prompt,
+        outputSchema: getSchema(role.outputSchema),
+        resumeSessionId,
+        timeoutMs: Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000,
+        maxTurns: role.budget.max_turns,
+        env: agentEnv(ctx),
+        checkCommands: projectChecks.map((c) => c.command),
+        container: sandboxFor(ctx.env, config, role),
+      },
+      publish,
+      controller.signal,
+    );
+  } finally {
+    ctx.runs.release(runId);
+  }
+  noteUsageLimit(ctx, role.harness, result);
+  const status = result.error === 'cancelled' ? 'cancelled' : result.status;
+  await ctx.db
+    .update(runs)
+    .set({
+      status,
+      exitCode: result.exitCode,
+      sessionId: result.sessionId,
+      endedAt: new Date(),
+      usage: {
+        input_tokens: result.usage.inputTokens,
+        output_tokens: result.usage.outputTokens,
+        cost_usd: result.usage.costUsd,
+        cost_source: result.usage.costSource,
+      },
+      transcriptPath: result.transcriptPath,
+      argv: result.argv,
+      output: result.output as object | null,
+      outputValid: result.status === 'succeeded',
+      error: result.error ?? (result.validationErrors.length ? result.validationErrors.join('; ') : null),
+    })
+    .where(eq(runs.id, runId));
+  await refreshSpent(ctx.db, item.id);
+  await appendEvent(ctx.db, {
+    projectId: project.id,
+    workItemId: item.id,
+    runId,
+    type: 'run.finished',
+    data: { status: result.status, cost_usd: result.usage.costUsd, error: result.error },
+  });
+  log.info({ run: runId, status, round }, 'checker finished');
+  // Stopped, paused or superseded while it ran: whatever moved the item decides what comes next.
+  const [now] = await ctx.db.select().from(workItems).where(eq(workItems.id, item.id));
+  if (!now || now.state !== 'accepting') return;
+
+  const ok = status === 'succeeded';
+  const report = ok ? (result.output as WorkReport) : null;
+  const acceptance = ok
+    ? await ctx.judgments.acceptance({
+        project,
+        item,
+        task: { id: null, key: `${item.externalKey}/check`, title: item.title, acceptance: criteria },
+        cycle: round,
+        report,
+        checks: [],
+        diffStat: merged.text,
+      })
+    : [];
+  const { routed, unrouted } = report
+    ? await recordItemFindings(
+        ctx.db,
+        item,
+        planTasks,
+        runId,
+        round,
+        report.findings.map((finding) => ({ finding })),
+      )
+    : { routed: [], unrouted: [] };
+  const input: ItemCheckInput = {
+    checksOk: true,
+    brokenBase: [],
+    unplacedChecks: [],
+    checker: { status, error: result.error ?? null, retried: Boolean(retry) },
+    report,
+    acceptance,
+    thresholds: thresholdsFor(config, 'check.acceptance'),
+    routed,
+    unrouted,
+    reopensLeft,
+  };
+  await applyItemCheck(ctx, item, decideItemCheck(input), {
+    round,
+    runId,
+    judgmentId: acceptance.find((a) => a.judgmentId)?.judgmentId ?? null,
+    routed,
+    criteria,
+  });
+}
+
+const ACTION = {
+  retry: 'retry',
+  pass: 'accept',
+  reopen: 'recheck',
+  replan: 'replan',
+  escalate: 'escalate',
+} as const;
+
+/** Writes the C rule's decision (no task) and moves the work item, with the owners for C2, in one transaction. */
+export async function applyItemCheck(
+  ctx: AppContext,
+  item: WorkItemRow,
+  outcome: ItemCheckOutcome,
+  at: {
+    round: number;
+    runId: string | null;
+    judgmentId: string | null;
+    routed: Array<{ owner: string; ownerId: string }>;
+    criteria: Array<{ id: string; text: string }>;
+  },
+): Promise<void> {
+  if (outcome.action !== 'reopen') await unrouteRound(ctx.db, item.id, at.round);
+  await withTx(ctx.database.pool, async (tx) => {
+    await tx.db.insert(decisions).values({
+      id: newId(),
+      workItemId: item.id,
+      taskId: null,
+      cycle: at.round,
+      action: ACTION[outcome.action],
+      ruleId: outcome.rule,
+      reason: outcome.reason,
+      judgmentId: at.judgmentId,
+      runId: at.runId,
+      decidedBy: 'rule',
+    });
+    await appendEvent(tx.db, {
+      projectId: item.projectId,
+      workItemId: item.id,
+      type: 'decision.created',
+      data: {
+        action: ACTION[outcome.action],
+        rule: outcome.rule,
+        reason: outcome.reason,
+        owners: outcome.owners,
+      },
+    });
+    switch (outcome.action) {
+      case 'retry':
+        await ctx.engine.workItem(item.id, { type: 'check.retry' }, { tx });
+        break;
+      case 'reopen': {
+        const owners = outcome.owners ?? [];
+        const ids = [...new Set(at.routed.filter((f) => owners.includes(f.owner)).map((f) => f.ownerId))];
+        // The item first, so the reopened owners are scheduled in an item that is in progress.
+        await ctx.engine.workItem(item.id, { type: 'check.reopen', reason: outcome.reason }, { tx });
+        for (const id of ids)
+          if (!(await ctx.engine.task(id, { type: 'findings.reopen' }, { tx, data: { by: 'checker' } })))
+            throw new Error(`C2: task ${id} could not be reopened`);
+        break;
+      }
+      case 'replan':
+        await ctx.engine.workItem(item.id, { type: 'check.replan', note: outcome.reason }, { tx });
+        break;
+      case 'escalate':
+        await ctx.engine.workItem(item.id, { type: 'integration.failed', reason: outcome.reason }, { tx });
+        break;
+      case 'pass':
+        break;
+    }
+  });
+  if (outcome.action === 'pass') {
+    const byId = new Map(at.criteria.map((c) => [c.id, c]));
+    await markReady(
+      ctx,
+      item,
+      (outcome.uncertain ?? []).map((id) => byId.get(id) ?? { id, text: id }),
+    );
+  }
+  ctx.notify();
+}

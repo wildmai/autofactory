@@ -133,8 +133,9 @@ function TaskFindings({ task, detail }: { task: Task; detail: WorkItemDetail }) 
             <strong>{f.title}</strong>{' '}
             <span className="muted">
               {f.file}
-              {f.line === null ? '' : `:${f.line}`} · cycle {f.cycle} · {keyOf(f.taskId)} →{' '}
-              {f.ownerTaskId ? keyOf(f.ownerTaskId) : 'no owner'} · {FINDING_STATUS[f.status]}
+              {f.line === null ? '' : `:${f.line}`} · cycle {f.cycle} ·{' '}
+              {f.taskId ? keyOf(f.taskId) : 'checker'} → {f.ownerTaskId ? keyOf(f.ownerTaskId) : 'no owner'} ·{' '}
+              {FINDING_STATUS[f.status]}
             </span>
           </span>
         </div>

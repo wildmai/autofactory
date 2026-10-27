@@ -14,7 +14,7 @@ const KIND_LABELS: Record<string, TriageResult['kind']> = {
   question: 'question',
 };
 
-function fromReport(report: unknown, task: TaskRow) {
+function fromReport(report: unknown, task: Pick<TaskRow, 'acceptance'>) {
   const r = report as WorkReport | null;
   const criteria = task.acceptance as Array<{ id: string }>;
   return criteria.map((c) => {

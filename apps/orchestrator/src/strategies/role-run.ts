@@ -116,6 +116,7 @@ export async function runRole(
           output_tokens: r.usage.outputTokens,
           cost_usd: r.usage.costUsd,
           cost_source: r.usage.costSource,
+          ...(r.usage.sessionCostUsd !== undefined ? { session_cost_usd: r.usage.sessionCostUsd } : {}),
         },
         transcriptPath: r.transcriptPath,
         argv: r.argv,

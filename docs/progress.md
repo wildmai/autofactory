@@ -363,3 +363,9 @@ service, Codex role rules and skill folders, findings reopening their owner task
   are capped at what the item and the day have left; a task's runs take their limits from the role's current
   published version; `/factory retry` is refused while the budget is spent, and R1 says to `/factory budget` first
   (0030).
+
+## autofactory 0.2.1
+
+Decision 0030: a resumed Claude run is billed only its own cost, every run is capped at what the work item and the
+day have left, a task's runs take the role's current published limits, and `/factory retry` is refused while the
+budget is spent. Live on wildcode GH #75: eleven runs, each well under its cap, $3.35 by the second frontend task.

@@ -199,6 +199,41 @@ export function codexPromptHeader(role: ResolvedRole): string {
   return `${parts.join('\n\n')}\n\n---\n\n`;
 }
 
+/** The `description:` line of a SKILL.md's front matter, or null. */
+function skillDescription(content: string): string | null {
+  const front = /^---\n([\s\S]*?)\n---/.exec(content);
+  const m = front && /^description:\s*(.+)$/m.exec(front[1]!);
+  return m ? m[1]!.trim().replace(/^(['"])(.*)\1$/, '$2') : null;
+}
+
+/**
+ * The header of a resumed Codex run (decision 0027). Claude Code gets its role prompt on every turn through
+ * --append-system-prompt; a Codex session has it only in its first prompt, which compaction can drop. So a resume
+ * repeats the role prompt and rules, and lists the skills by folder instead of inlining them again.
+ */
+export function codexResumeHeader(role: ResolvedRole): string {
+  const parts = [role.prompt.trim()];
+  const rules = codexRulesSection(role.tools.deny);
+  if (rules) parts.push(rules);
+  if (role.skills.length) {
+    const lines = [
+      '## Skills',
+      '',
+      'Your skills, as in the first cycle. Read a skill again when you need it:',
+    ];
+    for (const skill of role.skills) {
+      const main = skill.files.find((f) => f.path === 'SKILL.md') ?? skill.files[0];
+      if (!main) continue;
+      const about = skillDescription(main.content);
+      lines.push(
+        `- ${skill.name}${about ? ` (${about})` : ''}: ${CODEX_SKILLS_DIR}/factory-${skill.name}/${main.path}`,
+      );
+    }
+    parts.push(lines.join('\n'));
+  }
+  return `${parts.join('\n\n')}\n\n---\n\n`;
+}
+
 /**
  * The run's config.toml: the operator's own (model, providers, profiles, auth method) with the factory's safety
  * settings on top — sandbox, no approvals, no network in workspace-write, and only the role's MCP servers.
@@ -237,8 +272,9 @@ export async function materializeCodex(
   mkdirSync(paths.artifactDir, { recursive: true });
   mkdirSync(paths.codexHome, { recursive: true, mode: 0o700 });
   writeFile(paths.schemaPath, JSON.stringify(harnessSchema(req.outputSchema as Record<string, unknown>)));
-  writeFile(paths.promptPath, req.resumeSessionId ? req.prompt : codexPromptHeader(req.role) + req.prompt);
-  // Rewritten on resume as well: a rework cycle's session still points at these files.
+  const header = req.resumeSessionId ? codexResumeHeader(req.role) : codexPromptHeader(req.role);
+  writeFile(paths.promptPath, header + req.prompt);
+  // Rewritten on resume as well: the resume header points at these files.
   await writeSkills(req.cwd, req.role.skills, CODEX_SKILLS_DIR, CODEX_SKILL_EXCLUDE);
   const servers = await resolveServers(req.role.mcpServers, resolve);
   const home = opts.operator?.codexHome ?? operatorCodexHome();

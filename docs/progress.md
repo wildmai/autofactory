@@ -326,3 +326,6 @@ Fixes from the run:
   other skill files, and nothing at all for skills past the cap. Codex runs now get every skill's whole folder in
   `<worktree>/.codex/skills/factory-<name>/` (hidden from git), and the prompt says where the rest of a cut skill,
   a skill past the cap and each skill's other files are (0026).
+- A resumed Codex run (rework) got only the briefing: its role prompt, role rules and skills were only in the
+  session's first prompt, which Codex can compact away. A resume now repeats the role prompt and rules and lists the
+  skills with their descriptions and folders, without inlining the skill text again (0027).

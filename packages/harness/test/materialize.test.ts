@@ -65,6 +65,40 @@ describe('materializeClaude', () => {
     expect(existsSync(join(cwd, '.codex/skills/factory-house-testing/SKILL.md'))).toBe(true);
   });
 
+  it('repeats the role prompt, rules and a skill index when Codex resumes (decision 0027)', async () => {
+    const cwd = gitRepo();
+    const skills = [
+      {
+        name: 'a11y-checks',
+        sha256: '',
+        files: [
+          {
+            path: 'SKILL.md',
+            content: '---\nname: a11y-checks\ndescription: Accessibility rules\n---\n\nBODY',
+          },
+        ],
+      },
+    ];
+    const req = request(cwd, {
+      prompt: '# Task fe: Page',
+      resumeSessionId: 's1',
+      role: role({ harness: 'codex', skills, tools: { allow: [], deny: ['Bash(curl:*)'] } }),
+    });
+    const paths = runPaths(tmp(), 'r1');
+    await materializeCodex(req, paths, async () => '', {
+      operatorAuthPath: join(tmp(), 'none.json'),
+      operator: { codexHome: tmp() },
+    });
+    const prompt = readFileSync(paths.promptPath, 'utf8');
+    expect(prompt.startsWith('You are the backend developer.')).toBe(true);
+    expect(prompt).toContain('- Do not run `curl` (with any arguments)');
+    expect(prompt).toContain(
+      '- a11y-checks (Accessibility rules): .codex/skills/factory-a11y-checks/SKILL.md',
+    );
+    expect(prompt).not.toContain('BODY');
+    expect(prompt.endsWith('---\n\n# Task fe: Page')).toBe(true);
+  });
+
   it('works in a git worktree (exclude goes to the common dir)', async () => {
     const repo = gitRepo();
     const wt = join(tmp(), 'wt');

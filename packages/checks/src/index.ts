@@ -11,6 +11,7 @@ export type CheckName =
   | 'typecheck'
   | 'diff_size'
   | 'forbidden_paths'
+  | 'role_rules'
   | `custom:${string}`;
 export type CheckOutcome = {
   name: CheckName;
@@ -37,9 +38,17 @@ export type ChecksInput = {
   config: ChecksConfig;
   allowedPaths: string[];
   forbiddenPaths: string[];
+  /** Codex runs only (decision 0025): the role's denies and the commands the run executed. */
+  roleRules?: { denies: RoleDenies; commands: string[] };
   logDir: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+};
+
+/** The deny rules a role sets, as `roleDenies` in @factory/harness parses them. */
+export type RoleDenies = {
+  deniedPaths: string[];
+  deniedCommands: Array<{ command: string; prefix: boolean }>;
 };
 
 const TAIL_LINES = 60;
@@ -86,6 +95,36 @@ export function pathViolations(changed: string[], allowed: string[], forbidden: 
   return changed.filter((f) => !isAllowed(f) || isForbidden(f));
 }
 
+/** The simple commands in one shell line, without a `bash -lc '…'` wrapper or leading `VAR=value` words. */
+export function shellParts(line: string): string[] {
+  let cmd = line.trim();
+  const wrapped = /^(?:\S*\/)?(?:bash|sh|zsh)\s+-l?c\s+(['"])([\s\S]*)\1$/.exec(cmd);
+  if (wrapped) cmd = wrapped[2]!;
+  return cmd
+    .split(/&&|\|\||;|\||\n/)
+    .map((part) => {
+      const words = part.trim().split(/\s+/).filter(Boolean);
+      while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]!)) words.shift();
+      return words.join(' ');
+    })
+    .filter(Boolean);
+}
+
+/** Changed files the role may not change, and executed commands it may not run. */
+export function roleRuleViolations(
+  denies: RoleDenies,
+  changed: string[],
+  commands: string[],
+): { files: string[]; commands: string[] } {
+  const isDenied = denies.deniedPaths.length ? picomatch(denies.deniedPaths, { dot: true }) : () => false;
+  const ran = commands.filter((line) =>
+    shellParts(line).some((part) =>
+      denies.deniedCommands.some((d) => part === d.command || (d.prefix && part.startsWith(`${d.command} `))),
+    ),
+  );
+  return { files: changed.filter((f) => isDenied(f)), commands: ran };
+}
+
 /** Deterministic checks for one task cycle, in the worktree, against the task's base. */
 export async function runChecks(input: ChecksInput): Promise<CheckOutcome[]> {
   const out: CheckOutcome[] = [];
@@ -103,6 +142,24 @@ export async function runChecks(input: ChecksInput): Promise<CheckOutcome[]> {
     logPath: null,
     required: true,
   });
+  const rules = input.roleRules;
+  if (rules && (rules.denies.deniedPaths.length || rules.denies.deniedCommands.length)) {
+    const v = roleRuleViolations(rules.denies, changed, rules.commands);
+    const broken = [
+      ...(v.files.length ? [`changed ${v.files.slice(0, 5).join(', ')}`] : []),
+      ...(v.commands.length ? [`ran ${v.commands.slice(0, 5).join('; ')}`] : []),
+    ];
+    out.push({
+      name: 'role_rules',
+      ok: broken.length === 0,
+      summary: broken.length
+        ? `The role does not allow this: ${broken.join('; ')}`
+        : `No denied file changed and no denied command run (${rules.commands.length} command(s))`,
+      detail: { ...v, denies: rules.denies },
+      logPath: null,
+      required: true,
+    });
+  }
   const lines = stat.added + stat.removed;
   out.push({
     name: 'diff_size',

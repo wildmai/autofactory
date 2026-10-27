@@ -318,3 +318,7 @@ Fixes from the run:
   With `policies.auto_merge: true` the factory now squash-merges its PR after every task is accepted and the full
   checks pass, unless the plan asks for a person, and the item goes to done. `factory service install` runs the
   factory as a systemd user service that restarts itself (0024).
+- Codex roles ignored their tool rules: `frontend` runs on Codex with `Edit(server/**)` and `Bash(curl:*)` denied,
+  and nothing told the agent or checked them. A Codex prompt now names the role's denied paths and commands, and a
+  required `role_rules` check after each Codex run fails the task when it changed a denied path or ran a denied
+  command (read from the run's transcript). Network denies were already covered by the sandbox (0025).

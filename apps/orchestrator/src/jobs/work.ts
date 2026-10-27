@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { allRequiredOk, commandChecks, runChecks, tail } from '@factory/checks';
 import { type Review, type WorkReport, getSchema } from '@factory/contracts';
@@ -27,7 +28,13 @@ import {
   decideHumanApproval,
   waitsForPerson,
 } from '@factory/engine';
-import { type HarnessEvent, type HarnessKind, throttleEvents } from '@factory/harness';
+import {
+  type HarnessEvent,
+  type HarnessKind,
+  codexCommands,
+  roleDenies,
+  throttleEvents,
+} from '@factory/harness';
 import { getRoleVersion, loadSkills, parseRoleSpec, resolveRole, thresholdsFor } from '@factory/registry';
 import { integrationBranch } from '@factory/workspace';
 import { type AppContext, configOf, loadProject, noteUsageLimit, sandboxFor } from '../context';
@@ -303,7 +310,17 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
   const { project, config } = await loadProject(ctx.db, item.projectId);
   const run = await latestRun(ctx, task.id);
   const role = await getRoleVersion(ctx.db, task.roleId, task.roleVersion);
-  const readOnly = role ? parseRoleSpec(role.spec).output_schema === 'review' : false;
+  const spec = role ? parseRoleSpec(role.spec) : null;
+  const readOnly = spec?.output_schema === 'review';
+  // Codex cannot enforce the role's tool denies while it runs; they are checked here (decision 0025).
+  const transcript = run?.transcriptPath && existsSync(run.transcriptPath) ? run.transcriptPath : null;
+  const roleRules =
+    task.harness === 'codex' && spec
+      ? {
+          denies: roleDenies(spec.tools.deny),
+          commands: transcript ? codexCommands(readFileSync(transcript, 'utf8')) : [],
+        }
+      : undefined;
 
   const outcomes = await runChecks({
     cwd: task.worktreePath!,
@@ -313,6 +330,7 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
       : config.checks,
     allowedPaths: readOnly ? ['__read_only__'] : task.allowedPaths,
     forbiddenPaths: config.policies.forbidden_paths,
+    roleRules,
     logDir: join(ctx.env.FACTORY_HOME, 'artifacts', run?.id ?? task.id, 'checks'),
   });
   for (const c of outcomes) {

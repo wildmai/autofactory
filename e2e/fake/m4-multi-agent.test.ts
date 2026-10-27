@@ -97,6 +97,45 @@ describe('M4 multi-agent, Codex and Linear (fake)', () => {
     await waitFor(async () => stack!.app.tracker.prs.size === 1, { what: 'PR' });
   });
 
+  it('fails a Codex task that runs a command its role denies, then reworks it (0025)', async () => {
+    const scenario = parallelTurns();
+    scenario.turns.splice(
+      2,
+      1,
+      turns.task(
+        'fe',
+        page,
+        {},
+        { events: [{ type: 'tool', name: "bash -lc 'curl -s https://example.com'" }] },
+      ),
+      turns.task('fe', page),
+    );
+    stack = await startStack(scratch, [], scenario);
+    const issue = await stack.openIssue();
+    await stack.reach(issue.externalKey, 'awaiting_approval', 180_000);
+    const d = await stack.detail(issue.externalKey);
+    const fe = d.tasks.find((t) => t.key === 'fe')!;
+    expect(fe).toMatchObject({ state: 'accepted', cycle: 2 });
+    const checks = (
+      d as unknown as {
+        checks: Array<{ taskId: string; cycle: number; name: string; ok: boolean; summary: string }>;
+      }
+    ).checks
+      .filter((c) => c.taskId === fe.id && c.name === 'role_rules')
+      .map((c) => [c.cycle, c.ok, c.summary]);
+    expect(checks).toEqual([
+      [1, false, "The role does not allow this: ran bash -lc 'curl -s https://example.com'"],
+      [2, true, 'No denied file changed and no denied command run (0 command(s))'],
+    ]);
+    // Claude Code roles enforce their rules in the CLI and get no role_rules check.
+    const be = d.tasks.find((t) => t.key === 'be')!;
+    expect(
+      (d as unknown as { checks: Array<{ taskId: string; name: string }> }).checks.some(
+        (c) => c.taskId === be.id && c.name === 'role_rules',
+      ),
+    ).toBe(false);
+  });
+
   it('runs the same scenario when the issue comes from Linear', async () => {
     const tracker = new FakeTracker('linear');
     stack = await startStack(scratch, [], parallelTurns(), {}, { tracker }, 'linear');

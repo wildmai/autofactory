@@ -20,6 +20,7 @@ import {
   readCodexConfig,
   writeBackLogin,
 } from './local-config';
+import { codexRulesSection } from './tool-rules';
 import type { McpServerSpec, ResolvedRole, RunRequest } from './types';
 
 export type SecretResolver = (name: string) => Promise<string>;
@@ -154,9 +155,14 @@ export async function materializeClaude(
   if (req.role.skills.length > 0) await excludeSkillsFromGit(req.cwd);
 }
 
-/** Role prompt plus inlined skills, capped at 20,000 characters of skill text (section 8.2). */
+/**
+ * Role prompt, the role's deny rules in words (decision 0025) and inlined skills, capped at 20,000 characters of
+ * skill text (section 8.2).
+ */
 export function codexPromptHeader(role: ResolvedRole): string {
   const parts = [role.prompt.trim()];
+  const rules = codexRulesSection(role.tools.deny);
+  if (rules) parts.push(rules);
   let budget = MAX_INLINED_SKILLS_CHARS;
   for (const skill of role.skills) {
     const main = skill.files.find((f) => f.path === 'SKILL.md') ?? skill.files[0];

@@ -28,4 +28,5 @@ export * from './materialize';
 export { spawnStreaming } from './process';
 export { redactArgv } from './redact';
 export { throttleEvents } from './throttle';
+export { type RoleDenies, codexCommands, codexRulesSection, roleDenies } from './tool-rules';
 export * from './types';

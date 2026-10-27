@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { WorkspaceManager } from '@factory/workspace';
 import { bareRemote } from '@factory/workspace/testing';
 import { describe, expect, it } from 'vitest';
-import { allRequiredOk, pathViolations, runChecks } from '../src/index';
+import { allRequiredOk, pathViolations, roleRuleViolations, runChecks, shellParts } from '../src/index';
 
 describe('pathViolations', () => {
   it('flags files outside allowed paths or inside forbidden ones', () => {
@@ -13,6 +13,38 @@ describe('pathViolations', () => {
       'src/.env.local',
     ]);
     expect(pathViolations(['anything'], [], [])).toEqual([]);
+  });
+});
+
+describe('role rules (decision 0025)', () => {
+  it('splits a shell line into simple commands', () => {
+    expect(shellParts("bash -lc 'cd web && FOO=1 curl -s x | head; git push'")).toEqual([
+      'cd web',
+      'curl -s x',
+      'head',
+      'git push',
+    ]);
+    expect(shellParts('/bin/sh -c "npm test"')).toEqual(['npm test']);
+  });
+
+  it('flags denied files and commands, matching prefixes on word boundaries', () => {
+    const denies = {
+      deniedPaths: ['server/**'],
+      deniedCommands: [
+        { command: 'git push', prefix: true },
+        { command: './deploy.sh', prefix: false },
+      ],
+    };
+    expect(
+      roleRuleViolations(
+        denies,
+        ['web/a.html', 'server/api.ts'],
+        ["bash -lc 'git status && git push origin x'", 'git pushy', './deploy.sh --prod', './deploy.sh'],
+      ),
+    ).toEqual({
+      files: ['server/api.ts'],
+      commands: ["bash -lc 'git status && git push origin x'", './deploy.sh'],
+    });
   });
 });
 
@@ -63,8 +95,20 @@ describe('runChecks', () => {
       },
       allowedPaths: [],
       forbiddenPaths: [],
+      roleRules: {
+        denies: { deniedPaths: ['*.yml'], deniedCommands: [{ command: 'curl', prefix: true }] },
+        commands: ['ls', "bash -lc 'curl -s https://example.com'"],
+      },
       logDir: mkdtempSync(join(tmpdir(), 'logs-')),
     });
+    // A Codex run's role denies are a required check after forbidden_paths (decision 0025).
+    expect(unlimited.map((r) => r.name).slice(0, 2)).toEqual(['forbidden_paths', 'role_rules']);
+    expect(unlimited.find((r) => r.name === 'role_rules')).toMatchObject({
+      ok: false,
+      required: true,
+      summary: "The role does not allow this: changed deploy.yml; ran bash -lc 'curl -s https://example.com'",
+    });
+    expect(by.role_rules).toBeUndefined();
     expect(unlimited.find((r) => r.name === 'diff_size')).toMatchObject({
       ok: true,
       summary: '3 changed lines (no limit) in 2 file(s)',

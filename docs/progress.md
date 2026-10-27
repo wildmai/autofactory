@@ -344,3 +344,11 @@ Fixes from the run:
   broke it. A read-only task's unplaceable finding replans (F2). `policies.checker` (default true) turns it on;
   F1, F2, C2 and C3 share `policies.max_reopens`. Migration `0003` adds the `checker` run kind and lets a finding
   have no reporting task (0029).
+
+## autofactory 0.2.0
+
+Decisions 0017–0029: clarifying questions once, usage limits as a wait, plans limited to roles this host can
+run, escalation recovery, writing agents running the project's runtime, self-merging PRs and a restarting
+service, Codex role rules and skill folders, findings reopening their owner task, and the work item checker
+(Check phase, rules C1–C4, bisect of failed checks; migration 0003). `pnpm pack:npm` (282.2 kB),
+`pnpm e2e:package`, `pnpm e2e:fake` (46), `pnpm test` (423), lint and typecheck green.

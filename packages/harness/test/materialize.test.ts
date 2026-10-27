@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SECRET_READ_DENIES, materializeClaude, redactArgv, runPaths } from '../src/index';
+import { SECRET_READ_DENIES, materializeClaude, materializeCodex, redactArgv, runPaths } from '../src/index';
 import { gitRepo, request, role, tmp } from './helpers';
 
 describe('materializeClaude', () => {
@@ -40,6 +40,29 @@ describe('materializeClaude', () => {
     });
     expect(JSON.parse(readFileSync(paths.settingsPath, 'utf8')).permissions.deny).toEqual(SECRET_READ_DENIES);
     expect(JSON.parse(readFileSync(paths.schemaPath, 'utf8')).title).toBe('WorkReport');
+  });
+
+  it('gives Codex the whole skill folders too, hidden from git (decision 0026)', async () => {
+    const cwd = gitRepo();
+    const skills = [
+      {
+        name: 'house-testing',
+        sha256: 'abc',
+        files: [
+          { path: 'SKILL.md', content: '# Testing' },
+          { path: 'ref/x.md', content: 'more' },
+        ],
+      },
+    ];
+    const req = request(cwd, { role: role({ harness: 'codex', skills }) });
+    const opts = { operatorAuthPath: join(tmp(), 'none.json'), operator: { codexHome: tmp() } };
+    await materializeCodex(req, runPaths(tmp(), 'r1'), async () => '', opts);
+    expect(readFileSync(join(cwd, '.codex/skills/factory-house-testing/ref/x.md'), 'utf8')).toBe('more');
+    expect(execFileSync('git', ['status', '--porcelain'], { cwd }).toString()).toBe('');
+    // A resumed session gets no prompt header, but the files it was pointed to are written again.
+    rmSync(join(cwd, '.codex'), { recursive: true });
+    await materializeCodex({ ...req, resumeSessionId: 's1' }, runPaths(tmp(), 'r2'), async () => '', opts);
+    expect(existsSync(join(cwd, '.codex/skills/factory-house-testing/SKILL.md'))).toBe(true);
   });
 
   it('works in a git worktree (exclude goes to the common dir)', async () => {

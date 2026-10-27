@@ -100,7 +100,39 @@ command = "my-mcp"
         })),
       }),
     );
-    expect(header.match(/x/g)!.length).toBe(20_000);
+    // Only the skill text counts toward the cap; the folder notes are extra.
+    expect(header.match(/x{100,}/g)!.join('').length).toBe(20_000);
+    // The cut skill and the one past the cap both point to their folder in the worktree (decision 0026).
+    expect(header).toContain(
+      "[Cut at the prompt's skill limit. The rest is in .codex/skills/factory-s2/SKILL.md.]",
+    );
+  });
+
+  it('lists a skill past the cap and its other files instead of dropping them', () => {
+    const header = codexPromptHeader(
+      role({
+        skills: [
+          { name: 'big', sha256: '', files: [{ path: 'SKILL.md', content: 'y'.repeat(20_000) }] },
+          {
+            name: 'late',
+            sha256: '',
+            files: [
+              { path: 'SKILL.md', content: '# Late' },
+              { path: 'ref/api.md', content: 'details' },
+              { path: 'scripts/check.sh', content: 'echo ok' },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(header).not.toContain('The rest is in .codex/skills/factory-big');
+    expect(header).toContain(
+      "## Skill: late\n\nNot inlined: the prompt's skill limit is reached. Read .codex/skills/factory-late/SKILL.md before you start.",
+    );
+    expect(header).toContain(
+      "This skill's other files are in .codex/skills/factory-late/: ref/api.md, scripts/check.sh",
+    );
+    expect(header).not.toContain('details');
   });
 });
 

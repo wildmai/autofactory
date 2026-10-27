@@ -322,3 +322,7 @@ Fixes from the run:
   and nothing told the agent or checked them. A Codex prompt now names the role's denied paths and commands, and a
   required `role_rules` check after each Codex run fails the task when it changed a denied path or ran a denied
   command (read from the run's transcript). Network denies were already covered by the sandbox (0025).
+- Codex saw only the start of each skill: the first 20,000 characters of `SKILL.md` text across all skills, no
+  other skill files, and nothing at all for skills past the cap. Codex runs now get every skill's whole folder in
+  `<worktree>/.codex/skills/factory-<name>/` (hidden from git), and the prompt says where the rest of a cut skill,
+  a skill past the cap and each skill's other files are (0026).

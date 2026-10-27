@@ -68,6 +68,9 @@ export function runPaths(factoryHome: string, runId: string): RunPaths {
 /** Read denies added to every Claude Code run on top of the role's own rules (section 8.1). */
 export const SECRET_READ_DENIES = ['Read(**/.env*)', 'Read(**/*.pem)', 'Read(**/*.key)', 'Read(**/id_rsa*)'];
 export const SKILL_EXCLUDE = '.claude/skills/factory-*/';
+/** Codex has no skill folder of its own here: the full skills sit in the worktree and the prompt points to them. */
+export const CODEX_SKILLS_DIR = '.codex/skills';
+export const CODEX_SKILL_EXCLUDE = `${CODEX_SKILLS_DIR}/factory-*/`;
 export const MAX_INLINED_SKILLS_CHARS = 20_000;
 
 async function resolveEnv(
@@ -103,14 +106,29 @@ async function gitCommonDir(cwd: string): Promise<string | null> {
 }
 
 /** Adds the factory skill folder pattern to info/exclude so skills never show up in diffs. */
-export async function excludeSkillsFromGit(cwd: string): Promise<void> {
+export async function excludeSkillsFromGit(cwd: string, pattern = SKILL_EXCLUDE): Promise<void> {
   const common = await gitCommonDir(cwd);
   if (!common) return;
   const exclude = join(common, 'info', 'exclude');
   const current = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
-  if (current.split('\n').includes(SKILL_EXCLUDE)) return;
+  if (current.split('\n').includes(pattern)) return;
   mkdirSync(dirname(exclude), { recursive: true });
-  appendFileSync(exclude, `${current && !current.endsWith('\n') ? '\n' : ''}${SKILL_EXCLUDE}\n`);
+  appendFileSync(exclude, `${current && !current.endsWith('\n') ? '\n' : ''}${pattern}\n`);
+}
+
+/** Writes each skill's whole folder to <cwd>/<root>/factory-<name>/, hidden from git by `exclude`. */
+async function writeSkills(
+  cwd: string,
+  skills: ResolvedRole['skills'],
+  root: string,
+  exclude: string,
+): Promise<void> {
+  for (const skill of skills) {
+    const dir = join(cwd, root, `factory-${skill.name}`);
+    rmSync(dir, { recursive: true, force: true });
+    for (const f of skill.files) writeFile(join(dir, safeRelative(f.path)), f.content, 0o644);
+  }
+  if (skills.length > 0) await excludeSkillsFromGit(cwd, exclude);
 }
 
 /** Where the operator's own config lives; overridable for tests. */
@@ -147,17 +165,13 @@ export async function materializeClaude(
     copyLogin(join(dir, '.credentials.json'), join(paths.claudeConfigDir, '.credentials.json'));
   }
 
-  for (const skill of req.role.skills) {
-    const dir = join(req.cwd, '.claude', 'skills', `factory-${skill.name}`);
-    rmSync(dir, { recursive: true, force: true });
-    for (const f of skill.files) writeFile(join(dir, safeRelative(f.path)), f.content, 0o644);
-  }
-  if (req.role.skills.length > 0) await excludeSkillsFromGit(req.cwd);
+  await writeSkills(req.cwd, req.role.skills, join('.claude', 'skills'), SKILL_EXCLUDE);
 }
 
 /**
  * Role prompt, the role's deny rules in words (decision 0025) and inlined skills, capped at 20,000 characters of
- * skill text (section 8.2).
+ * skill text (section 8.2). Every skill also names its folder in the worktree, which holds the whole skill: the
+ * rest of a cut SKILL.md, a skill past the cap and the skill's other files (decision 0026).
  */
 export function codexPromptHeader(role: ResolvedRole): string {
   const parts = [role.prompt.trim()];
@@ -166,10 +180,21 @@ export function codexPromptHeader(role: ResolvedRole): string {
   let budget = MAX_INLINED_SKILLS_CHARS;
   for (const skill of role.skills) {
     const main = skill.files.find((f) => f.path === 'SKILL.md') ?? skill.files[0];
-    if (!main || budget <= 0) continue;
-    const text = main.content.slice(0, budget);
+    if (!main) continue;
+    const dir = `${CODEX_SKILLS_DIR}/factory-${skill.name}`;
+    const text = main.content.slice(0, Math.max(0, budget));
     budget -= text.length;
-    parts.push(`## Skill: ${skill.name}\n\n${text.trim()}`);
+    const lines = [`## Skill: ${skill.name}`, ''];
+    if (text) lines.push(text.trim());
+    if (text.length < main.content.length)
+      lines.push(
+        text
+          ? `\n[Cut at the prompt's skill limit. The rest is in ${dir}/${main.path}.]`
+          : `Not inlined: the prompt's skill limit is reached. Read ${dir}/${main.path} before you start.`,
+      );
+    const others = skill.files.filter((f) => f !== main).map((f) => f.path);
+    if (others.length) lines.push(`\nThis skill's other files are in ${dir}/: ${others.join(', ')}`);
+    parts.push(lines.join('\n'));
   }
   return `${parts.join('\n\n')}\n\n---\n\n`;
 }
@@ -213,6 +238,8 @@ export async function materializeCodex(
   mkdirSync(paths.codexHome, { recursive: true, mode: 0o700 });
   writeFile(paths.schemaPath, JSON.stringify(harnessSchema(req.outputSchema as Record<string, unknown>)));
   writeFile(paths.promptPath, req.resumeSessionId ? req.prompt : codexPromptHeader(req.role) + req.prompt);
+  // Rewritten on resume as well: a rework cycle's session still points at these files.
+  await writeSkills(req.cwd, req.role.skills, CODEX_SKILLS_DIR, CODEX_SKILL_EXCLUDE);
   const servers = await resolveServers(req.role.mcpServers, resolve);
   const home = opts.operator?.codexHome ?? operatorCodexHome();
   writeFile(

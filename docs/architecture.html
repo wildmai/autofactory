@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Software Factory Architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: a schematic sheet. Wide drawings with a sticky diagram beside the flow steps; color encodes which "brain" owns a box. */
+:root {
+  --paper: #f4f6f8;
+  --sheet: #ffffff;
+  --ink: #16202c;
+  --muted: #5a6677;
+  --line: #c3ccd7;
+  --grid: #e3e8ee;
+  --edge: #6b7789;
+  --code: #1f4f8f;
+  --code-bg: #e7eef8;
+  --judge: #a8560c;
+  --judge-bg: #fbefe2;
+  --agent: #2a7652;
+  --agent-bg: #e3f2ea;
+  --human: #7c3c99;
+  --human-bg: #f2e8f7;
+  --store: #3d4a5c;
+  --store-bg: #e9ecf1;
+  --ok: #2a7652;
+  --warn: #a8560c;
+  --hl: #d9480f;
+  --f-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0f141a; --sheet: #161d26; --ink: #e2e8ef; --muted: #96a2b2; --line: #364253; --grid: #1f2833;
+    --edge: #8794a6; --code: #8db4ec; --code-bg: #1a2a40; --judge: #e9a35e; --judge-bg: #36260f;
+    --agent: #6fc79c; --agent-bg: #15301f; --human: #c99ae0; --human-bg: #2e1d38; --store: #b3bfcf; --store-bg: #222b37;
+    --ok: #6fc79c; --warn: #e9a35e; --hl: #ff8a4c; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0f141a; --sheet: #161d26; --ink: #e2e8ef; --muted: #96a2b2; --line: #364253; --grid: #1f2833;
+  --edge: #8794a6; --code: #8db4ec; --code-bg: #1a2a40; --judge: #e9a35e; --judge-bg: #36260f;
+  --agent: #6fc79c; --agent-bg: #15301f; --human: #c99ae0; --human-bg: #2e1d38; --store: #b3bfcf; --store-bg: #222b37;
+  --ok: #6fc79c; --warn: #e9a35e; --hl: #ff8a4c; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+body {
+  background: var(--paper);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+  color: var(--ink);
+  font: 15px/1.55 var(--f-body);
+}
+.wrap {
+  max-width: 1320px; margin: 0 auto;
+  padding-block: 40px 72px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 56px;
+}
+code, .mono { font-family: var(--f-mono); font-size: 0.88em; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0; line-height: 1.15; }
+h1 { font-size: clamp(32px, 4.4vw, 52px); letter-spacing: -0.01em; }
+h2 { font-size: 26px; }
+h3 { font-size: 17px; }
+p { margin: 0; }
+.eyebrow { font: 500 11.5px/1 var(--f-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.lede { max-width: 66ch; color: var(--muted); font-size: 16.5px; }
+.lede strong { color: var(--ink); font-weight: 600; }
+
+/* Title block, like a drawing's corner stamp */
+header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px 40px; align-items: end; }
+header .intro { display: grid; gap: 14px; min-width: 0; }
+.stamp { border: 1.5px solid var(--ink); background: var(--sheet); font: 12px/1.4 var(--f-mono); display: grid; grid-template-columns: auto auto; min-width: 0; }
+.stamp div { padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.stamp div:nth-child(odd) { color: var(--muted); border-right: 1px solid var(--line); }
+.stamp div:nth-last-child(-n+2) { border-bottom: 0; }
+
+section { display: grid; gap: 20px; min-width: 0; }
+.sec-head { display: grid; gap: 8px; max-width: 72ch; }
+.sec-head p { color: var(--muted); }
+
+/* Four brains */
+.brains { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.brain { background: var(--sheet); border: 1px solid var(--line); border-top: 3px solid var(--c); padding: 16px 16px 18px; display: grid; gap: 8px; align-content: start; }
+.brain .who { font: 500 11px/1 var(--f-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--c); }
+.brain h3 { font-size: 19px; }
+.brain .how { font: 12.5px/1.4 var(--f-mono); color: var(--muted); }
+.brain dl { margin: 4px 0 0; display: grid; gap: 6px; font-size: 14px; }
+.brain dt { font: 500 10.5px/1 var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.brain dd { margin: 0 0 4px; }
+.c-code { --c: var(--code); } .c-judge { --c: var(--judge); } .c-agent { --c: var(--agent); } .c-human { --c: var(--human); }
+
+/* Drawing frames */
+.sheet { background: var(--sheet); border: 1px solid var(--line); min-width: 0; }
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.scroll svg { display: block; width: 100%; height: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 12px 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.legend i { width: 14px; height: 10px; border: 1.5px solid var(--c); background: var(--cb); display: inline-block; }
+.legend i.dash { border-style: dashed; }
+
+/* Architecture + flow steps */
+.arch { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
+.arch .sheet { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); }
+.arch .scroll svg { min-width: 760px; }
+.steps { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.step {
+  width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  background: var(--sheet); border: 1px solid var(--line); padding: 12px 14px 13px;
+  display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 2px 10px;
+}
+.step:hover { border-color: var(--edge); }
+.step:focus-visible { outline: 2px solid var(--hl); outline-offset: 2px; }
+.step[aria-pressed="true"] { border-color: var(--hl); box-shadow: inset 3px 0 0 var(--hl); }
+.step .n { grid-row: span 2; font: 600 20px/1.1 var(--f-display); color: var(--muted); font-variant-numeric: tabular-nums; }
+.step[aria-pressed="true"] .n { color: var(--hl); }
+.step .t { font: 600 15.5px/1.3 var(--f-display); }
+.step .t small { font: 400 11.5px var(--f-mono); color: var(--muted); margin-left: 6px; }
+.step .d { font-size: 13.5px; color: var(--muted); line-height: 1.45; }
+.step[aria-pressed="true"] .d { color: var(--ink); }
+.steps-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.btn { font: 500 12.5px/1 var(--f-mono); color: var(--ink); background: transparent; border: 1px solid var(--line); padding: 8px 10px; cursor: pointer; }
+.btn:hover { border-color: var(--edge); }
+.btn:focus-visible { outline: 2px solid var(--hl); outline-offset: 2px; }
+
+/* SVG styling */
+svg text { fill: var(--ink); }
+svg .t { font: 600 14px var(--f-display); }
+svg .s { font: 400 10.5px var(--f-mono); fill: var(--muted); }
+svg .cap { font: 500 10.5px var(--f-mono); letter-spacing: 0.1em; fill: var(--muted); }
+svg .st { font: 500 12.5px var(--f-mono); }
+svg .el { font: 400 10.5px var(--f-mono); fill: var(--muted); paint-order: stroke; stroke: var(--sheet); stroke-width: 4px; stroke-linejoin: round; }
+svg .el.strong { fill: var(--ink); }
+svg rect { stroke-width: 1.5; }
+svg .frame { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+svg .k-code rect { fill: var(--code-bg); stroke: var(--code); }
+svg .k-judge rect { fill: var(--judge-bg); stroke: var(--judge); }
+svg .k-agent rect { fill: var(--agent-bg); stroke: var(--agent); }
+svg .k-store rect { fill: var(--store-bg); stroke: var(--store); }
+svg .k-ext rect { fill: var(--sheet); stroke: var(--ink); }
+svg .k-human rect { fill: var(--human-bg); stroke: var(--human); }
+svg .k-group > rect { fill: none; stroke: var(--edge); stroke-dasharray: 4 3; }
+svg .k-state rect { fill: var(--sheet); stroke: var(--ink); }
+svg .k-wait rect { fill: var(--human-bg); stroke: var(--human); stroke-dasharray: 5 3; }
+svg .k-end rect { fill: var(--agent-bg); stroke: var(--agent); stroke-width: 2.5; }
+svg .k-stop rect { fill: var(--store-bg); stroke: var(--edge); }
+svg .k-alert rect { fill: var(--judge-bg); stroke: var(--judge); }
+svg .k-note rect { fill: none; stroke: var(--edge); stroke-dasharray: 2 3; }
+svg .edge { fill: none; stroke: var(--edge); stroke-width: 1.5; }
+svg .edge.dash { stroke-dasharray: 5 4; }
+svg .edge.bold { stroke: var(--ink); stroke-width: 2; }
+svg .arrowhead { fill: var(--edge); }
+svg .band rect { fill: var(--grid); stroke: none; }
+svg .band text { font: 500 10.5px var(--f-mono); letter-spacing: 0.12em; fill: var(--muted); }
+svg .node, svg .edge, svg .el { transition: opacity .2s ease; }
+svg.focus .node:not(.on), svg.focus .edge:not(.on), svg.focus .el:not(.on) { opacity: 0.18; }
+svg.focus .node.on:not(.k-group) > rect { stroke: var(--hl); stroke-width: 2.5; }
+svg.focus .edge.on { stroke: var(--hl); stroke-width: 2.25; }
+@media (prefers-reduced-motion: reduce) { svg .node, svg .edge, svg .el { transition: none; } }
+
+/* Act rules */
+.rules { width: 100%; border-collapse: collapse; font-size: 14px; background: var(--sheet); min-width: 680px; }
+.rules th, .rules td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.rules thead th { font: 500 11px/1.2 var(--f-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); background: var(--paper); }
+.rules td:first-child { font: 600 14px var(--f-mono); white-space: nowrap; width: 72px; }
+.rules td:last-child { width: 260px; }
+.rules tr.amend td { background: color-mix(in srgb, var(--judge-bg) 55%, transparent); }
+.rules .src { font: 11.5px var(--f-mono); color: var(--muted); margin-left: 6px; white-space: nowrap; }
+.pill { display: inline-block; font: 500 11.5px/1 var(--f-mono); padding: 4px 7px 5px; border: 1.5px solid var(--c); color: var(--c); background: var(--cb); margin: 0 4px 2px 0; white-space: nowrap; }
+.p-accept { --c: var(--ok); --cb: var(--agent-bg); }
+.p-rework { --c: var(--code); --cb: var(--code-bg); }
+.p-retry { --c: var(--store); --cb: var(--store-bg); }
+.p-replan { --c: var(--code); --cb: transparent; }
+.p-escalate { --c: var(--warn); --cb: var(--judge-bg); }
+.p-person { --c: var(--human); --cb: var(--human-bg); }
+.p-super { --c: var(--agent); --cb: transparent; }
+.p-wait { --c: var(--store); --cb: transparent; }
+
+.notes { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 13.5px; color: var(--muted); padding: 12px 16px; border-top: 1px solid var(--line); }
+.notes b { color: var(--ink); font-weight: 600; font-family: var(--f-mono); font-size: 12.5px; }
+
+/* Invariants */
+.rules-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line); background: var(--sheet); counter-reset: inv; }
+.rules-list li { list-style: none; padding: 16px 18px 16px 52px; border-bottom: 1px solid var(--line); position: relative; min-width: 0; }
+.rules-list li:nth-child(odd) { border-right: 1px solid var(--line); }
+.rules-list li::before { counter-increment: inv; content: "I" counter(inv); position: absolute; left: 18px; top: 17px; font: 600 12px var(--f-mono); color: var(--hl); }
+.rules-list strong { display: block; font-family: var(--f-display); font-weight: 600; font-size: 16px; margin-bottom: 3px; }
+.rules-list span { color: var(--muted); font-size: 14px; }
+.rules-list ol { margin: 0; padding: 0; display: contents; }
+
+footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; display: flex; flex-wrap: wrap; gap: 6px 20px; justify-content: space-between; }
+
+@media (max-width: 1080px) {
+  .arch { grid-template-columns: minmax(0, 1fr); }
+  .arch .sheet { position: static; }
+  .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .brains { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  header { grid-template-columns: minmax(0, 1fr); }
+  .steps, .brains, .rules-list { grid-template-columns: minmax(0, 1fr); }
+  .rules-list li:nth-child(odd) { border-right: 0; }
+  .wrap { gap: 44px; }
+}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <div class="intro">
+      <div class="eyebrow">autofactory · architecture sheet</div>
+      <h1>Software Factory</h1>
+      <p class="lede">Tracker issues go in; reviewed, tested pull requests come out. <strong>Code owns control flow, Jev makes typed judgments, and agents do generative work.</strong> No model ever picks the next state: it returns typed output, and the workflow engine applies a rule to it.</p>
+    </div>
+    <div class="stamp" aria-label="Drawing details">
+      <div>source</div><div>plan.md §3, §6, §10, §11</div>
+      <div>amended by</div><div>docs/decisions 0001–0029</div>
+      <div>ports</div><div>orchestrator :7300 · console :7310</div>
+      <div>sheet date</div><div>2026-10-27</div>
+    </div>
+  </header>
+
+  <section aria-labelledby="brains-h">
+    <div class="sec-head">
+      <div class="eyebrow">Who decides what</div>
+      <h2 id="brains-h">Four brains, one rule: code decides</h2>
+    </div>
+    <div class="brains">
+      <article class="brain c-code">
+        <div class="who">Code</div>
+        <h3>Orchestrator</h3>
+        <div class="how">TypeScript state machines + pg-boss jobs</div>
+        <dl><dt>Decides</dt><dd>Every state transition, permission, budget, retry and tracker write.</dd>
+        <dt>Never</dt><dd>Calls a model outside a judgment point or a harness run.</dd></dl>
+      </article>
+      <article class="brain c-judge">
+        <div class="who">System One</div>
+        <h3>Jev</h3>
+        <div class="how">packages/jev over HTTPS</div>
+        <dl><dt>Decides</dt><dd>Choice, score and yes/no answers with probabilities at four checkpoints.</dd>
+        <dt>Never</dt><dd>Picks the next step, or sees raw secrets.</dd></dl>
+      </article>
+      <article class="brain c-agent">
+        <div class="who">System Two</div>
+        <h3>Supervisor agent</h3>
+        <div class="how">claude -p, plan mode, read-only</div>
+        <dl><dt>Decides</dt><dd>Plans and replans, unclear Act decisions, recovery from escalations.</dd>
+        <dt>Never</dt><dd>Edits files, writes to trackers, approves production.</dd></dl>
+      </article>
+      <article class="brain c-agent">
+        <div class="who">Per role</div>
+        <h3>Worker agents</h3>
+        <div class="how">claude -p or codex exec in a worktree</div>
+        <dl><dt>Does</dt><dd>Code, tests, specs, reviews, preview deploys and the end-to-end check of the merged work, then returns a work report.</dd>
+        <dt>Never</dt><dd>Pushes, merges, writes to trackers or holds tracker tokens.</dd></dl>
+      </article>
+    </div>
+  </section>
+
+  <section aria-labelledby="arch-h">
+    <div class="sec-head">
+      <div class="eyebrow">Components and one issue's path</div>
+      <h2 id="arch-h">Architecture</h2>
+      <p>Only the orchestrator talks to trackers and to Jev. Agents get a prompt and a worktree, and return a report. Pick a stage to trace it through the components.</p>
+    </div>
+    <div class="arch">
+      <div class="sheet">
+        <div class="scroll"><svg id="arch" viewBox="0 0 1040 596" role="img" aria-label="Architecture diagram: trackers, console and CLI on the left; the orchestrator process with eight modules in the middle; Jev, agent CLIs and git worktrees on the right; Postgres below."></svg></div>
+        <div class="legend">
+          <span><i style="--c:var(--code);--cb:var(--code-bg)"></i>deterministic code</span>
+          <span><i style="--c:var(--judge);--cb:var(--judge-bg)"></i>Jev judgments</span>
+          <span><i style="--c:var(--agent);--cb:var(--agent-bg)"></i>agent CLIs</span>
+          <span><i style="--c:var(--store);--cb:var(--store-bg)"></i>storage</span>
+          <span><i style="--c:var(--ink);--cb:var(--sheet)"></i>outside the process</span>
+        </div>
+      </div>
+      <div>
+        <div class="steps-bar" style="margin-bottom:10px">
+          <span class="eyebrow">Data flow for one issue</span>
+          <button class="btn" id="show-all" type="button">Show all</button>
+        </div>
+        <ol class="steps" id="steps"></ol>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="wi-h">
+    <div class="sec-head">
+      <div class="eyebrow">Issue-level PDCA · packages/engine/src/work-item-machine.ts</div>
+      <h2 id="wi-h">Work item states</h2>
+      <p>The main path runs left to right. Dashed purple states wait on a person; since decision 0018 the factory asks clarifying questions only once, then plans with best practice. <code>accepting</code> is the item's Check phase (0029): the checker's rules send it back to work (C2), to replanning (C3) or to a person (C4).</p>
+    </div>
+    <div class="sheet">
+      <div class="scroll"><svg id="wi" viewBox="0 0 1160 402" role="img" aria-label="Work item state machine" style="min-width:900px"></svg></div>
+      <div class="notes">
+        <span><b>any open state</b> → <b>paused</b> on /factory pause; resume returns to <code>paused_from</code></span>
+        <span><b>any open state</b> → <b>cancelled</b> on /factory stop or issue closed</span>
+        <span><b>any open state</b> → <b>escalated</b> on budget.exceeded</span>
+        <span><b>planning</b> → <b>escalated</b> on a second invalid plan</span>
+        <span><b>accepting</b> → <b>accepting</b> on integration.passed or C0: the checker runs</span>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="task-h">
+    <div class="sec-head">
+      <div class="eyebrow">Task-level PDCA · packages/engine/src/task-machine.ts</div>
+      <h2 id="task-h">One task's cycle</h2>
+      <p>Every task runs Plan, Do, Check, Act. The Act step loops back with a resumed session (rework) or a fresh one (retry); a wrong plan sends the whole work item to replanning. A finding in another task's file reopens that accepted owner in its own session, and the reporter waits to check again (0028).</p>
+    </div>
+    <div class="sheet">
+      <div class="scroll"><svg id="task" viewBox="0 0 1160 380" role="img" aria-label="Task state machine" style="min-width:900px"></svg></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="act-h">
+    <div class="sec-head">
+      <div class="eyebrow">plan.md §6.3 · packages/engine/src/act.ts</div>
+      <h2 id="act-h">Act rules, first match wins</h2>
+      <p>Each outcome writes a <code>decisions</code> row with the rule id, the judgment id and a one-line reason that is reused in the tracker comment. Shaded rows were added by decision records.</p>
+    </div>
+    <div class="scroll" style="border:1px solid var(--line)">
+      <table class="rules">
+        <thead><tr><th>Rule</th><th>Condition</th><th>Action</th></tr></thead>
+        <tbody>
+          <tr><td>R1</td><td>Work item <code>spent_usd</code> ≥ <code>budget_usd</code>, or the daily cap is reached</td><td><span class="pill p-escalate">escalate</span><span class="pill p-person">waits for a person</span></td></tr>
+          <tr class="amend"><td>R2L</td><td>The agent hit its subscription usage limit; nothing crashed <span class="src">0019</span></td><td><span class="pill p-wait">ready again after reset</span></td></tr>
+          <tr><td>R2</td><td>Run timed out or crashed</td><td><span class="pill p-retry">retry once per cycle</span> then <span class="pill p-escalate">escalate</span></td></tr>
+          <tr><td>R3</td><td>Output still invalid after one in-session repair prompt</td><td><span class="pill p-retry">retry once</span> then <span class="pill p-escalate">escalate</span></td></tr>
+          <tr class="amend"><td>F1</td><td>A blocker or major finding in a file that another accepted task owns (code routes it by allowed paths), and reopens are left <span class="src">0028</span></td><td><span class="pill p-rework">reopen the owner</span> then <span class="pill p-wait">recheck</span></td></tr>
+          <tr class="amend"><td>F2</td><td>A task with no allowed paths (the reviewer) found problems nothing could place, and reopens are left <span class="src">0029</span></td><td><span class="pill p-replan">replan</span> with its findings</td></tr>
+          <tr><td>R4</td><td>Report status <code>blocked</code> with open questions</td><td><span class="pill p-escalate">escalate</span></td></tr>
+          <tr><td>R5</td><td>All checks ok, every acceptance answer ≥ auto threshold, status <code>done</code>, no blocker or major finding</td><td><span class="pill p-accept">accept</span></td></tr>
+          <tr><td>R6</td><td><code>same_failure_streak</code> ≥ 2</td><td><span class="pill p-escalate">escalate</span></td></tr>
+          <tr class="amend"><td>R8</td><td>Nothing failed (checks pass, status <code>done</code>, review not blocking) but an acceptance answer is short of auto; <code>act.failure_class</code> is not asked <span class="src">0013</span></td><td><span class="pill p-super">supervisor decide</span></td></tr>
+          <tr><td>R7</td><td><code>act.failure_class</code> top probability below the supervisor threshold</td><td><span class="pill p-escalate">escalate</span></td></tr>
+          <tr><td>R8</td><td>Top class, or any acceptance answer, between the supervisor and auto thresholds</td><td><span class="pill p-super">supervisor decide</span> never accepts a failed check</td></tr>
+          <tr><td>R9</td><td><code>implementation_bug</code> ≥ auto and <code>cycle</code> &lt; <code>max_cycles</code></td><td><span class="pill p-rework">rework</span></td></tr>
+          <tr><td>R10</td><td><code>wrong_plan</code> ≥ auto</td><td><span class="pill p-replan">replan</span></td></tr>
+          <tr><td>R11</td><td><code>missing_info</code> ≥ auto</td><td><span class="pill p-escalate">escalate</span> and ask on the issue</td></tr>
+          <tr><td>R12</td><td><code>flaky_environment</code> ≥ auto</td><td><span class="pill p-retry">retry once per cycle</span></td></tr>
+          <tr><td>R13</td><td>Anything else, including <code>cycle</code> = <code>max_cycles</code></td><td><span class="pill p-escalate">escalate</span></td></tr>
+          <tr class="amend"><td>R14</td><td>Any escalation that does not wait for a person (everything except R1 and an R8 question for the author); at most <code>policies.auto_recoveries</code> (3) per item <span class="src">0022</span></td><td><span class="pill p-super">supervisor recover</span> → accept, rework, retry or replan</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="chk-h">
+    <div class="sec-head">
+      <div class="eyebrow">Issue-level Check and Act · docs/decisions/0029 · packages/engine/src/check.ts</div>
+      <h2 id="chk-h">Checking the merged work</h2>
+      <p>Each task is judged on its own report, so nobody saw the finished change. In <code>accepting</code>, code runs the full checks, an agent checks the merged change against the issue, and rules C0–C4 decide. A failed check is placed on a task merge by code, never by a model.</p>
+    </div>
+    <div class="sheet">
+      <div class="scroll"><svg id="chk" viewBox="0 0 1160 276" role="img" aria-label="Check phase: full checks, then the checker run and Jev judgments, or on failure a rerun, a run at the base and a bisect, feeding rules C0 to C4" style="min-width:900px"></svg></div>
+      <div class="notes">
+        <span><b>round</b> = C2 and C3 decisions + 1; a later round resumes the checker's session with a Recheck section</span>
+        <span><b>policies.checker</b> on by default; question and idea items skip it</span>
+      </div>
+    </div>
+    <div class="scroll" style="border:1px solid var(--line)">
+      <table class="rules">
+        <thead><tr><th>Rule</th><th>Condition</th><th>Action</th></tr></thead>
+        <tbody>
+          <tr><td>C0</td><td>The checker run crashed, timed out or returned an invalid report, for the first time this round</td><td><span class="pill p-retry">retry once</span> fresh session</td></tr>
+          <tr><td>C4</td><td>It failed again, a failed check also fails at the integration base (the default branch was broken), or the budget is used up</td><td><span class="pill p-escalate">escalate</span> <code>integration.failed</code></td></tr>
+          <tr><td>C2</td><td>A blocker or major finding, or a bisected check, is routed to an owner task, and reopens are left</td><td><span class="pill p-rework">reopen the owners</span> item → <code>in_progress</code></td></tr>
+          <tr><td>C1</td><td>Full checks ok, the checker reports <code>done</code>, nothing unplaced, every answer ≥ auto (or in the supervisor band and claimed met)</td><td><span class="pill p-accept">PR ready</span> uncertain answers listed; no auto-merge then</td></tr>
+          <tr><td>C3</td><td>Something failed or a criterion is unmet and nobody owns it, and reopens are left</td><td><span class="pill p-replan">replan</span> with the problems as the note</td></tr>
+          <tr><td>C4</td><td>Anything else: no reopens left</td><td><span class="pill p-escalate">escalate</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="inv-h">
+    <div class="sec-head">
+      <div class="eyebrow">CLAUDE.md rules · plan.md §6.4</div>
+      <h2 id="inv-h">Invariants that hold everywhere</h2>
+    </div>
+    <ol class="rules-list">
+      <li><strong>One door for state</strong><span>State changes only through <code>engine.transition()</code>, in one transaction with an <code>events</code> row and any outbox rows.</span></li>
+      <li><strong>Side effects are jobs</strong><span>Every external call is a pg-boss job or an outbox row, never inline in an HTTP route.</span></li>
+      <li><strong>Idempotent jobs</strong><span>Jobs carry singleton keys such as <code>harness:&lt;task_id&gt;:&lt;cycle&gt;:&lt;attempt&gt;</code>; a duplicate enqueue does nothing.</span></li>
+      <li><strong>Optimistic state writes</strong><span><code>update … where id = $1 and state = $2</code>. Zero rows means another worker moved it: reload and re-evaluate.</span></li>
+      <li><strong>No model SDKs</strong><span>Agents run only through the <code>claude</code> and <code>codex</code> CLIs. Jev is the only model called over HTTP.</span></li>
+      <li><strong>Untrusted text is fenced</strong><span>Issue text sits behind a nonce fence in every prompt and under <code>state.untrusted</code> in every Jev state.</span></li>
+      <li><strong>Restart-safe</strong><span>On boot, runs still marked running with no process fail as <code>orchestrator_restart</code>, which R2 retries; worktrees and session ids survive.</span></li>
+      <li><strong>Problems go to their owner</strong><span>A finding in another task's file reopens the task that owns it (by allowed paths, or by bisect for a failed check). The reporter never edits it.</span></li>
+      <li><strong>Every loop is bounded</strong><span><code>max_cycles</code> per task, <code>auto_recoveries</code> (3) per item, and one <code>max_reopens</code> budget (3) shared by F1, F2, C2 and C3.</span></li>
+      <li><strong>Judgments degrade, not stop</strong><span>If Jev fails after retries, a read-only supervisor answers the same questions with high, medium or low (0.85 / 0.65 / 0.40), stored as <code>llm_fallback</code>.</span></li>
+    </ol>
+  </section>
+
+  <footer>
+    <span>Drawn from plan.md and docs/decisions in the autofactory repository.</span>
+    <span class="mono">thresholds: auto 0.80 · supervisor 0.50 (per project)</span>
+  </footer>
+</div>
+
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function markers(svg, id) {
+  const defs = el('defs', {}, svg);
+  const m = el('marker', { id: id + '-a', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, defs);
+  el('path', { d: 'M0,0 L10,5 L0,10 z', class: 'arrowhead' }, m);
+}
+function node(svg, n) {
+  const g = el('g', { class: 'node k-' + n.kind, 'data-id': n.id || '' }, svg);
+  el('rect', { x: n.x, y: n.y, width: n.w, height: n.h, rx: n.rx ?? 2 }, g);
+  if (n.center) {
+    const t = el('text', { x: n.x + n.w / 2, y: n.y + n.h / 2 + (n.sub ? -4 : 1), 'text-anchor': 'middle', 'dominant-baseline': 'middle', class: n.cls || 'st' }, g);
+    t.textContent = n.title;
+    if (n.sub) {
+      const s = el('text', { x: n.x + n.w / 2, y: n.y + n.h / 2 + 12, 'text-anchor': 'middle', 'dominant-baseline': 'middle', class: 's' }, g);
+      s.textContent = n.sub;
+    }
+    return g;
+  }
+  if (n.cap) { el('text', { x: n.x + 12, y: n.y + 18, class: 'cap' }, g).textContent = n.cap; }
+  if (n.title) el('text', { x: n.x + 12, y: n.y + 22, class: 't' }, g).textContent = n.title;
+  (n.subs || []).forEach((s, i) => { el('text', { x: n.x + 12, y: n.y + 40 + i * 14, class: 's' }, g).textContent = s; });
+  return g;
+}
+function edge(svg, id, e) {
+  const p = el('path', { d: e.d, class: 'edge ' + (e.cls || ''), 'data-id': e.id || '', 'marker-end': `url(#${id}-a)` }, svg);
+  if (e.both) p.setAttribute('marker-start', `url(#${id}-a)`);
+  (e.labels || []).forEach(l => {
+    const t = el('text', { x: l.x, y: l.y, 'text-anchor': l.a || 'middle', class: 'el' + (l.strong ? ' strong' : ''), 'data-id': e.id || '' }, svg);
+    t.textContent = l.t;
+  });
+}
+function bands(svg, list, y) {
+  list.forEach(b => {
+    const g = el('g', { class: 'band' }, svg);
+    el('rect', { x: b.x, y, width: b.w, height: 22 }, g);
+    el('text', { x: b.x + 10, y: y + 15 }, g).textContent = b.t;
+  });
+}
+
+/* ---------- Architecture ---------- */
+(function () {
+  const svg = document.getElementById('arch');
+  markers(svg, 'ar');
+  // Orchestrator frame
+  el('rect', { x: 250, y: 30, width: 520, height: 440, class: 'frame' }, svg);
+  el('text', { x: 266, y: 54, class: 'cap' }, svg).textContent = 'ORCHESTRATOR · apps/orchestrator · one Node process';
+
+  const L = 270, R = 520, W = 230, H = 72, rows = [70, 172, 274, 376];
+  const nodes = [
+    { id: 'trackers', kind: 'group', x: 12, y: 46, w: 168, h: 184, cap: 'TRACKERS' },
+    { id: 'gh', kind: 'ext', x: 24, y: 76, w: 144, h: 62, title: 'GitHub', subs: ['issues · PRs · labels'] },
+    { id: 'lin', kind: 'ext', x: 24, y: 154, w: 144, h: 62, title: 'Linear', subs: ['issues · cycles'] },
+    { id: 'console', kind: 'ext', x: 12, y: 272, w: 168, h: 76, title: 'Console', subs: ['React · :7310', 'Monitor · Runs · Agents'] },
+    { id: 'cli', kind: 'ext', x: 12, y: 384, w: 168, h: 80, title: 'factory CLI', subs: ['start · init · doctor', 'service · ~/.factory'] },
+
+    { id: 'trk', kind: 'code', x: L, y: rows[0], w: W, h: H, title: 'Tracker connectors', subs: ['packages/trackers', 'gh · Linear GraphQL · outbox'] },
+    { id: 'jobs', kind: 'code', x: R, y: rows[0], w: W, h: H, title: 'Job runner', subs: ['pg-boss: intake judge harness', 'checks act integrate checker …'] },
+    { id: 'http', kind: 'code', x: L, y: rows[1], w: W, h: H, title: 'HTTP server', subs: ['Fastify · webhooks', 'console API · SSE stream'] },
+    { id: 'jev', kind: 'judge', x: R, y: rows[1], w: W, h: H, title: 'Judgment service', subs: ['packages/jev · catalog', 'state builders · router · cache'] },
+    { id: 'engine', kind: 'code', x: L, y: rows[2], w: W, h: H, title: 'Workflow engine', subs: ['packages/engine · transition()', 'Act rules · briefing · plan check'] },
+    { id: 'har', kind: 'agent', x: R, y: rows[2], w: W, h: H, title: 'Harness adapters', subs: ['packages/harness', 'materialize role · stream · validate'] },
+    { id: 'reg', kind: 'code', x: L, y: rows[3], w: W, h: H, title: 'Registry', subs: ['roles · skills · MCP · playbooks', 'seeded from config/, versioned'] },
+    { id: 'ws', kind: 'code', x: R, y: rows[3], w: W, h: H, title: 'Workspace + checks', subs: ['a worktree per task + checker', 'checks · bisect over merges'] },
+
+    { id: 'jevapi', kind: 'judge', x: 840, y: rows[1], w: 180, h: H, title: 'Jev', subs: ['POST /v1/systemone', 'choice · score · noul'] },
+    { id: 'agents', kind: 'agent', x: 840, y: 268, w: 180, h: 88, title: 'Agent CLIs', subs: ['claude -p · codex exec', 'supervisor: read-only', 'workers: one per role'] },
+    { id: 'tree', kind: 'ext', x: 840, y: rows[3], w: 180, h: H, title: 'Repo worktrees', subs: ['integration branch', '+ one branch per task'] },
+
+    { id: 'pg', kind: 'store', x: 250, y: 520, w: 520, h: 60, title: 'PostgreSQL 16 · state, queue and ledger', subs: ['work_items · tasks · runs · judgments · decisions · events · outbox'] },
+  ];
+  const edges = [
+    { id: 'e-out', d: 'M270,96 H182', labels: [{ x: 225, y: 90, t: 'outbox' }] },
+    { id: 'e-poll', d: 'M182,124 H270', labels: [{ x: 225, y: 118, t: 'poll' }] },
+    { id: 'e-webhook', d: 'M182,204 H270', labels: [{ x: 225, y: 198, t: 'webhook' }] },
+    { id: 'e-console', d: 'M180,310 H232 V232 H270', both: true, labels: [{ x: 206, y: 303, t: 'API · SSE' }] },
+    { id: 'e-start', d: 'M180,424 H250', labels: [{ x: 215, y: 418, t: 'starts' }] },
+    { id: 'e-embed', d: 'M96,464 V550 H250', labels: [{ x: 104, y: 506, t: 'embedded Postgres', a: 'start' }] },
+    { id: 'e-pg', cls: 'bold', d: 'M510,472 V518', both: true, labels: [{ x: 520, y: 499, t: 'transition(): state + events + outbox, one tx', a: 'start', strong: true }] },
+    { id: 'e-jev', d: 'M750,208 H838', labels: [{ x: 795, y: 202, t: 'HTTPS' }] },
+    { id: 'e-spawn', d: 'M750,310 H838', labels: [{ x: 795, y: 304, t: 'spawn' }] },
+    { id: 'e-edit', d: 'M930,356 V374', labels: [{ x: 940, y: 369, t: 'edits', a: 'start' }] },
+    { id: 'e-git', d: 'M750,412 H838', labels: [{ x: 795, y: 406, t: 'git · gh' }] },
+  ];
+  edges.forEach(e => edge(svg, 'ar', e));
+  nodes.forEach(n => node(svg, n));
+})();
+
+/* ---------- Flow steps ---------- */
+const STEPS = [
+  { t: 'Intake', tag: 'intake', d: 'A webhook or the reconcile poll writes an inbound_events row. The intake job checks the trigger policy and upserts a work_items row.',
+    on: ['trackers', 'gh', 'lin', 'http', 'trk', 'jobs', 'pg', 'e-webhook', 'e-poll', 'e-pg'] },
+  { t: 'Triage', tag: 'intake.triage', d: 'Jev answers kind, readiness, size, risk, areas and duplicate. Code routes on the top probability: ≥ 0.80 auto, ≥ 0.50 supervisor, otherwise a person.',
+    on: ['jobs', 'jev', 'jevapi', 'engine', 'pg', 'e-jev', 'e-pg'] },
+  { t: 'Plan', tag: 'plan.json', d: 'The read-only supervisor returns plan.json. Code rejects cycles, unknown roles, overlapping allowed_paths and over-budget plans, then creates tasks; the outbox files sub-issues.',
+    on: ['jobs', 'engine', 'reg', 'har', 'agents', 'trk', 'trackers', 'gh', 'lin', 'pg', 'e-spawn', 'e-out', 'e-pg'] },
+  { t: 'Do', tag: 'harness', d: 'A 5 s tick starts ready tasks within harness slots. Each run gets its role (prompt, skills, tools, MCP) materialized, a worktree on its task branch, and returns a work report.',
+    on: ['jobs', 'engine', 'reg', 'har', 'agents', 'ws', 'tree', 'e-spawn', 'e-edit', 'e-git'] },
+  { t: 'Check', tag: 'check.acceptance', d: 'The checks job runs build, test, lint, typecheck, diff size and forbidden paths. Jev then judges, per acceptance criterion, whether the report’s evidence meets it. Findings in other tasks’ files are routed to their owners by allowed paths.',
+    on: ['jobs', 'ws', 'tree', 'jev', 'jevapi', 'e-git', 'e-jev'] },
+  { t: 'Act', tag: 'R1–R14 · F1 F2', d: 'The engine applies the Act rules: accept, rework, retry, replan or escalate. A routed finding reopens its owner (F1), which fixes it in its own session; unclear cases go to a supervisor decide run, and escalations to a recover run before any person.',
+    on: ['jobs', 'engine', 'jev', 'jevapi', 'har', 'agents', 'pg', 'e-jev', 'e-spawn', 'e-pg'] },
+  { t: 'Integrate', tag: 'accepting', d: 'Accepted tasks merge --no-ff into the integration branch. With every task accepted, full checks run there and a draft PR opens. A failed check is run again, run at the base, then bisected to the task merge that broke it.',
+    on: ['jobs', 'engine', 'ws', 'tree', 'trk', 'trackers', 'gh', 'e-git', 'e-out'] },
+  { t: 'Check the whole', tag: 'checker · C0–C4', d: 'The checker agent runs the merged change against the issue in a throwaway worktree; Jev judges every task criterion plus ISSUE on its report. C1 marks the PR ready (auto_merge squash-merges it), C2 reopens owners, C3 replans, C4 escalates.',
+    on: ['jobs', 'engine', 'har', 'agents', 'ws', 'tree', 'jev', 'jevapi', 'trk', 'trackers', 'gh', 'pg', 'e-spawn', 'e-edit', 'e-jev', 'e-out', 'e-pg'] },
+  { t: 'Mirror', tag: 'events · outbox', d: 'Every transition writes an events row and outbox rows. The console follows over SSE; the tracker gets the plan checklist, phase comments and sub-issue state.',
+    on: ['pg', 'http', 'console', 'trk', 'trackers', 'gh', 'lin', 'e-pg', 'e-console', 'e-out'] },
+];
+(function () {
+  const list = document.getElementById('steps');
+  const svg = document.getElementById('arch');
+  const buttons = [];
+  function select(i) {
+    buttons.forEach((b, j) => b.setAttribute('aria-pressed', String(j === i)));
+    if (i < 0) { svg.classList.remove('focus'); return; }
+    const on = new Set(STEPS[i].on);
+    svg.classList.add('focus');
+    svg.querySelectorAll('[data-id]').forEach(x => x.classList.toggle('on', on.has(x.getAttribute('data-id'))));
+    try { localStorage.setItem('af-step', String(i)); } catch (e) {}
+  }
+  STEPS.forEach((s, i) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'step'; b.id = 'step-' + (i + 1);
+    b.setAttribute('aria-pressed', 'false');
+    b.innerHTML = `<span class="n">${i + 1}</span><span class="t"></span><span class="d"></span>`;
+    b.querySelector('.t').textContent = s.t;
+    const small = document.createElement('small'); small.textContent = s.tag; b.querySelector('.t').appendChild(small);
+    b.querySelector('.d').textContent = s.d;
+    b.addEventListener('click', () => select(b.getAttribute('aria-pressed') === 'true' ? -1 : i));
+    li.appendChild(b); list.appendChild(li); buttons.push(b);
+  });
+  document.getElementById('show-all').addEventListener('click', () => {
+    select(-1);
+    try { localStorage.removeItem('af-step'); } catch (e) {}
+  });
+  let saved = -1;
+  try { saved = parseInt(localStorage.getItem('af-step') ?? '-1', 10); } catch (e) {}
+  if (saved >= 0 && saved < STEPS.length) select(saved);
+})();
+
+/* ---------- Work item machine ---------- */
+(function () {
+  const svg = document.getElementById('wi');
+  markers(svg, 'wi');
+  const X = i => 16 + i * 165, W = 132, Y = 150, H = 46;
+  bands(svg, [
+    { x: X(0), w: W, t: 'INTAKE' },
+    { x: X(1), w: X(2) + W - X(1), t: 'PLAN' },
+    { x: X(3), w: W, t: 'DO' },
+    { x: X(4), w: X(6) + W - X(4), t: 'CHECK · ACT' },
+  ], 16);
+  const main = ['received', 'triaging', 'planning', 'in_progress', 'accepting', 'awaiting_approval', 'done'];
+  const ev = ['intake.accepted', 'triage.routed', 'plan.valid', 'task.settled', 'pr.ready', 'pr.merged'];
+  ev.forEach((t, i) => edge(svg, 'wi', { d: `M${X(i) + W},${Y + 23} H${X(i + 1) - 2}`, labels: [{ x: X(i) + W + 16, y: Y - 8, t, strong: true }] }));
+  const B = 330;
+  const edges = [
+    { d: `M${X(1) + 66},${Y} V${110}`, labels: [{ x: X(1) + 60, y: 128, t: 'out_of_scope · duplicate', a: 'end' }] },
+    { d: `M${X(4) + 66},${Y} V112 H${X(6) + 66} V${Y - 2}`, cls: 'dash', labels: [{ x: (X(4) + X(6)) / 2 + 66, y: 106, t: 'answer.posted (question playbook, 0005)' }] },
+    // needs_info
+    { d: `M${X(1) + 44},${Y + H} V${B - 2}`, labels: [{ x: X(1) + 38, y: 265, t: 'readiness ≤ 2', a: 'end' }] },
+    { d: `M${X(1) + 88},${B} V${Y + H + 2}`, labels: [{ x: X(1) + 94, y: 267, t: 'reply', a: 'start' }] },
+    // awaiting_human
+    { d: `M${X(1) + 124},${Y + H} V230 H${X(2) + 34} V${B - 2}`, labels: [{ x: X(1) + 132, y: 224, t: 'route: human', a: 'start' }] },
+    { d: `M${X(2) + 104},${B} V${Y + H + 2}`, labels: [{ x: X(2) + 98, y: 300, t: '/factory type', a: 'end' }, { x: X(2) + 98, y: 313, t: 'or approve', a: 'end' }] },
+    // replanning
+    { d: `M${X(3) + 44},${Y + H} V${B - 2}`, labels: [{ x: X(3) + 38, y: 263, t: 'replan', a: 'end' }] },
+    { d: `M${X(3) + 88},${B} V${Y + H + 2}`, labels: [{ x: X(3) + 94, y: 290, t: 'plan.valid', a: 'start' }] },
+    // the Check phase's Act (0029): C2 back to work, C3 to replanning
+    { d: `M${X(4)},${Y + 38} H${X(3) + W + 2}`, labels: [{ x: (X(3) + W + X(4)) / 2, y: Y + H + 16, t: 'C2', strong: true }] },
+    { d: `M${X(4) + 22},${Y + H} V236 H${X(3) + 125} V${B - 2}`, labels: [{ x: X(4) + 28, y: 230, t: 'C3', a: 'start', strong: true }] },
+    // escalated
+    { d: `M${X(4) + 66},${Y + H} V${B - 2}`, labels: [{ x: X(4) + 72, y: 256, t: 'integration.failed · C4', a: 'start' }] },
+    { d: `M${X(4) + 110},${B} V${Y + H + 2}`, labels: [{ x: X(4) + 116, y: 300, t: 'retry · approve', a: 'start' }] },
+    { d: `M${X(4)},${B + 23} H${X(3) + W + 2}`, labels: [{ x: X(4) - 16, y: B + 62, t: '/factory replan' }] },
+  ];
+  edges.forEach(e => edge(svg, 'wi', e));
+  main.forEach((s, i) => node(svg, { kind: s === 'done' ? 'end' : s === 'awaiting_approval' ? 'wait' : 'state', x: X(i), y: Y, w: W, h: H, title: s, center: true, sub: s === 'accepting' ? 'checks · checker' : undefined }));
+  node(svg, { kind: 'stop', x: X(1), y: 70, w: W, h: 40, title: 'rejected', center: true });
+  node(svg, { kind: 'wait', x: X(1), y: B, w: W, h: H, title: 'needs_info', sub: 'asks once (0018)', center: true });
+  node(svg, { kind: 'wait', x: X(2), y: B, w: W, h: H, title: 'awaiting_human', center: true });
+  node(svg, { kind: 'state', x: X(3), y: B, w: W, h: H, title: 'replanning', center: true });
+  node(svg, { kind: 'alert', x: X(4), y: B, w: W, h: H, title: 'escalated', center: true });
+  edge(svg, 'wi', { d: `M${X(5) + 66},${Y + H} V${B - 2}`, cls: 'dash', labels: [] });
+  node(svg, { kind: 'note', x: X(5) - 6, y: B, w: W + 150, h: H, title: 'auto_merge on: factory squash-merges', sub: 'off: a person approves or merges (0024)', center: true, cls: 's' });
+})();
+
+/* ---------- Task machine ---------- */
+(function () {
+  const svg = document.getElementById('task');
+  markers(svg, 'tk');
+  const xs = [16, 196, 376, 556, 736, 950], W = 132, Y = 120, H = 46;
+  bands(svg, [
+    { x: xs[0], w: xs[1] + W - xs[0], t: 'PLAN' },
+    { x: xs[2], w: W, t: 'DO' },
+    { x: xs[3], w: W, t: 'CHECK' },
+    { x: xs[4], w: W, t: 'ACT' },
+  ], 16);
+  const names = ['pending', 'ready', 'running', 'checking', 'deciding', 'accepted'];
+  const ev = ['deps accepted', 'slot acquired', 'run.succeeded', 'checks + Jev', 'accept'];
+  ev.forEach((t, i) => edge(svg, 'tk', { d: `M${xs[i] + W},${Y + 23} H${xs[i + 1] - 2}`, labels: [{ x: (xs[i] + W + xs[i + 1]) / 2, y: Y - 8, t, strong: true }] }));
+  const edges = [
+    { d: `M${xs[2] + 66},${Y} V78 H${xs[4] + 44} V${Y - 2}`, cls: 'dash', labels: [{ x: (xs[2] + xs[4]) / 2 + 55, y: 72, t: 'run.failed · run.timeout · run.invalid_output → R2 / R3' }] },
+    { d: `M${xs[4] + 30},${Y + H} V214 H${xs[1] + 96} V${Y + H + 2}`, labels: [{ x: 480, y: 208, t: 'rework · cycle + 1 · resume the session with feedback', strong: true }] },
+    { d: `M${xs[4] + 54},${Y + H} V256 H${xs[1] + 40} V${Y + H + 2}`, labels: [{ x: 480, y: 250, t: 'retry · same cycle · fresh session', strong: true }] },
+    { d: `M${xs[4] + 78},${Y + H} V346 H${xs[3] + 162}`, labels: [{ x: xs[4] + 70, y: 340, t: 'replan', a: 'end', strong: true }] },
+    { d: `M${xs[4] + 104},${Y + H} V303 H868`, labels: [{ x: xs[4] + 110, y: 196, t: 'escalate', a: 'start', strong: true }] },
+    { d: `M916,280 V${Y + 34} H${xs[4] + W + 2}`, cls: 'dash', labels: [{ x: 924, y: 234, t: 'R14 recover', a: 'start' }, { x: 924, y: 248, t: '≤ 3 per item', a: 'start' }] },
+    { d: 'M1002,303 H1030', labels: [{ x: 1148, y: 344, t: 'R1 budget · R8 question', a: 'end' }] },
+    // Findings (0028, 0029): the owner is reopened; the reporter waits for it, then checks again.
+    { d: `M${xs[5] + 66},${Y} V56 H${xs[1] + 66} V${Y - 2}`, labels: [{ x: 640, y: 50, t: 'findings.reopen · F1 or C2 · cycle + 1 · the owner resumes its own session', strong: true }] },
+    { d: `M${xs[4] + 100},${Y} V96 H${xs[0] + 66} V${Y - 2}`, cls: 'dash', labels: [{ x: 611, y: 91, t: 'recheck · F1 · waits for the owners' }] },
+  ];
+  edges.forEach(e => edge(svg, 'tk', e));
+  names.forEach((s, i) => node(svg, { kind: s === 'accepted' ? 'end' : 'state', x: xs[i], y: Y, w: W, h: H, title: s, center: true }));
+  node(svg, { kind: 'note', x: xs[5] - 4, y: Y + 54, w: W + 8, h: 40, title: 'merged into the', sub: 'integration branch', center: true, cls: 's' });
+  node(svg, { kind: 'state', x: xs[3] - 4, y: 326, w: 166, h: 40, title: 'work item: replanning', center: true });
+  node(svg, { kind: 'alert', x: 870, y: 280, w: W, h: H, title: 'escalated', center: true });
+  node(svg, { kind: 'wait', x: 1032, y: 280, w: 116, h: H, title: 'a person', center: true });
+})();
+
+/* ---------- Work item Check phase (0029) ---------- */
+(function () {
+  const svg = document.getElementById('chk');
+  markers(svg, 'ck');
+  bands(svg, [
+    { x: 16, w: 590, t: 'CHECK · CODE AND THE CHECKER' },
+    { x: 666, w: 180, t: 'CHECK · JEV' },
+    { x: 906, w: 238, t: 'ACT · CODE' },
+  ], 16);
+  const Y = 60, H = 74, Y2 = 194, H2 = 62;
+  const edges = [
+    { d: `M156,${Y + 37} H194` },
+    { d: `M366,${Y + 37} H424`, labels: [{ x: 395, y: Y + 30, t: 'pass', strong: true }] },
+    { d: `M606,${Y + 37} H664`, labels: [{ x: 635, y: Y + 30, t: 'report', strong: true }] },
+    { d: `M846,${Y + 37} H904`, labels: [{ x: 875, y: Y + 30, t: 'answers', strong: true }] },
+    { d: `M281,${Y + H} V${Y2 - 2}`, labels: [{ x: 289, y: 166, t: 'fail', a: 'start', strong: true }] },
+    { d: `M366,${Y2 + 31} H424`, labels: [{ x: 395, y: Y2 + 24, t: 'fails' }] },
+    { d: `M606,${Y2 + 31} H664`, labels: [{ x: 635, y: Y2 + 24, t: 'passes' }] },
+    { d: `M846,${Y2 + 31} H1025 V${Y + H + 2}`, labels: [{ x: 935, y: Y2 + 24, t: 'check:<name> → owner' }] },
+    { d: `M516,${Y + H} V158 H1060 V${Y + H + 2}`, cls: 'dash', labels: [{ x: 790, y: 152, t: 'findings, routed to owners by file' }] },
+  ];
+  edges.forEach(e => edge(svg, 'ck', e));
+  [
+    { kind: 'state', x: 16, y: Y + 14, w: 140, h: 46, title: 'accepting', sub: 'every task accepted', center: true },
+    { kind: 'code', x: 196, y: Y, w: 170, h: H, title: 'Full checks', subs: ['integration branch', 'build · test · lint …'] },
+    { kind: 'agent', x: 426, y: Y, w: 180, h: H, title: 'Checker run', subs: ['merged change vs the issue', 'throwaway worktree', 'kind = checker, no task'] },
+    { kind: 'judge', x: 666, y: Y, w: 180, h: H, title: 'check.acceptance', subs: ['each task/AC… + ISSUE', 'on the checker report', '+ the merged diff stat'] },
+    { kind: 'code', x: 906, y: Y, w: 238, h: H, title: 'Rules C0–C4', subs: ['decideItemCheck', 'retry · PR ready · reopen owners', 'replan · escalate'] },
+    { kind: 'code', x: 196, y: Y2, w: 170, h: H2, title: 'Run it again', subs: ['passes now: flaky,', 'go on to the checker'] },
+    { kind: 'code', x: 426, y: Y2, w: 180, h: H2, title: 'Run at the base', subs: ['fails there too: the', 'default branch broke (C4)'] },
+    { kind: 'code', x: 666, y: Y2, w: 180, h: H2, title: 'Bisect task merges', subs: ['first-parent merges', '≈ log2(n) probe runs'] },
+  ].forEach(n => node(svg, n));
+})();
+</script>
+</body>
+</html>

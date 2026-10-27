@@ -185,7 +185,7 @@ export function createJevJudgments(
         report: i.report,
         checks: i.checks,
         diffStat: i.diffStat,
-        changedFiles: report?.files_changed ?? [],
+        changedFiles: i.changedFiles ?? report?.files_changed ?? [],
       }),
       thresholds,
       only: ['report_consistent'],

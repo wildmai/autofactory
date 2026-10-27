@@ -44,7 +44,7 @@ import {
   resolveRole,
   thresholdsFor,
 } from '@factory/registry';
-import { integrationBranch } from '@factory/workspace';
+import { changedFiles, diffStat, integrationBranch } from '@factory/workspace';
 import { type AppContext, configOf, loadProject, noteUsageLimit, sandboxFor } from '../context';
 import { latestRun } from '../effects';
 import { refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
@@ -394,6 +394,15 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
       logPath: c.logPath,
     });
   }
+  // Docs/decisions/0031: a read-only task changes nothing; Jev judges its report against the change it reviewed,
+  // everything its worktree holds over the default branch, not against its own empty diff.
+  const base = `origin/${config.project.default_branch}`;
+  const reviewed = readOnly
+    ? {
+        diffStat: (await diffStat(task.worktreePath!, base)).text,
+        changedFiles: await changedFiles(task.worktreePath!, base),
+      }
+    : null;
   // check.acceptance (section 10.3): stored by the Judgments implementation, read back by the act job.
   await ctx.judgments.acceptance({
     project,
@@ -407,9 +416,10 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
       summary: c.summary,
       tail: (c.detail?.tail as string | undefined) ?? null,
     })),
-    diffStat: String(
-      (outcomes.find((c) => c.name === 'diff_size')?.detail as { text?: string } | null)?.text ?? '',
-    ),
+    diffStat:
+      reviewed?.diffStat ??
+      String((outcomes.find((c) => c.name === 'diff_size')?.detail as { text?: string } | null)?.text ?? ''),
+    ...(reviewed ? { changedFiles: reviewed.changedFiles } : {}),
   });
   await refreshSpent(ctx.db, item.id);
   await ctx.engine.task(task.id, { type: 'checks.done' });

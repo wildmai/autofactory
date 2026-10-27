@@ -369,3 +369,9 @@ service, Codex role rules and skill folders, findings reopening their owner task
 Decision 0030: a resumed Claude run is billed only its own cost, every run is capped at what the work item and the
 day have left, a task's runs take the role's current published limits, and `/factory retry` is refused while the
 budget is spent. Live on wildcode GH #75: eleven runs, each well under its cap, $3.35 by the second frontend task.
+
+## Live check of autofactory 0.2.1 (189-sketch/wildcode GH #86)
+
+- A reviewer that approved, with every criterion PASS and file-by-file evidence, was judged against its own empty
+  diff: Jev answered `report_consistent` 0.10, and F2 replanned a correct review (GH #75 replanned five times this way).
+  Read-only tasks are now judged against the change they reviewed, the worktree over the default branch (0031).

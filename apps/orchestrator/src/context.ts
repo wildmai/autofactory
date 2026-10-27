@@ -44,6 +44,8 @@ export type AcceptanceInput = {
   report: unknown;
   checks: Array<{ name: string; ok: boolean; summary: string; tail: string | null }>;
   diffStat: string;
+  /** The files of `diffStat`, when the report does not list them (a review, docs/decisions/0031). */
+  changedFiles?: string[];
 };
 
 /** Typed judgments at named checkpoints (section 10). M1 uses SkeletonJudgments; M2 uses Jev. */

@@ -91,6 +91,31 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     expect(be[1]!.startedAt!.getTime()).toBeGreaterThanOrEqual(resetsAt * 1000);
   });
 
+  it("judges a reviewer's report against the change it reviewed, not its own empty diff (0031)", async () => {
+    const { projectId, bindingId } = await start([], {
+      turns: [
+        turns.plan(featurePlan()),
+        turns.task('be', greetFiles),
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    });
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
+    const states = jev!.requests
+      .filter((r) => r.checkpoint === 'check.acceptance')
+      .map(
+        (r) =>
+          r.state as { request?: string; task: { key: string }; diff?: { stat: string; files: string[] } },
+      );
+    const rv = states.find((s) => s.task.key === 'rv' && s.request === 'report_consistent')!;
+    expect(rv.diff!.files).toEqual(expect.arrayContaining(['src/greet.js', 'tests/greet.test.js']));
+    expect(rv.diff!.stat).toContain('src/greet.js');
+    // A writing task is still judged against its own diff.
+    const be = states.find((s) => s.task.key === 'be' && s.request === 'report_consistent')!;
+    expect(be.diff!.stat).toContain('src/greet.js');
+  });
+
   it('settles when a replan keeps only accepted tasks', async () => {
     const withDocs = plan([
       ...featurePlan().tasks,

@@ -204,20 +204,24 @@ export class Engine {
     });
   }
 
+  /**
+   * Settles the work item when every task of the plan is accepted: after the last acceptance, or right after a
+   * replan that only carried accepted tasks over (decision 0012), when no task will transition again.
+   */
+  async settle(workItemId: string, planId: string, tx: TxContext): Promise<void> {
+    const rows = await tx.db.select({ state: tasks.state }).from(tasks).where(eq(tasks.planId, planId));
+    if (rows.length && rows.every((r) => r.state === 'accepted'))
+      await this.workItem(workItemId, { type: 'task.settled', allAccepted: true }, { tx });
+  }
+
   private async cascade(tx: TxContext, task: TaskRow, e: TaskEffect): Promise<void> {
     switch (e.type) {
       case 'dependents.unblock':
         await this.promoteReady(task.planId, tx);
         return;
-      case 'workitem.settle': {
-        const rows = await tx.db
-          .select({ state: tasks.state })
-          .from(tasks)
-          .where(eq(tasks.planId, task.planId));
-        const allAccepted = rows.every((r) => r.state === 'accepted');
-        if (allAccepted) await this.workItem(task.workItemId, { type: 'task.settled', allAccepted }, { tx });
+      case 'workitem.settle':
+        await this.settle(task.workItemId, task.planId, tx);
         return;
-      }
       case 'workitem.replan':
         await this.workItem(
           task.workItemId,

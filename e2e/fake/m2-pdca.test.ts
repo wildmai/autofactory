@@ -91,6 +91,37 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     expect(be[1]!.startedAt!.getTime()).toBeGreaterThanOrEqual(resetsAt * 1000);
   });
 
+  it('settles when a replan keeps only accepted tasks', async () => {
+    const withDocs = plan([
+      ...featurePlan().tasks,
+      { key: 'dc', role: 'backend', title: 'Write docs', depends_on: ['rv'], allowed_paths: ['docs/**'] },
+    ]);
+    const { projectId, bindingId } = await start([], {
+      turns: [
+        turns.plan(withDocs),
+        turns.task('be', greetFiles),
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+        { when: { prompt_includes: '# Task dc:' }, times: 2, is_error: true, exit_code: 1 },
+        turns.replan(featurePlan()),
+      ],
+    });
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'escalated');
+    const { item } = await detail(projectId, issue.externalKey);
+    await app!.request('POST', `/api/work-items/${item.id}/commands`, {
+      command: 'replan',
+      note: 'Drop the docs task.',
+    });
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
+    const d = await detail(projectId, issue.externalKey);
+    expect(d.tasks.map((t) => [t.key, t.state])).toEqual([
+      ['be', 'accepted'],
+      ['qa', 'accepted'],
+      ['rv', 'accepted'],
+    ]);
+  });
+
   it('a person approves an escalated task: its work merges and the rest of the plan runs (0021)', async () => {
     const { remote, projectId, bindingId } = await start(
       [],

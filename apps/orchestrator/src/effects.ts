@@ -477,6 +477,7 @@ export class FactorySink implements EffectSink {
     });
     await this.ctx.engine.promoteReady(plan.id, tx);
     await this.sync.planApplied(tx, item, superseded);
+    await this.ctx.engine.settle(item.id, plan.id, tx);
   }
 }
 

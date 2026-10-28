@@ -186,3 +186,41 @@ describe('container runs get portable copies of the operator config', () => {
     expect(existsSync(paths.claudeConfigDir)).toBe(false);
   });
 });
+
+describe('passthroughEnv on Windows (docs/decisions/0032)', () => {
+  const windows = {
+    Path: 'C:\\Windows\\system32;C:\\Users\\me\\.local\\bin',
+    PATHEXT: '.COM;.EXE;.BAT;.CMD',
+    SystemRoot: 'C:\\Windows',
+    USERPROFILE: 'C:\\Users\\me',
+    APPDATA: 'C:\\Users\\me\\AppData\\Roaming',
+    LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local',
+    TEMP: 'C:\\Users\\me\\AppData\\Local\\Temp',
+    ComSpec: 'C:\\Windows\\system32\\cmd.exe',
+    Anthropic_Base_Url: 'https://gateway.example',
+    FACTORY_SECRET_KEY: 'never',
+    JEV_API_KEY: 'never',
+    Codex_Home: 'never',
+  };
+
+  it('passes the Windows basics and PATH whatever its case, but still no factory secrets', () => {
+    const env = passthroughEnv(windows, [], 'win32');
+    expect(Object.keys(env).sort()).toEqual(
+      [
+        'APPDATA',
+        'Anthropic_Base_Url',
+        'ComSpec',
+        'LOCALAPPDATA',
+        'PATHEXT',
+        'Path',
+        'SystemRoot',
+        'TEMP',
+        'USERPROFILE',
+      ].sort(),
+    );
+  });
+
+  it('keeps names case-sensitive elsewhere', () => {
+    expect(passthroughEnv({ Path: '/bin', PATH: '/usr/bin' }, [], 'linux')).toEqual({ PATH: '/usr/bin' });
+  });
+});

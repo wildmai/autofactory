@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { execa } from 'execa';
@@ -21,7 +21,8 @@ const STDERR_LIMIT = 64_000;
 /**
  * Spawns a CLI in its own process group, streams stdout line by line, and on timeout or abort sends
  * SIGTERM to the whole group, then SIGKILL after the grace period. Uses node:child_process directly
- * because the group kill needs the raw pid and exit events (docs/decisions/0002).
+ * because the group kill needs the raw pid and exit events (docs/decisions/0002). Windows has no process
+ * groups: there the whole process tree is ended with taskkill (docs/decisions/0032).
  */
 export function spawnStreaming(bin: string, argv: string[], opts: SpawnOptions): Promise<SpawnResult> {
   return new Promise((resolve, reject) => {
@@ -30,6 +31,7 @@ export function spawnStreaming(bin: string, argv: string[], opts: SpawnOptions):
       cwd: opts.cwd,
       env: opts.env,
       detached: true,
+      windowsHide: true,
       stdio: [stdinFd ?? 'ignore', 'pipe', 'pipe'],
     });
     if (stdinFd !== null) closeSync(stdinFd);
@@ -83,7 +85,20 @@ export function spawnStreaming(bin: string, argv: string[], opts: SpawnOptions):
   });
 }
 
-function signalGroup(pid: number, sig: NodeJS.Signals): void {
+export function signalGroup(
+  pid: number,
+  sig: NodeJS.Signals,
+  platform: NodeJS.Platform = process.platform,
+  taskkill: (args: string[]) => void = (args) => {
+    spawnSync('taskkill', args, { windowsHide: true, stdio: 'ignore' });
+  },
+): void {
+  // process.kill(-pid) throws on Windows, so a run that hung there was never stopped. taskkill /T ends the
+  // CLI and everything it started; it has no graceful step, so SIGTERM and SIGKILL both force it.
+  if (platform === 'win32') {
+    taskkill(['/pid', String(pid), '/T', '/F']);
+    return;
+  }
   try {
     process.kill(-pid, sig);
   } catch {

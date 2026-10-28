@@ -1,7 +1,7 @@
 import type { Decision, Plan } from '@factory/contracts';
 import { type Database, type Db, type SecretStore, type bindings, eq, projects } from '@factory/db';
 import type { Engine, TaskRow, WorkItemRow } from '@factory/engine';
-import type { ContainerOptions, HarnessAdapter, HarnessKind } from '@factory/harness';
+import type { ContainerOptions, HarnessAdapter, HarnessEvent, HarnessKind } from '@factory/harness';
 import {
   type FactoryConfig,
   type McpLibrary,
@@ -230,4 +230,15 @@ export function roleUnavailable(
 ): string | null {
   if (role.workspace !== 'container' || ctx.containerRuntime) return null;
   return `it runs in a container and ${ctx.env.FACTORY_CONTAINER_RUNTIME} is not installed`;
+}
+
+/**
+ * Every event of an agent run in the log at info, unthrottled (docs/decisions/0032): `factory logs -f` then shows
+ * what each agent is doing as it happens. The console's run log keeps its throttled copy.
+ */
+export function logAgentEvents(log: Logger, runId: string, next: (e: HarnessEvent) => void) {
+  return (e: HarnessEvent) => {
+    log.info({ run: runId, agent: e.kind, text: e.text.slice(0, 1000) }, `agent ${e.kind}`);
+    next(e);
+  };
 }

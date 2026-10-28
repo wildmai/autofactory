@@ -83,16 +83,53 @@ const PASS_NAMES = new Set([
   'GOOGLE_CLOUD_PROJECT',
   'GOOGLE_APPLICATION_CREDENTIALS',
 ]);
+// Windows basics (docs/decisions/0032): without them a CLI finds no home, config or temp folder, and without
+// SystemRoot the network stack cannot start.
+for (const name of [
+  'PATHEXT',
+  'SystemRoot',
+  'SystemDrive',
+  'windir',
+  'ComSpec',
+  'USERPROFILE',
+  'USERNAME',
+  'USERDOMAIN',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'ProgramData',
+  'ProgramFiles',
+  'ProgramFiles(x86)',
+  'ProgramW6432',
+  'CommonProgramFiles',
+  'TEMP',
+  'TMP',
+  'COMPUTERNAME',
+  'OS',
+  'PROCESSOR_ARCHITECTURE',
+  'NUMBER_OF_PROCESSORS',
+])
+  PASS_NAMES.add(name);
 const PASS_PREFIXES = ['ANTHROPIC_', 'CLAUDE_CODE_', 'OPENAI_', 'AZURE_OPENAI_', 'CODEX_'];
 /** Set per run by the adapters; the operator's value must not leak through. */
 const NEVER = new Set(['CODEX_HOME']);
 
-export function passthroughEnv(source: Env = process.env, extraNames: string[] = []): Record<string, string> {
-  const extra = new Set(extraNames);
+export function passthroughEnv(
+  source: Env = process.env,
+  extraNames: string[] = [],
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  // Windows names are case-insensitive, and process.env spells PATH as "Path" there.
+  const fold = platform === 'win32' ? (k: string) => k.toUpperCase() : (k: string) => k;
+  const names = new Set([...PASS_NAMES, ...extraNames].map(fold));
+  const never = new Set([...NEVER].map(fold));
+  const prefixes = PASS_PREFIXES.map(fold);
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(source)) {
-    if (v === undefined || NEVER.has(k)) continue;
-    if (PASS_NAMES.has(k) || extra.has(k) || PASS_PREFIXES.some((p) => k.startsWith(p))) out[k] = v;
+    const key = fold(k);
+    if (v === undefined || never.has(key)) continue;
+    if (names.has(key) || prefixes.some((p) => key.startsWith(p))) out[k] = v;
   }
   return out;
 }

@@ -2,7 +2,7 @@ import { appendEvent, eq, newId, runs } from '@factory/db';
 import type { WorkItemRow } from '@factory/engine';
 import { throttleEvents } from '@factory/harness';
 import { currentRoleVersion, loadSkills, resolveRole } from '@factory/registry';
-import { type AppContext, type ProjectRow, configOf, noteUsageLimit } from '../context';
+import { type AppContext, type ProjectRow, configOf, logAgentEvents, noteUsageLimit } from '../context';
 import { agentEnv } from '../jobs/work';
 import { refreshSpent, runCostCap } from '../spend';
 
@@ -78,16 +78,23 @@ export async function runRole(
     type: 'run.started',
     data: { role: role.id, kind: a.kind, label: a.label },
   });
+  // Docs/decisions/0032: say which CLI a run waits on, so a run that hangs shows in the log.
+  const log = ctx.logger.child({ project: a.project.slug, work_item: a.item.id, job: a.kind });
+  log.info({ run: runId, role: role.id, harness: role.harness, label: a.label }, 'run started');
   const controller = ctx.runs.register(runId, a.item.id, null);
-  const publish = throttleEvents((e) => {
-    void appendEvent(ctx.db, {
-      projectId: a.project.id,
-      workItemId: a.item!.id,
-      runId,
-      type: 'run.log',
-      data: e,
-    }).then(() => ctx.notify());
-  });
+  const publish = logAgentEvents(
+    log,
+    runId,
+    throttleEvents((e) => {
+      void appendEvent(ctx.db, {
+        projectId: a.project.id,
+        workItemId: a.item!.id,
+        runId,
+        type: 'run.log',
+        data: e,
+      }).then(() => ctx.notify());
+    }),
+  );
   try {
     const r = await ctx.harnesses[role.harness].run(
       {
@@ -126,6 +133,10 @@ export async function runRole(
       })
       .where(eq(runs.id, runId));
     await refreshSpent(ctx.db, a.item.id);
+    log.info(
+      { run: runId, status: r.status, error: r.error ?? undefined, cost_usd: r.usage.costUsd },
+      'run finished',
+    );
     await appendEvent(ctx.db, {
       projectId: a.project.id,
       workItemId: a.item.id,

@@ -45,7 +45,14 @@ import {
   thresholdsFor,
 } from '@factory/registry';
 import { changedFiles, diffStat, integrationBranch } from '@factory/workspace';
-import { type AppContext, configOf, loadProject, noteUsageLimit, sandboxFor } from '../context';
+import {
+  type AppContext,
+  configOf,
+  loadProject,
+  logAgentEvents,
+  noteUsageLimit,
+  sandboxFor,
+} from '../context';
 import { latestRun } from '../effects';
 import { refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
 import {
@@ -255,17 +262,25 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
   });
   ctx.notify();
 
+  log.info(
+    { run: runId, key: task.key, role: task.roleId, harness: task.harness, cycle: task.cycle },
+    'run started',
+  );
   const controller = ctx.runs.register(runId, item.id, task.id);
-  const publish = throttleEvents((e: HarnessEvent) => {
-    void appendEvent(ctx.db, {
-      projectId: project.id,
-      workItemId: item.id,
-      taskId: task.id,
-      runId,
-      type: 'run.log',
-      data: e,
-    }).then(() => ctx.notify());
-  });
+  const publish = logAgentEvents(
+    log,
+    runId,
+    throttleEvents((e: HarnessEvent) => {
+      void appendEvent(ctx.db, {
+        projectId: project.id,
+        workItemId: item.id,
+        taskId: task.id,
+        runId,
+        type: 'run.log',
+        data: e,
+      }).then(() => ctx.notify());
+    }),
+  );
   let result: Awaited<ReturnType<typeof adapter.run>>;
   try {
     result = await adapter.run(
@@ -333,7 +348,10 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
       permission_denials: result.permissionDenials ?? [],
     },
   });
-  log.info({ run: runId, status: result.status }, 'run finished');
+  log.info(
+    { run: runId, status: result.status, error: result.error ?? undefined, cost_usd: result.usage.costUsd },
+    'run finished',
+  );
   if (result.permissionDenials?.length)
     log.warn({ run: runId, denied: result.permissionDenials }, 'tool calls were refused');
 

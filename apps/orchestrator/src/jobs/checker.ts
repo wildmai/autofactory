@@ -35,6 +35,7 @@ import {
   type ProjectRow,
   configOf,
   loadProject,
+  logAgentEvents,
   noteUsageLimit,
   sandboxFor,
 } from '../context';
@@ -286,16 +287,21 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     data: { key: 'checker', cycle: round, harness: role.harness, role: role.id },
   });
   ctx.notify();
+  log.info({ run: runId, role: role.id, harness: role.harness, round }, 'checker started');
   const controller = ctx.runs.register(runId, item.id, null);
-  const publish = throttleEvents((e) => {
-    void appendEvent(ctx.db, {
-      projectId: project.id,
-      workItemId: item.id,
-      runId,
-      type: 'run.log',
-      data: e,
-    }).then(() => ctx.notify());
-  });
+  const publish = logAgentEvents(
+    log,
+    runId,
+    throttleEvents((e) => {
+      void appendEvent(ctx.db, {
+        projectId: project.id,
+        workItemId: item.id,
+        runId,
+        type: 'run.log',
+        data: e,
+      }).then(() => ctx.notify());
+    }),
+  );
   let result: Awaited<ReturnType<typeof adapter.run>>;
   try {
     result = await adapter.run(

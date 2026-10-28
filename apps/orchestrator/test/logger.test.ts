@@ -97,3 +97,35 @@ describe('runDoctor', () => {
     expect(pg.detail).toContain('postgres://u:***@127.0.0.1:1/none');
   });
 });
+
+describe('logAgentEvents (docs/decisions/0032)', () => {
+  it('logs every agent event at info, unthrottled, and still passes each one on', async () => {
+    const { logAgentEvents } = await import('../src/context');
+    const buf = new LogBuffer();
+    const log = createLogger('info', { buffer: buf, stdout: false });
+    const passed: string[] = [];
+    const publish = logAgentEvents(log, 'run-1', (e) => passed.push(e.kind));
+    const ts = new Date().toISOString();
+    for (const kind of ['message', 'tool', 'tool', 'tool', 'usage', 'result'] as const)
+      publish({ ts, kind, text: kind === 'tool' ? `Bash: echo ${'x'.repeat(2000)}` : kind });
+    await new Promise((r) => setTimeout(r, 20));
+    const records = buf.list() as Array<{
+      msg: string;
+      run?: string;
+      agent?: string;
+      text?: string;
+      level: number;
+    }>;
+    expect(records.map((r) => r.msg)).toEqual([
+      'agent message',
+      'agent tool',
+      'agent tool',
+      'agent tool',
+      'agent usage',
+      'agent result',
+    ]);
+    expect(records.every((r) => r.run === 'run-1' && r.level === 30)).toBe(true);
+    expect(records[1]!.text!.length).toBe(1000);
+    expect(passed).toHaveLength(6);
+  });
+});

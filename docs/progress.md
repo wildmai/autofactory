@@ -375,3 +375,8 @@ budget is spent. Live on wildcode GH #75: eleven runs, each well under its cap, 
 - A reviewer that approved, with every criterion PASS and file-by-file evidence, was judged against its own empty
   diff: Jev answered `report_consistent` 0.10, and F2 replanned a correct review (GH #75 replanned five times this way).
   Read-only tasks are now judged against the change they reviewed, the worktree over the default branch (0031).
+- On Windows an item stayed in `planning` for hours with nothing in the log: agent CLIs got none of the Windows
+  environment (`SystemRoot`, `USERPROFILE`, `APPDATA`, and `Path`, dropped by a case-sensitive match), and a hung
+  run was never stopped, because the process-group kill throws on Windows and was swallowed. Agents now get the
+  Windows basics, matched without case; Windows runs are stopped with `taskkill /T /F`; and every run's start,
+  agent events and finish are in the log at info (0032).

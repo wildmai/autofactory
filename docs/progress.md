@@ -395,3 +395,9 @@ budget is spent. Live on wildcode GH #75: eleven runs, each well under its cap, 
   unhandled rejection exited the process with every run in it. NULs are dropped, event sinks and the stream
   handler cannot fail a run, a harness job that throws fails its run so R2 retries it, failed tool calls are
   logged, and `factory start` logs stray errors and keeps running (0034).
+
+## autofactory 0.2.3
+
+Decisions 0031 to 0034: a review is judged against the change it reviewed, agent runs work on Windows and log every
+event, each poll resumes stalled work, an issue belongs to the factory that claimed it first, git commands in the
+shared clone run one at a time, and a failing tool or bad agent output stays inside its run.

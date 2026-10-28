@@ -25,10 +25,24 @@ export type QueueName = (typeof QUEUES)[number];
 
 export type SendOptions = { singletonKey: string; startAfter?: Date | number; tx?: { exec: SqlExecutor } };
 export type JobHandler<T> = (data: T, job: { id: string; retryCount: number }) => Promise<void>;
+/** A job waiting or running: what the resume pass reads to tell a stalled item from a busy one (0033). */
+export type QueuedJob = {
+  id: string;
+  queue: string;
+  data: Record<string, unknown>;
+  state: 'created' | 'retry' | 'active';
+  startedOn: Date | null;
+};
 
 export interface JobQueue {
   send<T extends object>(queue: QueueName, data: T, opts: SendOptions): Promise<void>;
   work<T>(queue: QueueName, opts: { concurrency: number }, handler: JobHandler<T>): Promise<void>;
+  /** Jobs not finished yet (created, retry or active). */
+  queued(): Promise<QueuedJob[]>;
+  /** The data of the newest job on `queue` whose data contains `match`, finished or not. */
+  latest(queue: QueueName, match: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+  /** Fails jobs left active by an earlier process, so their singleton keys can be sent again (0033). */
+  failAbandoned(jobs: QueuedJob[], error: string): Promise<void>;
   start(): Promise<void>;
   stop(): Promise<void>;
 }
@@ -80,6 +94,45 @@ export class PgBossQueue implements JobQueue {
         : {}),
       ...(opts.tx ? { db: opts.tx.exec } : {}),
     });
+  }
+
+  async queued(): Promise<QueuedJob[]> {
+    const r = await this.boss.getDb().executeSql(
+      `select id::text as id, name, data, state::text as state, started_on from pgboss.job
+        where state in ('created', 'retry', 'active')`,
+    );
+    return (
+      r.rows as Array<{
+        id: string;
+        name: string;
+        data: unknown;
+        state: QueuedJob['state'];
+        started_on: Date | null;
+      }>
+    ).map((j) => ({
+      id: j.id,
+      queue: j.name,
+      data: (j.data ?? {}) as Record<string, unknown>,
+      state: j.state,
+      startedOn: j.started_on,
+    }));
+  }
+
+  async latest(queue: QueueName, match: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+    const r = await this.boss
+      .getDb()
+      .executeSql(
+        'select data from pgboss.job where name = $1 and data @> $2::jsonb order by created_on desc limit 1',
+        [queue, JSON.stringify(match)],
+      );
+    return ((r.rows[0] as { data?: Record<string, unknown> } | undefined)?.data ?? null) as Record<
+      string,
+      unknown
+    > | null;
+  }
+
+  async failAbandoned(jobs: QueuedJob[], error: string): Promise<void> {
+    for (const j of jobs) await this.boss.fail(j.queue, j.id, { error });
   }
 
   async work<T>(queue: QueueName, opts: { concurrency: number }, handler: JobHandler<T>): Promise<void> {

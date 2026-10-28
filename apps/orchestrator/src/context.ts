@@ -107,6 +107,11 @@ export class RunRegistry {
   isLive(runId: string): boolean {
     return this.runs.has(runId);
   }
+  /** Whether any run of the work item (a task run, a planning or checker run) is executing in this process. */
+  hasLive(workItemId: string): boolean {
+    for (const r of this.runs.values()) if (r.workItemId === workItemId) return true;
+    return false;
+  }
   killAll(): number {
     for (const r of this.runs.values()) r.controller.abort();
     return this.runs.size;

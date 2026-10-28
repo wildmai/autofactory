@@ -380,3 +380,13 @@ budget is spent. Live on wildcode GH #75: eleven runs, each well under its cap, 
   run was never stopped, because the process-group kill throws on Windows and was swallowed. Agents now get the
   Windows basics, matched without case; Windows runs are stopped with `taskkill /T /F`; and every run's start,
   agent events and finish are in the log at info (0032).
+- Nothing moved an item whose job was lost, for example a planning job that threw: recovery ran only at boot, and
+  even a restart left the item waiting, because the dead process's job stayed `active` in pg-boss for up to 4
+  hours and held the singleton key the re-sent job needed. Every poll now resumes this factory's stalled items
+  (no job queued or running, no live run, quiet for 2 minutes) from the step they stopped at, and escalates one
+  that does not move after 3 resumes. Boot fails the jobs the old process left active.
+- The Linux and Windows factories both worked GH #86. The picked-up comment now carries a claim, the earliest
+  claim on an issue wins, and a factory leaves issues that another factory claimed or worked before claims.
+  Items picked up before claims claim their issue on the next poll, or stand down quietly when the other factory
+  was first. Git commands in the shared clone run one at a time, so parallel items no longer collide on git's
+  lock files (0033).

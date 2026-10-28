@@ -3,6 +3,7 @@ import {
   FakeTracker,
   type GhExec,
   GithubClient,
+  claimsOf,
   evaluateTrigger,
   factoryLabels,
   hmacHex,
@@ -10,6 +11,7 @@ import {
   mergeLabels,
   parseMarker,
   pollingDetail,
+  renderClaim,
   renderDone,
   renderEscalation,
   renderPhaseComment,
@@ -142,6 +144,30 @@ describe('labels and renderers', () => {
     expect(parseMarker(body)).toEqual({ kind: 'phase', attrs: { task: 'be', cycle: '2', phase: 'check' } });
     expect(parseMarker('no marker')).toBeNull();
     expect(marker('x', { a: 'two words' })).toBe('<!-- factory:v1 kind=x a=two_words -->');
+  });
+  it('orders claims earliest first, by comment id within one second (0033)', () => {
+    const at = '2026-10-28T10:00:00Z';
+    const c = (id: string, createdAt: string, body: string) => ({ id, author: 'bot', body, createdAt });
+    const claims = claimsOf([
+      c('200', at, 'hello'),
+      c('110', at, renderClaim({ id: 'b2', name: 'win-box' })),
+      c('99', at, renderClaim({ id: 'a1', name: 'linux-box' })),
+      c(
+        '5',
+        '2026-10-28T10:00:01Z',
+        renderPickedUp({ externalKey: 'GH #1', claim: { id: 'c3', name: 'late' } }),
+      ),
+      c('6', '2026-10-28T10:00:02Z', renderPickedUp({ externalKey: 'GH #1' })),
+    ]);
+    expect(claims.map((x) => [x.instance, x.name, x.commentId])).toEqual([
+      ['a1', 'linux-box', '99'],
+      ['b2', 'win-box', '110'],
+      ['c3', 'late', '5'],
+    ]);
+    expect(parseMarker(renderClaim({ id: 'a1', name: 'linux-box' }))).toEqual({
+      kind: 'claim',
+      attrs: { instance: 'a1', name: 'linux-box' },
+    });
   });
   it('marks the ready-for-review comment apart from the final done comment', () => {
     const body = renderDone({ externalKey: 'GH #18', prUrl: 'https://x/pull/22', summary: 'All passed.' });

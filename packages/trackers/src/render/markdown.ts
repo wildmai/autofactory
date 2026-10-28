@@ -26,6 +26,53 @@ export function parseMarker(body: string): { kind: string; attrs: Record<string,
  */
 export const isFactoryComment = (body: string): boolean => parseMarker(body) !== null;
 
+/** One factory installation: its database (its run history) and a name people recognize (docs/decisions/0033). */
+export type FactoryInstance = { id: string; name: string };
+export type Claim = { instance: string; name: string; commentId: string; author: string; createdAt: string };
+
+/**
+ * Docs/decisions/0033: a factory claims an issue with its picked-up comment (`claim=<id>` in the marker), or, for
+ * an item picked up before claims existed, with this comment. The earliest claim wins.
+ */
+export function renderClaim(i: FactoryInstance): string {
+  return [
+    marker('claim', { instance: i.id, name: i.name }),
+    `**Factory** \`${i.name}\` works on this issue. When several factories watch this repository, the earliest claim wins and the others leave the issue alone.`,
+  ].join('\n');
+}
+
+/** What a factory leaves of its picked-up comment when another factory's claim came first. */
+export function renderYield(p: { externalKey: string; name: string; owner: string }): string {
+  return [
+    marker('status', { item: p.externalKey, step: 'yielded' }),
+    `**Factory** \`${p.name}\` leaves ${p.externalKey} to factory \`${p.owner}\`, which claimed it first.`,
+  ].join('\n');
+}
+
+/** Claims among the comments, earliest first (creation time, then comment id, so every factory sees one order). */
+export function claimsOf(
+  comments: Array<{ id: string; author: string; body: string; createdAt: string }>,
+): Claim[] {
+  const out: Claim[] = [];
+  for (const c of comments) {
+    const m = parseMarker(c.body);
+    const instance = m?.kind === 'claim' ? m.attrs.instance : m?.attrs.claim;
+    if (!m || !instance) continue;
+    out.push({
+      instance,
+      name: m.attrs.name ?? m.attrs.by ?? instance,
+      commentId: c.id,
+      author: c.author,
+      createdAt: c.createdAt,
+    });
+  }
+  const byId = (a: string, b: string) =>
+    /^\d+$/.test(a) && /^\d+$/.test(b) ? Number(a) - Number(b) : a < b ? -1 : a > b ? 1 : 0;
+  return out.sort((a, b) =>
+    a.createdAt === b.createdAt ? byId(a.commentId, b.commentId) : a.createdAt < b.createdAt ? -1 : 1,
+  );
+}
+
 const PHASE_LABEL = { plan: 'Plan', do: 'Do', check: 'Check', act: 'Act' } as const;
 export type Phase = keyof typeof PHASE_LABEL;
 
@@ -58,10 +105,16 @@ export function renderPickedUp(p: {
   triage?: TriageSummary | null;
   /** The work item's state after triage. */
   state?: string | null;
+  /** The factory that holds the issue (docs/decisions/0033); kept on every edit of the comment. */
+  claim?: FactoryInstance | null;
 }): string {
   const t = p.triage;
   return [
-    marker('status', { item: p.externalKey, step: 'picked_up' }),
+    marker('status', {
+      item: p.externalKey,
+      step: 'picked_up',
+      ...(p.claim ? { claim: p.claim.id, by: p.claim.name } : {}),
+    }),
     t
       ? `**Factory:** picked up ${p.externalKey}. ${NEXT[p.state ?? ''] ?? 'A plan follows here.'}`
       : `**Factory:** picked up ${p.externalKey}. Triage and a plan follow here.`,

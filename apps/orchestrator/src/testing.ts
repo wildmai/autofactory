@@ -62,6 +62,9 @@ export async function createTestApp(
   return Object.assign(app, { tracker, home, request });
 }
 
+export type { Supervisor } from './context';
+export { skeletonSupervisor } from './strategies/skeleton';
+
 /** Polls until `fn` returns a truthy value. */
 export async function waitFor<T>(
   fn: () => Promise<T | null | undefined | false>,

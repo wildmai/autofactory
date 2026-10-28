@@ -59,6 +59,7 @@ import { LogBuffer, type Logger, createLogger } from './logger';
 import { type MaintenanceData, jevHealth, maintenanceJob } from './maintenance';
 import { type NotifyData, notifyJob } from './notify';
 import { OutboxSender } from './outbox';
+import { RESUMABLE_ITEM_STATES, resumeItemStep, resumeTask } from './resume';
 import { schedulesJob, syncSchedules } from './schedules';
 import { createJevJudgments, jevClientFor } from './strategies/jev';
 import { roleTestJob } from './strategies/role-test';
@@ -452,9 +453,13 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
 /**
  * Section 6.4: on boot, runs still marked running with no live process become failed with error
  * orchestrator_restart (handled by R2), and jobs for in-flight states, needs_info's clarify run included, are
- * re-enqueued (duplicates are dropped by their singleton keys).
+ * re-enqueued (duplicates are dropped by their singleton keys). Jobs the previous process left active are failed
+ * first: until they expire they would hold those keys, and the item would wait hours (docs/decisions/0033). One
+ * worker process per database is assumed, so nothing active at boot is alive.
  */
 export async function recover(ctx: AppContext): Promise<void> {
+  const abandoned = (await ctx.queue.queued()).filter((j) => j.state === 'active');
+  if (abandoned.length) await ctx.queue.failAbandoned(abandoned, 'orchestrator_restart');
   const stale = await ctx.db
     .select()
     .from(runs)
@@ -470,49 +475,20 @@ export async function recover(ctx: AppContext): Promise<void> {
     .select()
     .from(tasks)
     .where(inArray(tasks.state, ['running', 'checking', 'deciding']));
-  for (const t of stuck) {
-    if (t.state === 'running')
-      await ctx.engine.task(t.id, { type: 'run.failed', error: 'orchestrator_restart' });
-    else {
-      const n = (
-        await ctx.db.execute<{ n: number }>(sql`select count(*)::int as n from runs where task_id = ${t.id}`)
-      ).rows[0]!.n;
-      await ctx.queue.send(
-        t.state === 'checking' ? 'checks' : 'act',
-        { taskId: t.id, cycle: t.cycle },
-        { singletonKey: `${t.state === 'checking' ? 'checks' : 'act'}:${t.id}:${t.cycle}:${n}` },
-      );
-    }
-  }
+  for (const t of stuck) await resumeTask(ctx, t, 'orchestrator_restart');
   const items = await ctx.db
     .select()
     .from(workItems)
-    .where(inArray(workItems.state, ['triaging', 'needs_info', 'planning', 'replanning', 'accepting']));
-  for (const w of items) {
-    const stamp = w.updatedAt.getTime();
-    // The clarify job skips items whose questions were already queued, so this only reruns an interrupted one.
-    if (w.state === 'needs_info')
-      await ctx.queue.send('analyst', { workItemId: w.id }, { singletonKey: `analyst:${w.id}:${stamp}` });
-    else if (w.state === 'triaging')
-      await ctx.queue.send(
-        'judge',
-        { workItemId: w.id, checkpoint: 'intake.triage' },
-        { singletonKey: `judge:${w.id}:intake.triage:${stamp}` },
-      );
-    else if (w.state === 'accepting')
-      await ctx.queue.send('integrate', { workItemId: w.id }, { singletonKey: `integrate:${w.id}:${stamp}` });
-    else {
-      const mode = w.state === 'planning' ? 'plan' : 'replan';
-      await ctx.queue.send(
-        'supervisor',
-        { workItemId: w.id, mode, note: null, attempt: 1 },
-        { singletonKey: `supervisor:${w.id}:${mode}:${stamp}` },
-      );
-    }
-  }
-  if (stale.length || stuck.length || items.length)
+    .where(
+      inArray(
+        workItems.state,
+        RESUMABLE_ITEM_STATES.filter((s) => s !== 'in_progress'),
+      ),
+    );
+  for (const w of items) await resumeItemStep(ctx, w);
+  if (abandoned.length || stale.length || stuck.length || items.length)
     ctx.logger.info(
-      { runs: stale.length, tasks: stuck.length, items: items.length },
+      { jobs: abandoned.length, runs: stale.length, tasks: stuck.length, items: items.length },
       'recovered after restart',
     );
 }

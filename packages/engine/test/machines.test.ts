@@ -212,6 +212,13 @@ describe('work item transitions (section 6.1)', () => {
       'escalated',
       ['runs.pause', 'attention', 'comment:escalation', 'status.sync'],
     ],
+    [
+      'any open + stalled: escalated like a budget stop, retry goes back (0033)',
+      w('planning'),
+      { type: 'stalled', reason: 'r' },
+      'escalated',
+      ['runs.pause', 'attention', 'comment:escalation', 'status.sync'],
+    ],
     ['any open + pause', w('planning'), { type: 'command.pause' }, 'paused'],
     ['paused + resume', w('paused', { pausedFrom: 'planning' }), { type: 'command.resume' }, 'planning'],
     [
@@ -222,6 +229,13 @@ describe('work item transitions (section 6.1)', () => {
       ['runs.kill', 'comment:cancelled', 'attention.clear', 'status.sync'],
     ],
     ['any open + issue closed', w('needs_info'), { type: 'issue.closed' }, 'cancelled'],
+    [
+      "any open + claim lost: no comment or status on the other factory's issue (0033)",
+      w('in_progress'),
+      { type: 'claim.lost', reason: 'claimed by factory b' },
+      'cancelled',
+      ['runs.kill', 'attention.clear'],
+    ],
     ['terminal + stop is ignored', w('done'), { type: 'command.stop' }, null],
     [
       'escalated + replan',

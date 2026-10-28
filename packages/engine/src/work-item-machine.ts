@@ -77,6 +77,8 @@ export type WorkItemEvent =
   | { type: 'command.resume' }
   | { type: 'command.stop' }
   | { type: 'issue.closed' }
+  /** Docs/decisions/0033: another factory holds the earliest claim on the issue; this one stands down quietly. */
+  | { type: 'claim.lost'; reason: string }
   | { type: 'plan.valid' }
   | { type: 'plan.invalid'; attempt: number; errors: string[] }
   | { type: 'task.settled'; allAccepted: boolean }
@@ -91,7 +93,9 @@ export type WorkItemEvent =
   | { type: 'check.reopen'; reason: string }
   | { type: 'check.replan'; note: string }
   | { type: 'pr.merged'; hasWriteAccess: boolean }
-  | { type: 'budget.exceeded'; reason: string };
+  | { type: 'budget.exceeded'; reason: string }
+  /** Docs/decisions/0033: resumed again and again without progress; a person looks before more is spent. */
+  | { type: 'stalled'; reason: string };
 
 export type WorkItemEffect =
   | { type: 'judge'; checkpoint: 'intake.triage' }
@@ -180,7 +184,16 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
       ],
     };
   }
-  if (open && event.type === 'budget.exceeded' && s !== 'escalated' && s !== 'paused') {
+  // Docs/decisions/0033: the issue is another factory's; stop here without writing to its issue.
+  if (open && event.type === 'claim.lost') {
+    return { next: 'cancelled', effects: [{ type: 'runs.kill' }, { type: 'attention.clear' }] };
+  }
+  if (
+    open &&
+    (event.type === 'budget.exceeded' || event.type === 'stalled') &&
+    s !== 'escalated' &&
+    s !== 'paused'
+  ) {
     return {
       next: 'escalated',
       pausedFrom: s,

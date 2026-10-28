@@ -36,6 +36,17 @@ describe('WorkspaceManager', () => {
     expect(readFileSync(join(b.path, 'api.ts'), 'utf8')).toBe('export {}\n');
   });
 
+  it('serves several work items at once from one clone (0033)', async () => {
+    const ws = manager();
+    // Eight items start together on a fresh home: one clone, then fetches, branches and worktrees interleave.
+    const keys = Array.from({ length: 8 }, (_, i) => `GH #${i + 1}`);
+    const made = await Promise.all(
+      keys.flatMap((k) => [ws.ensureRepo(), ws.ensureTaskWorktree(k, 'be'), ws.checkerWorktree(k)]),
+    );
+    expect(made.filter((m) => m && typeof m === 'object' && 'path' in m)).toHaveLength(8);
+    for (const k of keys) expect(await ws.branchExists(integrationBranch(k))).toBe(true);
+  });
+
   it('reuses a worktree for rework unless fresh is asked', async () => {
     const ws = manager();
     const a = await ws.ensureTaskWorktree('GH #2', 'be');

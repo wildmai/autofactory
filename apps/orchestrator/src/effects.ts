@@ -18,6 +18,7 @@ import { currentRoleVersion, parseRoleSpec } from '@factory/registry';
 import { type TriageSummary, marker, renderDone, renderEscalation, renderPickedUp } from '@factory/trackers';
 import type { Provider } from '@factory/trackers';
 import { integrationBranch } from '@factory/workspace';
+import { factoryInstance } from './claims';
 import { type AppContext, configOf, loadProject } from './context';
 import type { QueueName } from './jobs/queue';
 import { enqueueOutbox, linkText } from './outbox';
@@ -269,10 +270,13 @@ export class FactorySink implements EffectSink {
   ): Promise<void> {
     switch (template) {
       case 'picked_up':
-        return this.comment(tx, item, 'picked_up', renderPickedUp({ externalKey: item.externalKey }), {
-          entityType: 'status_comment',
-          entityId: item.id,
-        });
+        return this.comment(
+          tx,
+          item,
+          'picked_up',
+          renderPickedUp({ externalKey: item.externalKey, claim: await factoryInstance(this.ctx) }),
+          { entityType: 'status_comment', entityId: item.id },
+        );
       case 'triaged':
         // Same link as picked_up, so the outbox edits that comment in place (scenario 3).
         return this.comment(
@@ -283,6 +287,7 @@ export class FactorySink implements EffectSink {
             externalKey: item.externalKey,
             triage: item.triage as TriageSummary | null,
             state: item.state,
+            claim: await factoryInstance(this.ctx),
           }),
           { entityType: 'status_comment', entityId: item.id },
         );

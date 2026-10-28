@@ -91,8 +91,20 @@ export class WorkspaceManager {
     };
   }
 
+  /**
+   * Git commands in the shared clone run one at a time: work items run in parallel, and two fetches, a fetch and
+   * a `worktree add`, or two checkouts there collide on git's lock files (docs/decisions/0033). Commands inside a
+   * worktree run freely.
+   */
+  private repoLock: Promise<unknown> = Promise.resolve();
+  private cloning: Promise<void> | null = null;
+
   private g(cwd: string, args: string[], allowFail = false): Promise<GitResult> {
-    return git(cwd, args, { env: this.gitEnv(), allowFail });
+    const run = () => git(cwd, args, { env: this.gitEnv(), allowFail });
+    if (cwd !== this.repoDir && cwd !== this.root) return run();
+    const next = this.repoLock.then(run, run);
+    this.repoLock = next.catch(() => undefined);
+    return next;
   }
 
   /**
@@ -101,8 +113,14 @@ export class WorkspaceManager {
    */
   async ensureRepo(): Promise<void> {
     if (!existsSync(join(this.repoDir, '.git'))) {
-      mkdirSync(this.root, { recursive: true });
-      await git(this.root, ['clone', '--quiet', this.opts.remoteUrl, 'repo']);
+      // Callers that arrive during the first clone wait for it instead of cloning again.
+      this.cloning ??= (async () => {
+        mkdirSync(this.root, { recursive: true });
+        await this.g(this.root, ['clone', '--quiet', this.opts.remoteUrl, 'repo']);
+      })().finally(() => {
+        this.cloning = null;
+      });
+      await this.cloning;
     } else {
       await this.g(this.repoDir, ['remote', 'set-url', 'origin', this.opts.remoteUrl]);
     }
@@ -139,7 +157,10 @@ export class WorkspaceManager {
         true,
       );
       const start = remote.exitCode === 0 ? `origin/${branch}` : `origin/${this.opts.defaultBranch}`;
-      await this.g(this.repoDir, ['branch', branch, start]);
+      // Two tasks of one item may get here together: the branch the other one made is as good.
+      const made = await this.g(this.repoDir, ['branch', branch, start], true);
+      if (made.exitCode !== 0 && !(await this.branchExists(branch)))
+        throw new Error(`git branch ${branch} ${start} failed: ${made.stderr || made.stdout}`);
     }
     return branch;
   }

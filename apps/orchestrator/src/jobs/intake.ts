@@ -18,11 +18,10 @@ import {
   withTx,
   workItems,
 } from '@factory/db';
-import { capBriefing, validatePlan } from '@factory/engine';
+import { TERMINAL_WORK_STATES, capBriefing, validatePlan } from '@factory/engine';
 import { parseRoleSpec } from '@factory/registry';
 import {
   GithubClient,
-  LinearClient,
   type NormalizedComment,
   type NormalizedIssue,
   type Provider,
@@ -32,7 +31,9 @@ import {
   isFactoryLabel,
   marker,
   renderEscalation,
+  renderPickedUp,
 } from '@factory/trackers';
+import { botLoginOf, claimIssue, recordClaim } from '../claims';
 import {
   type AppContext,
   type BindingRow,
@@ -42,6 +43,7 @@ import {
   roleUnavailable,
 } from '../context';
 import { enqueueOutbox, hash } from '../outbox';
+import { resumeStalled } from '../resume';
 import { sandboxCheck } from '../sandbox';
 import { SCHEDULED_LABEL, readScheduledMarker } from '../schedules';
 import { runRole } from '../strategies/role-run';
@@ -199,10 +201,7 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
   }
   if (comment) return void (await done('comment on an untracked issue'));
 
-  const botLogin =
-    tracker instanceof GithubClient || tracker instanceof LinearClient
-      ? await tracker.botLogin().catch(() => null)
-      : ((tracker as { botLogin?: string }).botLogin ?? null);
+  const botLogin = await botLoginOf(tracker);
   // A scheduled job's issue, opened by the factory itself (section 15): trusted only when the bot wrote it.
   const scheduled =
     issue.author === botLogin && issue.labels.includes(SCHEDULED_LABEL)
@@ -223,6 +222,19 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
       'intake ignored',
     );
     return void (await done(`ignored: ${decision.reason}`));
+  }
+  // Docs/decisions/0033: another factory watching the same repository may have it already.
+  // The picked-up comment is the claim; the outbox edits it in place from here on (status_comment link).
+  const ownership = await claimIssue(ctx, tracker, issue, {
+    strangers: true,
+    body: (me) => renderPickedUp({ externalKey: issue.externalKey, claim: me }),
+  });
+  if (ownership.owner === 'other') {
+    ctx.logger.info(
+      { project: project.slug, issue: issue.externalKey, reason: ownership.reason },
+      'intake left to another factory',
+    );
+    return void (await done(`ignored: ${ownership.reason}`));
   }
 
   const id = newId();
@@ -245,6 +257,18 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
     .onConflictDoNothing()
     .returning({ id: workItems.id });
   if (inserted.length) {
+    await recordClaim(ctx, { id, projectId: project.id, externalKey: issue.externalKey }, ownership);
+    await ctx.db
+      .insert(trackerLinks)
+      .values({
+        id: newId(),
+        projectId: project.id,
+        provider: binding.provider,
+        entityType: 'status_comment',
+        entityId: id,
+        externalId: ownership.claim.commentId,
+      })
+      .onConflictDoNothing();
     await appendEvent(ctx.db, {
       projectId: project.id,
       workItemId: id,
@@ -270,6 +294,8 @@ async function revertFactoryLabels(
   item: typeof workItems.$inferSelect,
   issue: NormalizedIssue,
 ): Promise<void> {
+  // A settled item no longer owns the issue's labels: another factory may work it now (docs/decisions/0033).
+  if (TERMINAL_WORK_STATES.has(item.state)) return;
   const { config } = await loadProject(ctx.db, item.projectId);
   if (!config.sync.mirror_status) return;
   const expected = TrackerSync.workItemLabels(item).sort();
@@ -355,6 +381,8 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
       : await latestCursor(ctx, binding);
 
   const { issues, cursor } = await tracker.listIssuesUpdatedSince(cursors.issues);
+  // What this poll read of each issue, for the resume pass (docs/decisions/0033).
+  const seen = new Map(issues.map((i) => [i.externalId, i]));
   let ingested = 0;
   for (const issue of issues)
     ingested += await ingest(
@@ -383,6 +411,7 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
   for (const ref of refs.filter((r) => !listed.has(r))) {
     const issue = await tracker.getIssue(ref).catch(() => null);
     if (!issue) continue;
+    seen.set(issue.externalId, issue);
     ingested += await ingest(
       ctx,
       binding,
@@ -406,6 +435,7 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
     type: 'reconcile.cursor',
     data: { binding: binding.id, issues: cursor, comments: commentCursor, ingested },
   });
+  await resumeStalled(ctx, binding, tracker, seen);
 }
 
 async function latestCursor(
@@ -630,15 +660,25 @@ async function planErrors(
  * is re-sent on restart, so it runs once per needs_info entry and posts a generic question when the run fails:
  * the "Questions follow" comment is never left without questions.
  */
-export async function analystJob(ctx: AppContext, data: { workItemId: string }): Promise<void> {
-  const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
-  if (!item || item.state !== 'needs_info') return;
-  const idempotencyKey = `${item.id}:comment:clarify:${item.updatedAt.getTime()}`;
+/** The clarify questions for this needs_info stay, already queued: the item waits on a person. */
+export async function clarifyQueued(
+  ctx: AppContext,
+  item: { id: string; updatedAt: Date },
+): Promise<boolean> {
   const posted = await ctx.db
     .select({ id: outbox.id })
     .from(outbox)
-    .where(eq(outbox.idempotencyKey, idempotencyKey));
-  if (posted.length) return;
+    .where(eq(outbox.idempotencyKey, clarifyKey(item)));
+  return posted.length > 0;
+}
+const clarifyKey = (item: { id: string; updatedAt: Date }) =>
+  `${item.id}:comment:clarify:${item.updatedAt.getTime()}`;
+
+export async function analystJob(ctx: AppContext, data: { workItemId: string }): Promise<void> {
+  const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
+  if (!item || item.state !== 'needs_info') return;
+  const idempotencyKey = clarifyKey(item);
+  if (await clarifyQueued(ctx, item)) return;
   const { project } = await loadProject(ctx.db, item.projectId);
   const prompt = capBriefing([
     { name: 'header', full: `# Analyst briefing\n\nMode: clarify\nWork item: ${item.externalKey}` },

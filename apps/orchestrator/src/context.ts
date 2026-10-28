@@ -1,5 +1,14 @@
 import type { Decision, Plan } from '@factory/contracts';
-import { type Database, type Db, type SecretStore, type bindings, eq, projects } from '@factory/db';
+import {
+  type Database,
+  type Db,
+  type EventInput,
+  type SecretStore,
+  appendEvent,
+  type bindings,
+  eq,
+  projects,
+} from '@factory/db';
 import type { Engine, TaskRow, WorkItemRow } from '@factory/engine';
 import type { ContainerOptions, HarnessAdapter, HarnessEvent, HarnessKind } from '@factory/harness';
 import {
@@ -243,7 +252,23 @@ export function roleUnavailable(
  */
 export function logAgentEvents(log: Logger, runId: string, next: (e: HarnessEvent) => void) {
   return (e: HarnessEvent) => {
-    log.info({ run: runId, agent: e.kind, text: e.text.slice(0, 1000) }, `agent ${e.kind}`);
-    next(e);
+    try {
+      log.info({ run: runId, agent: e.kind, text: e.text.slice(0, 1000) }, `agent ${e.kind}`);
+      next(e);
+    } catch (err) {
+      // An event the factory could not take never stops the agent (docs/decisions/0034).
+      log.warn({ err, run: runId }, 'agent event not recorded');
+    }
   };
+}
+
+/**
+ * Stores one run log event for the console without waiting for it. A failed write is logged and dropped: the run,
+ * its job and the process carry on (an unhandled rejection would end the process and every run in it).
+ */
+export function storeRunLog(ctx: AppContext, e: EventInput): void {
+  appendEvent(ctx.db, e).then(
+    () => ctx.notify(),
+    (err) => ctx.logger.warn({ err, run: e.runId, type: e.type }, 'run log event not stored'),
+  );
 }

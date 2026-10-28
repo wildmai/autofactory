@@ -159,7 +159,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       if (turn.aborted) return fail('failed', 'cancelled');
       if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
 
-      let output = this.readOutput(paths, turn.state);
+      let output = stripNul(this.readOutput(paths, turn.state));
       if (turn.state.usageLimit && (output === null || turn.state.final?.isError)) {
         const at = turn.state.usageLimit.resetsAt;
         return {
@@ -183,11 +183,13 @@ export abstract class CliAdapter implements HarnessAdapter {
           paths.promptPath,
           `${REPAIR_PROMPT_HEADER}\n\n${errors.map((e) => `- ${e}`).join('\n')}\n`,
         );
-        onEvent({
-          ts: new Date().toISOString(),
-          kind: 'error',
-          text: `output invalid, repair turn: ${errors.join('; ')}`,
-        });
+        try {
+          onEvent({
+            ts: new Date().toISOString(),
+            kind: 'error',
+            text: stripNul(`output invalid, repair turn: ${errors.join('; ')}`),
+          });
+        } catch {}
         turn = await this.turn(
           req,
           paths,
@@ -205,7 +207,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         usage.sessionCostUsd = turn.state.sessionCost?.usd ?? usage.sessionCostUsd;
         if (turn.aborted) return fail('failed', 'cancelled');
         if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
-        output = this.readOutput(paths, turn.state);
+        output = stripNul(this.readOutput(paths, turn.state));
         check = validateAgainst(req.outputSchema, output);
       }
       if (!check.ok) {
@@ -288,7 +290,11 @@ export abstract class CliAdapter implements HarnessAdapter {
       killGraceMs: this.opts.killGraceMs,
       signal,
       onLine: (line) => {
-        appendFileSync(paths.transcriptPath, `${line}\n`);
+        try {
+          appendFileSync(paths.transcriptPath, `${line}\n`);
+        } catch {
+          // A full disk or a removed run folder loses transcript lines, not the run.
+        }
         let info: LineInfo;
         try {
           info = this.parseLine(line);
@@ -302,7 +308,13 @@ export abstract class CliAdapter implements HarnessAdapter {
         if (info.usageLimit)
           state.usageLimit = { resetsAt: info.usageLimit.resetsAt ?? state.usageLimit?.resetsAt ?? null };
         if (info.permissionDenials) denials.push(...info.permissionDenials);
-        for (const e of info.events) onEvent(e);
+        for (const e of info.events) {
+          try {
+            onEvent({ ...e, text: stripNul(e.text) });
+          } catch {
+            // The factory's log or database failed to take an event: the agent keeps working.
+          }
+        }
       },
     });
     // Docs/decisions/0030: a resumed session that could not split its cost reported the whole session's.
@@ -311,6 +323,18 @@ export abstract class CliAdapter implements HarnessAdapter {
       state.usage.costUsd = Math.max(0, state.sessionCost.usd - before);
     return { ...res, state };
   }
+}
+
+/**
+ * Agent output may hold NUL characters (a tool that printed a binary file). Postgres refuses them in text and
+ * jsonb, so one would fail every write of the run; they are dropped here (docs/decisions/0034).
+ */
+export function stripNul<T>(v: T): T {
+  if (typeof v === 'string') return (v.includes('\u0000') ? v.split('\u0000').join('') : v) as T;
+  if (Array.isArray(v)) return v.map(stripNul) as T;
+  if (v && typeof v === 'object')
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [stripNul(k), stripNul(x)])) as T;
+  return v;
 }
 
 function addUsage(target: Usage, add: Partial<Usage>): void {

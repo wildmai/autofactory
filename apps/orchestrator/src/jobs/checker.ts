@@ -38,6 +38,7 @@ import {
   logAgentEvents,
   noteUsageLimit,
   sandboxFor,
+  storeRunLog,
 } from '../context';
 import { latestRun } from '../effects';
 import { refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
@@ -293,13 +294,13 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     log,
     runId,
     throttleEvents((e) => {
-      void appendEvent(ctx.db, {
+      storeRunLog(ctx, {
         projectId: project.id,
         workItemId: item.id,
         runId,
         type: 'run.log',
         data: e,
-      }).then(() => ctx.notify());
+      });
     }),
   );
   let result: Awaited<ReturnType<typeof adapter.run>>;

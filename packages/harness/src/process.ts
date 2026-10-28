@@ -62,7 +62,11 @@ export function spawnStreaming(bin: string, argv: string[], opts: SpawnOptions):
 
     const rl = createInterface({ input: child.stdout!, crlfDelay: Number.POSITIVE_INFINITY });
     rl.on('line', (line) => {
-      if (line.trim()) opts.onLine(line);
+      if (!line.trim()) return;
+      // A failing handler loses this line, not the run, and never the process (docs/decisions/0034).
+      try {
+        opts.onLine(line);
+      } catch {}
     });
     child.stderr!.on('data', (chunk: Buffer) => {
       if (stderr.length < STDERR_LIMIT) stderr += chunk.toString('utf8');

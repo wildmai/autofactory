@@ -26,6 +26,7 @@ export { type ContainerOptions, containerCommand, worktreeGitDir } from './conta
 export * from './local-config';
 export * from './materialize';
 export { spawnStreaming } from './process';
+export { stripNul } from './cli-adapter';
 export { redactArgv } from './redact';
 export { throttleEvents } from './throttle';
 export { type RoleDenies, codexCommands, codexRulesSection, roleDenies } from './tool-rules';

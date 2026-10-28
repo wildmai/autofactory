@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { type App, createApp } from '@factory/orchestrator/app';
 import { type EnvCheck, runDoctor } from '@factory/orchestrator/doctor';
 import { loadEnv } from '@factory/orchestrator/env';
-import type { LogFormat } from '@factory/orchestrator/logger';
+import { type LogFormat, guardProcess } from '@factory/orchestrator/logger';
 import { type ImportResult, importProject } from '@factory/orchestrator/projects';
 import {
   DEFAULT_PG_PORT,
@@ -37,6 +37,8 @@ export type StartOptions = {
   env?: NodeJS.ProcessEnv;
   assets?: Assets;
   out?: Printer;
+  /** Keep running after a stray error instead of exiting (docs/decisions/0034); `factory start` sets it. */
+  guard?: boolean;
 };
 
 export type RunningFactory = {
@@ -125,6 +127,7 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
   let app: App;
   try {
     app = await createApp(appEnv, { migrationsFolder: assets.migrationsDir, version: assets.version });
+    if (o.guard) guardProcess(app.ctx.logger);
     await app.start('all');
   } catch (err) {
     await pg?.stop().catch(() => {});
@@ -169,7 +172,7 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
 /** `factory start` in the foreground: prints the banner, opens the browser and stops cleanly on Ctrl+C. */
 export async function runStart(o: StartOptions): Promise<void> {
   const out = o.out ?? printer();
-  const f = await startFactory({ ...o, out });
+  const f = await startFactory({ ...o, out, guard: true });
   out.banner(f, { envFile: join(f.home, ENV_FILE) });
   if (o.open !== false) openBrowser(f.signInUrl);
   let stopping = false;

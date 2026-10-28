@@ -7,7 +7,7 @@ import { getSchema } from '@factory/contracts';
 import { appendEvent } from '@factory/db';
 import { throttleEvents } from '@factory/harness';
 import { getRoleVersion, loadSkills, resolveRole } from '@factory/registry';
-import { type AppContext, loadProject, sandboxFor } from '../context';
+import { type AppContext, loadProject, sandboxFor, storeRunLog } from '../context';
 import { agentEnv } from '../jobs/work';
 
 export const SAMPLE_TASK = {
@@ -53,11 +53,11 @@ export async function roleTestJob(
   ctx.notify();
   const controller = new AbortController();
   const publish = throttleEvents((e) => {
-    void appendEvent(ctx.db, {
+    storeRunLog(ctx, {
       projectId: project.id,
       type: 'role.test_run.log',
       data: { test_id: data.testId, ...e },
-    }).then(() => ctx.notify());
+    });
   });
   try {
     if (!ctx.harnessAvailable(role.harness, config))

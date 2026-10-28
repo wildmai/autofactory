@@ -262,6 +262,41 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     expect(r.argv[0]).toBe(fakeBin('claude'));
   });
 
+  it('keeps running through a failing tool, NULs in the output and an event sink that throws (0034)', async () => {
+    const cwd = gitRepo();
+    const sc = scenario({
+      turns: [
+        {
+          events: [
+            {
+              type: 'tool_error',
+              name: 'Bash',
+              input: { command: 'cat logo.png' },
+              error: 'exit 1: bin\u0000ary',
+            },
+            { type: 'text', text: 'the file is bin\u0000ary; moving on' },
+          ],
+          files: { 'src/a.ts': 'export const a = 1;\n' },
+          report: { ...validReport, summary: 'Implemented\u0000 it' },
+        },
+      ],
+    });
+    const seen: HarnessEvent[] = [];
+    const r = await adapter().run(
+      request(cwd, { env: { FAKE_SCENARIO: sc } }),
+      (e) => {
+        seen.push(e);
+        throw new Error('the log is full');
+      },
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('succeeded');
+    expect((r.output as { summary: string }).summary).toBe('Implemented it');
+    expect(seen.map((e) => e.kind)).toEqual(['message', 'tool', 'tool', 'message', 'usage', 'result']);
+    expect(seen[2]!.text).toBe('tool failed: exit 1: binary');
+    expect(seen.every((e) => !e.text.includes('\u0000'))).toBe(true);
+  });
+
   it('repairs invalid output once in the same session', async () => {
     const sc = scenario({
       turns: [{ report: { status: 'done' } }, { when: { resume: true }, report: validReport }],

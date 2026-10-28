@@ -237,7 +237,12 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     },
     handleComment: (workItemId, comment, tracker) => handleTrackerComment(ctx, workItemId, comment, tracker),
     notify() {
-      for (const l of listeners) l();
+      for (const l of listeners)
+        try {
+          l();
+        } catch (err) {
+          logger.warn({ err }, 'live event listener failed');
+        }
     },
   };
   ctx.engine = new Engine(database.pool, new FactorySink(ctx), logger);

@@ -129,3 +129,35 @@ describe('logAgentEvents (docs/decisions/0032)', () => {
     expect(passed).toHaveLength(6);
   });
 });
+
+describe('fault tolerance (docs/decisions/0034)', () => {
+  it('keeps passing agent events on after the sink throws once', async () => {
+    const { logAgentEvents } = await import('../src/context');
+    const buf = new LogBuffer();
+    const log = createLogger('info', { buffer: buf, stdout: false });
+    const passed: string[] = [];
+    const publish = logAgentEvents(log, 'run-2', (e) => {
+      if (e.text === 'boom') throw new Error('database down');
+      passed.push(e.text);
+    });
+    const ts = new Date().toISOString();
+    for (const text of ['one', 'boom', 'two'])
+      expect(() => publish({ ts, kind: 'message', text })).not.toThrow();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(passed).toEqual(['one', 'two']);
+    expect(buf.list().map((r) => r.msg)).toContain('agent event not recorded');
+  });
+
+  it('logs a stray rejection or exception instead of ending the process', async () => {
+    const { guardProcess } = await import('../src/logger');
+    const buf = new LogBuffer();
+    guardProcess(createLogger('info', { buffer: buf, stdout: false }));
+    process.emit('unhandledRejection', new Error('lost write'), Promise.resolve());
+    process.emit('uncaughtException', new Error('bad handler'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(buf.list().map((r) => r.msg)).toEqual([
+      'unhandled rejection; the factory keeps running',
+      'uncaught exception; the factory keeps running',
+    ]);
+  });
+});

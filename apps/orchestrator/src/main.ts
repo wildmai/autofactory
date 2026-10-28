@@ -1,5 +1,6 @@
 import { type Mode, createApp } from './app';
 import { loadEnv } from './env';
+import { guardProcess } from './logger';
 
 export function parseMode(argv: string[]): Mode {
   const flag = argv.find((a) => a.startsWith('--mode='));
@@ -12,6 +13,7 @@ async function main(): Promise<void> {
   const env = loadEnv();
   const mode = parseMode(process.argv.slice(2));
   const app = await createApp(env);
+  guardProcess(app.ctx.logger);
   await app.start(mode);
   app.ctx.logger.info({ mode, bind: env.FACTORY_BIND }, 'orchestrator started');
   const stop = async (signal: string) => {

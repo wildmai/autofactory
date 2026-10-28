@@ -1,7 +1,7 @@
 // Scripted stand-in for the `claude` and `codex` CLIs (spec section 18).
 // FAKE_SCENARIO names a JSON file: { "turns": [Turn, ...] }. Each invocation consumes the first turn whose
 // `when` matches and that has uses left (`times`, default 1); when none is left, the last matching turn repeats.
-// Turn: { when?: { prompt_includes?, resume?, role_includes? }, times?, events?: [{type:'text'|'tool', ...}],
+// Turn: { when?: { prompt_includes?, resume?, role_includes? }, times?, events?: [{type:'text'|'tool'|'tool_error', ...}],
 //         files?: {path: content}, report?: object, report_raw?: string, exit_code?, sleep_ms?, is_error?,
 //         cost_usd?, input_tokens?, output_tokens?, usage_limit?: { resets_at?: epoch seconds },
 //         permission_denials?: [{ tool_name, tool_input }] (claude only; tool calls the CLI refused),
@@ -135,10 +135,22 @@ async function runClaude() {
   }
   for (const e of turn.events ?? []) {
     const block =
-      e.type === 'tool'
+      e.type === 'tool' || e.type === 'tool_error'
         ? { type: 'tool_use', id: randomUUID(), name: e.name, input: e.input ?? {} }
         : { type: 'text', text: e.text };
     out({ type: 'assistant', session_id: sessionId, message: { role: 'assistant', content: [block] } });
+    // A tool that fails: Claude Code hands the error back to the agent, which carries on.
+    if (e.type === 'tool_error')
+      out({
+        type: 'user',
+        session_id: sessionId,
+        message: {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: block.id, is_error: true, content: e.error ?? 'tool failed' },
+          ],
+        },
+      });
   }
   writeFiles(process.cwd(), turn.files);
   if (turn.sleep_ms) await sleep(turn.sleep_ms);
@@ -177,15 +189,15 @@ async function runCodex() {
   out({ type: 'thread.started', thread_id: threadId });
   out({ type: 'turn.started' });
   for (const e of turn.events ?? []) {
-    if (e.type === 'tool') {
+    if (e.type === 'tool' || e.type === 'tool_error') {
       out({
         type: 'item.completed',
         item: {
           id: randomUUID(),
           type: 'command_execution',
           command: e.name,
-          exit_code: 0,
-          status: 'completed',
+          exit_code: e.type === 'tool_error' ? 1 : 0,
+          status: e.type === 'tool_error' ? 'failed' : 'completed',
         },
       });
     } else out({ type: 'item.completed', item: { id: randomUUID(), type: 'agent_message', text: e.text } });

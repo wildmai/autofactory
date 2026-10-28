@@ -124,3 +124,20 @@ export function createLogger(level: string, opts: LogOptions = {}): Logger {
   if (opts.buffer) streams.push({ level: level as pino.Level, stream: opts.buffer });
   return pino(base, pino.multistream(streams));
 }
+
+let guarded = false;
+/**
+ * Docs/decisions/0034: the long-running factory logs a stray rejection or exception and keeps going instead of
+ * exiting, which would end every run in the process. Work items, runs and jobs live in the database, and the next
+ * poll resumes whatever the failure stopped (0033). Installed once, by the process entry points only.
+ */
+export function guardProcess(logger: Logger): void {
+  if (guarded) return;
+  guarded = true;
+  process.on('unhandledRejection', (reason) => {
+    logger.error({ err: reason }, 'unhandled rejection; the factory keeps running');
+  });
+  process.on('uncaughtException', (err) => {
+    logger.error({ err }, 'uncaught exception; the factory keeps running');
+  });
+}

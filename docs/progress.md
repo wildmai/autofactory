@@ -390,3 +390,8 @@ budget is spent. Live on wildcode GH #75: eleven runs, each well under its cap, 
   Items picked up before claims claim their issue on the next poll, or stand down quietly when the other factory
   was first. Git commands in the shared clone run one at a time, so parallel items no longer collide on git's
   lock files (0033).
+- A tool that fails inside a run was already the agent's to handle, but its output could still end the factory:
+  a NUL character (a binary file printed by a tool) made the fire-and-forget run log insert fail, and that
+  unhandled rejection exited the process with every run in it. NULs are dropped, event sinks and the stream
+  handler cannot fail a run, a harness job that throws fails its run so R2 retries it, failed tool calls are
+  logged, and `factory start` logs stray errors and keeps running (0034).

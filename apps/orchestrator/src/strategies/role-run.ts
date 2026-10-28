@@ -2,7 +2,14 @@ import { appendEvent, eq, newId, runs } from '@factory/db';
 import type { WorkItemRow } from '@factory/engine';
 import { throttleEvents } from '@factory/harness';
 import { currentRoleVersion, loadSkills, resolveRole } from '@factory/registry';
-import { type AppContext, type ProjectRow, configOf, logAgentEvents, noteUsageLimit } from '../context';
+import {
+  type AppContext,
+  type ProjectRow,
+  configOf,
+  logAgentEvents,
+  noteUsageLimit,
+  storeRunLog,
+} from '../context';
 import { agentEnv } from '../jobs/work';
 import { refreshSpent, runCostCap } from '../spend';
 
@@ -86,13 +93,13 @@ export async function runRole(
     log,
     runId,
     throttleEvents((e) => {
-      void appendEvent(ctx.db, {
+      storeRunLog(ctx, {
         projectId: a.project.id,
         workItemId: a.item!.id,
         runId,
         type: 'run.log',
         data: e,
-      }).then(() => ctx.notify());
+      });
     }),
   );
   try {

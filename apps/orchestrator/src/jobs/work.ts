@@ -52,6 +52,7 @@ import {
   logAgentEvents,
   noteUsageLimit,
   sandboxFor,
+  storeRunLog,
 } from '../context';
 import { latestRun } from '../effects';
 import { refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
@@ -132,7 +133,31 @@ async function deniedTools(db: Db, taskId: string, cycle: number): Promise<strin
   return r.rows[0]?.denied ?? [];
 }
 
+/**
+ * Docs/decisions/0034: whatever throws around a run (git, the tracker, a role that cannot load, a database
+ * hiccup) fails that run like a crash, so R2 retries it once and then escalates, and the job and the other tasks
+ * carry on. If even that cannot be written, the next poll's resume pass picks the task up (0033).
+ */
 export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle: number }): Promise<void> {
+  try {
+    await runHarnessJob(ctx, data);
+  } catch (err) {
+    const error = `job_failed: ${(err instanceof Error ? err.message : String(err)).slice(0, 500)}`;
+    ctx.logger.error(
+      { err, task: data.taskId, cycle: data.cycle },
+      'harness job failed; the run counts as crashed',
+    );
+    const { task } = await loadTask(ctx.db, data.taskId);
+    if (task.state !== 'running' || task.cycle !== data.cycle) return;
+    await ctx.db
+      .update(runs)
+      .set({ status: 'failed', error, endedAt: new Date() })
+      .where(and(eq(runs.taskId, task.id), eq(runs.status, 'running')));
+    await ctx.engine.task(task.id, { type: 'run.failed', error });
+  }
+}
+
+async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: number }): Promise<void> {
   const { task, item } = await loadTask(ctx.db, data.taskId);
   if (task.state !== 'running' || task.cycle !== data.cycle) return;
   const { project, config } = await loadProject(ctx.db, item.projectId);
@@ -271,14 +296,14 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
     log,
     runId,
     throttleEvents((e: HarnessEvent) => {
-      void appendEvent(ctx.db, {
+      storeRunLog(ctx, {
         projectId: project.id,
         workItemId: item.id,
         taskId: task.id,
         runId,
         type: 'run.log',
         data: e,
-      }).then(() => ctx.notify());
+      });
     }),
   );
   let result: Awaited<ReturnType<typeof adapter.run>>;

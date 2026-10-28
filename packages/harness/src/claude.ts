@@ -174,6 +174,17 @@ export function invocationCost(e: Record<string, unknown>): {
   return { ...whole, costUsd: total * Math.min(1, priceWeight(run) / priceWeight(session)) };
 }
 
+function toolResultText(b: ContentBlock): string {
+  const c = (b as { content?: unknown }).content;
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c))
+    return c
+      .map((x) => (x && typeof x === 'object' && typeof x.text === 'string' ? x.text : ''))
+      .join(' ')
+      .trim();
+  return '';
+}
+
 /** Maps one Claude Code stream-json line (verified against 2.1.x in M0, see docs/decisions/0001). */
 export function parseClaudeLine(line: string): LineInfo {
   const e = JSON.parse(line) as Record<string, unknown>;
@@ -207,6 +218,14 @@ export function parseClaudeLine(line: string): LineInfo {
           info.events.push({ ts, kind: 'message', text: b.text.slice(0, 2000) });
         else if (b.type === 'tool_use') info.events.push({ ts, kind: 'tool', text: toolSummary(b) });
       }
+      break;
+    }
+    case 'user': {
+      // A tool that failed (a command's non-zero exit, a refused edit) is the agent's to handle; it is only logged.
+      const content = (e.message as { content?: unknown })?.content;
+      for (const b of Array.isArray(content) ? (content as ContentBlock[]) : [])
+        if (b.type === 'tool_result' && (b as { is_error?: boolean }).is_error)
+          info.events.push({ ts, kind: 'tool', text: `tool failed: ${toolResultText(b).slice(0, 500)}` });
       break;
     }
     case 'result': {

@@ -9,7 +9,10 @@ export type FakeTurn = {
   when?: { prompt_includes?: string; resume?: boolean; role_includes?: string };
   times?: number;
   events?: Array<
-    { type: 'text'; text: string } | { type: 'tool'; name: string; input?: Record<string, unknown> }
+    | { type: 'text'; text: string }
+    | { type: 'tool'; name: string; input?: Record<string, unknown> }
+    /** A tool call that fails; the agent is told and carries on (docs/decisions/0034). */
+    | { type: 'tool_error'; name: string; input?: Record<string, unknown>; error?: string }
   >;
   files?: Record<string, string>;
   report?: unknown;

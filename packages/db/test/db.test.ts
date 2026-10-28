@@ -84,6 +84,17 @@ describe('ledger helpers', () => {
     expect(rows.map((r) => r.data)).toEqual([{ n: 1 }, { n: 2 }]);
   });
 
+  it('drops NUL characters that Postgres refuses in event data (0034)', async () => {
+    const projectId = newId();
+    await appendEvent(database.db, {
+      projectId,
+      type: 'run.log',
+      data: { text: 'bin\u0000ary', nested: [{ out: '\u0000x' }], n: 1 },
+    });
+    const [row] = await database.db.select().from(events).where(eq(events.projectId, projectId));
+    expect(row!.data).toEqual({ text: 'binary', nested: [{ out: 'x' }], n: 1 });
+  });
+
   it('outbox idempotency keys are unique', async () => {
     const projectId = newId();
     await database.db

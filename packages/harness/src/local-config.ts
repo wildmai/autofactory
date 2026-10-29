@@ -82,6 +82,11 @@ const PASS_NAMES = new Set([
   'CLOUD_ML_REGION',
   'GOOGLE_CLOUD_PROJECT',
   'GOOGLE_APPLICATION_CREDENTIALS',
+  // The operator's own GitHub CLI login (docs/decisions/0035); the factory's tracker token is FACTORY_GITHUB_TOKEN.
+  'GH_TOKEN',
+  'GH_ENTERPRISE_TOKEN',
+  'GH_HOST',
+  'GH_CONFIG_DIR',
 ]);
 // Windows basics (docs/decisions/0032): without them a CLI finds no home, config or temp folder, and without
 // SystemRoot the network stack cannot start.
@@ -115,13 +120,38 @@ const PASS_PREFIXES = ['ANTHROPIC_', 'CLAUDE_CODE_', 'OPENAI_', 'AZURE_OPENAI_',
 /** Set per run by the adapters; the operator's value must not leak through. */
 const NEVER = new Set(['CODEX_HOME']);
 
+// Windows names are case-insensitive, and process.env spells PATH as "Path" there.
+const folder = (platform: NodeJS.Platform) =>
+  platform === 'win32' ? (k: string) => k.toUpperCase() : (k: string) => k;
+
+/** The factory's own settings and secrets: never passed to an agent, even when a project names them. */
+export function isFactorySecretName(name: string): boolean {
+  return /^(FACTORY_|JEV_)/i.test(name) || /^DATABASE_URL$/i.test(name) || /^TEST_DATABASE_URL$/i.test(name);
+}
+
+/**
+ * The operator's variables a project names for its agents (`harnesses.env_passthrough`, docs/decisions/0035), as
+ * the host spells them. Factory secrets are dropped whatever the configuration says.
+ */
+export function namedEnv(
+  names: string[],
+  source: Env = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const fold = folder(platform);
+  const wanted = new Set(names.filter((n) => !isFactorySecretName(n)).map(fold));
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(source))
+    if (v !== undefined && wanted.has(fold(k)) && !isFactorySecretName(k)) out[k] = v;
+  return out;
+}
+
 export function passthroughEnv(
   source: Env = process.env,
   extraNames: string[] = [],
   platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
-  // Windows names are case-insensitive, and process.env spells PATH as "Path" there.
-  const fold = platform === 'win32' ? (k: string) => k.toUpperCase() : (k: string) => k;
+  const fold = folder(platform);
   const names = new Set([...PASS_NAMES, ...extraNames].map(fold));
   const never = new Set([...NEVER].map(fold));
   const prefixes = PASS_PREFIXES.map(fold);

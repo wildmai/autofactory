@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Database } from '@factory/db';
 import { resetTestDb } from '@factory/db/testing';
@@ -37,6 +38,19 @@ describe('factory config', () => {
     expect(c.policies.max_parallel_tasks).toBe(3);
     expect(c.budgets.per_work_item_usd).toBe(15);
     expect(thresholdsFor(c, 'intake.triage')).toEqual({ auto: 0.8, supervisor: 0.5 });
+  });
+
+  it('lists host variables for agents, never factory secrets (0035)', () => {
+    const project = { slug: 'demo', name: 'Demo' };
+    expect(parseFactoryConfig({ project }).harnesses.env_passthrough).toEqual([]);
+    expect(
+      parseFactoryConfig({ project, harnesses: { env_passthrough: ['GITHUB_TOKEN'] } }).harnesses
+        .env_passthrough,
+    ).toEqual(['GITHUB_TOKEN']);
+    for (const bad of ['FACTORY_GITHUB_TOKEN', 'jev_api_key', 'DATABASE_URL', 'A B'])
+      expect(() => parseFactoryConfig({ project, harnesses: { env_passthrough: [bad] } })).toThrow(
+        /harnesses.env_passthrough/,
+      );
   });
 
   it('names the invalid field', () => {
@@ -113,6 +127,26 @@ describe('role versions', () => {
     await publishVersion(database.db, 'backend', 2);
     expect((await currentRoleVersion(database.db, 'backend'))!.prompt).toContain('Be brief.');
     expect((await listRoleVersions(database.db, 'backend')).map((v) => v.version)).toEqual([2, 1]);
+  });
+
+  it('brings roles nobody edited up to date with config/, and leaves edited ones alone (0035)', async () => {
+    const changed = mkdtempSync(join(tmpdir(), 'roles-'));
+    cpSync(configDir, changed, { recursive: true });
+    for (const id of ['supervisor', 'backend'])
+      appendFileSync(join(changed, 'roles', id, 'prompt.md'), '\nA new seed line.\n');
+
+    expect(await seedRoles(database.db, changed)).toEqual(['supervisor']);
+    const sup = (await currentRoleVersion(database.db, 'supervisor'))!;
+    expect(sup).toMatchObject({
+      version: 2,
+      note: 'Updated from config/',
+      createdBy: 'seed',
+      published: true,
+    });
+    expect(sup.prompt).toContain('A new seed line.');
+    // backend has a version from the console: config/ never overwrites it.
+    expect((await currentRoleVersion(database.db, 'backend'))!.prompt).toContain('Be brief.');
+    expect(await seedRoles(database.db, changed)).toEqual([]);
   });
 
   it('rejects a draft whose spec names another role', async () => {

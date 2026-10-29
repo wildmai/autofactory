@@ -1,10 +1,25 @@
 import { harnessSchema } from '@factory/contracts';
 import { CliAdapter, type LineInfo, jsonFromText } from './cli-adapter';
 import { type RunPaths, type SecretResolver, materializeClaude } from './materialize';
+import { WRITE_TOOLS, ruleTool } from './tool-rules';
 import type { HarnessEvent, RunRequest, Usage } from './types';
 
 /** Supervisor and other control roles are always read-only (section 8.1). */
 export const CONTROL_TOOLS = ['Read', 'Grep', 'Glob'];
+
+/**
+ * A control run's tool rules (docs/decisions/0035): the read tools plus whatever else the role allows (`gh` reads,
+ * WebSearch, an MCP tool), but never a write tool, which is denied outright on top of plan mode.
+ */
+export function controlRules(tools: { allow: string[]; deny: string[] }): {
+  allow: string[];
+  deny: string[];
+} {
+  return {
+    allow: [...new Set([...CONTROL_TOOLS, ...tools.allow.filter((r) => !WRITE_TOOLS.has(ruleTool(r)))])],
+    deny: [...new Set([...tools.deny, ...WRITE_TOOLS])],
+  };
+}
 
 /**
  * Exact Bash rules for the project's check commands and each part of a compound one (Claude Code asks for
@@ -81,8 +96,9 @@ export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionI
   const control = req.role.group === 'control';
   const mode = control ? 'plan' : req.role.permissions.claude.permission_mode;
   const checks = req.checkCommands ?? [];
+  const deny = control ? controlRules(req.role.tools).deny : req.role.tools.deny;
   const allow = control
-    ? CONTROL_TOOLS
+    ? controlRules(req.role.tools).allow
     : [
         ...new Set([
           ...req.role.tools.allow,
@@ -106,7 +122,7 @@ export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionI
     mode,
   ];
   if (allow.length > 0) argv.push('--allowedTools', allow.join(','));
-  if (req.role.tools.deny.length > 0) argv.push('--disallowedTools', req.role.tools.deny.join(','));
+  if (deny.length > 0) argv.push('--disallowedTools', deny.join(','));
   argv.push('--mcp-config', paths.mcpPath, '--strict-mcp-config', '--settings', paths.settingsPath);
   if (writes(req)) argv.push('--add-dir', paths.scratchDir);
   argv.push('--max-turns', String(req.maxTurns));

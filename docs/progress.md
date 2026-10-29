@@ -401,3 +401,12 @@ budget is spent. Live on wildcode GH #75: eleven runs, each well under its cap, 
 Decisions 0031 to 0034: a review is judged against the change it reviewed, agent runs work on Windows and log every
 event, each poll resumes stalled work, an issue belongs to the factory that claimed it first, git commands in the
 shared clone run one at a time, and a failing tool or bad agent output stays inside its run.
+
+## Live check of autofactory 0.2.3 (wildcode, Windows)
+
+- On a Windows host with `gh` logged in, a supervisor run spent four of its ten minutes on WebFetch calls to the
+  GitHub API and re-fetched results it found "swapped". The supervisor could not run `gh`: its role denied `Bash`,
+  and control roles ignored their allow list, including rules added on the Agent roles screen. Every role's tool
+  rules now apply (control roles never get write tools), the seed supervisor may run read-only `gh` commands and
+  is told to prefer them, agents get the operator's `GH_*` login variables, a project can name more host variables
+  (`harnesses.env_passthrough`), and `config/` updates seed roles nobody edited (0035).

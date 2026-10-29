@@ -33,10 +33,12 @@ import {
   type HarnessEvent,
   type HarnessKind,
   codexCommands,
+  namedEnv,
   roleDenies,
   throttleEvents,
 } from '@factory/harness';
 import {
+  type FactoryConfig,
   currentRoleVersion,
   getRoleVersion,
   loadSkills,
@@ -73,9 +75,12 @@ async function loadTask(db: Db, taskId: string): Promise<{ task: TaskRow; item: 
   return { task, item: item! };
 }
 
-/** Environment passed to agent processes: harness credentials only, never tracker or Jev tokens (section 14). */
-export function agentEnv(ctx: AppContext): Record<string, string> {
-  const env: Record<string, string> = {};
+/**
+ * Environment passed to agent processes: harness credentials and the host variables the project names
+ * (docs/decisions/0035), never tracker or Jev tokens (section 14).
+ */
+export function agentEnv(ctx: AppContext, config: FactoryConfig): Record<string, string> {
+  const env: Record<string, string> = namedEnv(config.harnesses.env_passthrough);
   if (ctx.env.ANTHROPIC_API_KEY) env.ANTHROPIC_API_KEY = ctx.env.ANTHROPIC_API_KEY;
   if (ctx.env.CODEX_API_KEY) env.CODEX_API_KEY = ctx.env.CODEX_API_KEY;
   if (ctx.env.FACTORY_FAKE_HARNESS) {
@@ -319,7 +324,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         resumeSessionCostUsd: await sessionCostBefore(ctx.db, task.sessionId),
         timeoutMs: Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000,
         maxTurns: role.budget.max_turns,
-        env: agentEnv(ctx),
+        env: agentEnv(ctx, config),
         checkCommands: projectChecks.map((c) => c.command),
         container: sandboxFor(ctx.env, config, role),
       },

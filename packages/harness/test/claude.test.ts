@@ -45,7 +45,30 @@ describe('buildClaudeArgv', () => {
     );
     expect(argv[argv.indexOf('--permission-mode') + 1]).toBe('plan');
     expect(argv[argv.indexOf('--allowedTools') + 1]).toBe('Read,Grep,Glob');
+    expect(argv[argv.indexOf('--disallowedTools') + 1]).toBe('Edit,Write,MultiEdit,NotebookEdit');
     expect(argv).not.toContain('--add-dir');
+  });
+
+  it('gives a control role the rules it is configured with, except write tools (0035)', () => {
+    const tools = {
+      allow: [
+        'Read',
+        'Bash(gh repo view:*)',
+        'WebSearch',
+        'Write(docs/**)',
+        'MultiEdit',
+        'mcp__docs__search',
+      ],
+      deny: ['Bash(gh api:*)'],
+    };
+    const argv = buildClaudeArgv(request('/w', { role: role({ group: 'control', tools }) }), paths, null);
+    expect(argv[argv.indexOf('--permission-mode') + 1]).toBe('plan');
+    expect(argv[argv.indexOf('--allowedTools') + 1]).toBe(
+      'Read,Grep,Glob,Bash(gh repo view:*),WebSearch,mcp__docs__search',
+    );
+    expect(argv[argv.indexOf('--disallowedTools') + 1]).toBe(
+      'Bash(gh api:*),Edit,Write,MultiEdit,NotebookEdit',
+    );
   });
 
   it("lets workers run the project's check commands as they are, never control roles", () => {
@@ -64,7 +87,10 @@ describe('buildClaudeArgv', () => {
       'Bash(test:*)',
     ]);
     const control = buildClaudeArgv(
-      request('/w', { checkCommands, role: role({ group: 'control' }) }),
+      request('/w', {
+        checkCommands,
+        role: role({ group: 'control', tools: { allow: ['Read'], deny: [] } }),
+      }),
       paths,
       null,
     );

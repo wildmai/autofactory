@@ -545,6 +545,29 @@ export function Settings() {
               Both CLIs use the login and settings already on this host (~/.claude/settings.json,
               ~/.codex/config.toml); no model API key is needed.
             </span>
+            <label className="field">
+              Host variables agents also see
+              <input
+                key={(c.harnesses?.env_passthrough ?? []).join(',')}
+                className="input mono"
+                placeholder="e.g. GITHUB_TOKEN, NPM_TOKEN"
+                defaultValue={(c.harnesses?.env_passthrough ?? []).join(', ')}
+                onBlur={(e) =>
+                  set(
+                    'harnesses.env_passthrough',
+                    e.target.value
+                      .split(/[\s,]+/)
+                      .map((n) => n.trim())
+                      .filter(Boolean),
+                  )
+                }
+              />
+            </label>
+            <span className="small muted">
+              Agents already get the process basics, model-provider settings and your gh login (GH_TOKEN,
+              GH_HOST, GH_CONFIG_DIR). Names listed here are added for every agent run; FACTORY_*, JEV_* and
+              DATABASE_URL never are.
+            </span>
           </section>
 
           <section id="sandbox" aria-labelledby="sb-h" className="card" style={{ gap: 14 }}>

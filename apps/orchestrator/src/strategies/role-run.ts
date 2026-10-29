@@ -47,11 +47,14 @@ export async function runRole(
     mcp: ctx.registry.mcp,
     defaultModel: (h) => config.harnesses[h].model,
   });
-  // Outside a worktree nothing may change: force the read-only shape for every role run here.
+  // Outside a worktree nothing may change: force the read-only shape for every role run here. A control role keeps
+  // the rules it was configured with (docs/decisions/0035); a worker's rules were written for its worktree, so it
+  // gets only the read tools.
   const readOnly = {
     ...role,
     group: 'control' as const,
     permissions: { claude: { permission_mode: 'plan' as const }, codex: { sandbox: 'read-only' as const } },
+    tools: role.group === 'control' ? role.tools : { allow: [], deny: role.tools.deny },
   };
   if (!a.item) throw new Error('role runs need a work item');
   // Docs/decisions/0030: no more than the work item and the day have left.
@@ -112,7 +115,7 @@ export async function runRole(
         outputSchema: a.schema,
         timeoutMs: role.budget.max_minutes * 60_000,
         maxTurns: role.budget.max_turns,
-        env: agentEnv(ctx),
+        env: agentEnv(ctx, config),
       },
       publish,
       controller.signal,

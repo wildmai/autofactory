@@ -316,7 +316,7 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
         resumeSessionCostUsd: await sessionCostBefore(ctx.db, resumeSessionId ?? null),
         timeoutMs: Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000,
         maxTurns: role.budget.max_turns,
-        env: agentEnv(ctx),
+        env: agentEnv(ctx, config),
         checkCommands: projectChecks.map((c) => c.command),
         container: sandboxFor(ctx.env, config, role),
       },

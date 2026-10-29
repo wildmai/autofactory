@@ -1,4 +1,5 @@
 // Section 16: one project's settings document, stored in projects.config and edited in Settings.
+import { isFactorySecretName } from '@factory/harness';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
@@ -96,6 +97,21 @@ export const FactoryConfigSchema = z.object({
         })
         .prefault({}),
       allow_unpinned: z.boolean().default(false),
+      /**
+       * Host variables both CLIs also see (docs/decisions/0035), on top of the built-in list (process basics,
+       * model-provider settings, the operator's `gh` login). Factory secrets are refused.
+       */
+      env_passthrough: z
+        .array(
+          z
+            .string()
+            .regex(/^[A-Za-z_][A-Za-z0-9_()]*$/, 'not an environment variable name')
+            .refine(
+              (n) => !isFactorySecretName(n),
+              'factory settings and secrets are never passed to agents',
+            ),
+        )
+        .default([]),
     })
     .prefault({}),
   jev: z

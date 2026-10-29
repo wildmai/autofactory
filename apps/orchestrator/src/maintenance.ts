@@ -564,7 +564,7 @@ async function runRetro(
         outputSchema: RETRO_SCHEMA,
         timeoutMs: sup.budget.max_minutes * 60_000,
         maxTurns: sup.budget.max_turns,
-        env: agentEnv(ctx),
+        env: agentEnv(ctx, config),
       },
       throttleEvents(() => {}),
       new AbortController().signal,

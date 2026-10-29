@@ -44,6 +44,9 @@ harnesses:
   claude_code: { pinned_version: "2.1.128", slots: 4, model: null }
   codex:       { pinned_version: null, slots: 4, model: null }
   allow_unpinned: false
+  # Host variables agents also see, on top of the built-in list (docs/decisions/0035). FACTORY_*, JEV_* and
+  # DATABASE_URL are refused.
+  env_passthrough: []
 
 jev:
   base_url: https://api.typesafe.ai

@@ -1,15 +1,46 @@
+import { isDeepStrictEqual } from 'node:util';
 import { type DbOrTx, and, desc, eq, roleVersions, roles } from '@factory/db';
 import type { HarnessKind, ResolvedRole } from '@factory/harness';
 import { type McpLibrary, type RoleSpec, type SkillLibrary, loadRoles, parseRoleSpec } from './roles';
 
 export type RoleVersionRow = typeof roleVersions.$inferSelect;
 
-/** Seeds roles from config/ on first boot: one published v1 per role directory not yet in the database. */
+/**
+ * Seeds roles from config/ on every boot: one published v1 per role directory not yet in the database, and a new
+ * published version of a role nobody has edited when config/ changed it (docs/decisions/0035). A role with any
+ * version not written by the seed is left alone.
+ */
 export async function seedRoles(db: DbOrTx, configDir: string, actor = 'seed'): Promise<string[]> {
   const seeded: string[] = [];
   for (const { spec, prompt } of loadRoles(configDir)) {
     const [existing] = await db.select().from(roles).where(eq(roles.id, spec.id));
-    if (existing) continue;
+    if (existing) {
+      const versions = await listRoleVersions(db, spec.id);
+      const latest = versions[0];
+      if (
+        !latest ||
+        existing.archived ||
+        versions.some((v) => v.createdBy !== actor) ||
+        latest.version !== existing.currentVersion ||
+        (isDeepStrictEqual(parseRoleSpec(latest.spec), spec) && latest.prompt === prompt)
+      )
+        continue;
+      await db.insert(roleVersions).values({
+        roleId: spec.id,
+        version: latest.version + 1,
+        spec,
+        prompt,
+        note: 'Updated from config/',
+        createdBy: actor,
+        published: true,
+      });
+      await db
+        .update(roles)
+        .set({ currentVersion: latest.version + 1 })
+        .where(eq(roles.id, spec.id));
+      seeded.push(spec.id);
+      continue;
+    }
     await db.insert(roleVersions).values({
       roleId: spec.id,
       version: 1,

@@ -9,7 +9,10 @@ export type RoleDenies = {
   deniedCommands: Array<{ command: string; prefix: boolean }>;
 };
 
-const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+export const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+
+/** The tool name a rule is about: `Edit` for `Edit(src/**)`, `Bash` for `Bash(gh repo view:*)`. */
+export const ruleTool = (rule: string): string => rule.trim().replace(/\(.*$/s, '');
 
 /**
  * Network tools need no rule: Codex runs without network (`network_access: false`, or a read-only sandbox). A bare

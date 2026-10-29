@@ -12,6 +12,7 @@ import {
   codexEnvKeys,
   materializeClaude,
   materializeCodex,
+  namedEnv,
   passthroughEnv,
   runPaths,
   writeBackLogins,
@@ -67,12 +68,35 @@ describe('passthroughEnv', () => {
         'ANTHROPIC_BASE_URL',
         'CLAUDE_CODE_USE_BEDROCK',
         'GATEWAY_KEY',
+        // 0035: the operator's own gh login; the factory's tracker token is FACTORY_GITHUB_TOKEN.
+        'GH_TOKEN',
         'HOME',
         'HTTPS_PROXY',
         'OPENAI_BASE_URL',
         'PATH',
       ].sort(),
     );
+  });
+
+  it('adds the names a project lists, never factory secrets, matching case on Windows only (0035)', () => {
+    const source = {
+      GITHUB_TOKEN: 'g',
+      npm_token: 'n',
+      FACTORY_GITHUB_TOKEN: 'f',
+      JEV_API_KEY: 'j',
+      DATABASE_URL: 'd',
+    };
+    const names = [
+      'GITHUB_TOKEN',
+      'NPM_TOKEN',
+      'FACTORY_GITHUB_TOKEN',
+      'JEV_API_KEY',
+      'DATABASE_URL',
+      'MISSING',
+    ];
+    expect(namedEnv(names, source, 'linux')).toEqual({ GITHUB_TOKEN: 'g' });
+    expect(namedEnv(names, source, 'win32')).toEqual({ GITHUB_TOKEN: 'g', npm_token: 'n' });
+    expect(namedEnv(['factory_github_token'], source, 'win32')).toEqual({});
   });
 
   it('reads provider key names from a Codex config', () => {

@@ -416,3 +416,12 @@ shared clone run one at a time, and a failing tool or bad agent output stays ins
 Decision 0035: every role's tool rules apply (control roles never get write tools), the supervisor reads GitHub
 with read-only `gh` commands, agents get the operator's `gh` login and the host variables a project names, and
 `config/` updates seed roles nobody edited.
+
+## Live check of autofactory 0.2.4 (wildcode GH #112, #118, Windows)
+
+- A person closed the stalled GH #112 and opened GH #118 with the same text. The supervisor's triage named #112, by
+  then cancelled, as a duplicate, and #118 was rejected. `/factory replan: #112 has closed by user` on #118 got no
+  answer: the poll does not read comments on rejected items, no rule leaves `rejected`, and the colon made
+  `replan:` an unknown command. A duplicate must now be open work (the supervisor gets the list, and code checks the
+  answer), `/factory replan` or `/factory type` plans a rejected item, the poll reads a rejected item's new
+  comments, and a colon after the command word is accepted (0036).

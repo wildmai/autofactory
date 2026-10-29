@@ -42,6 +42,7 @@ import {
   playbookFor,
   roleUnavailable,
 } from '../context';
+import { duplicateCandidates, matchDuplicate } from '../duplicates';
 import { enqueueOutbox, hash } from '../outbox';
 import { resumeStalled } from '../resume';
 import { sandboxCheck } from '../sandbox';
@@ -394,12 +395,11 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
     );
 
   let commentCursor = cursors.comments;
-  const open = (
-    await ctx.db
-      .select()
-      .from(workItems)
-      .where(and(eq(workItems.projectId, binding.projectId), eq(workItems.provider, binding.provider)))
-  ).filter((w) => !['done', 'rejected', 'cancelled', 'failed'].includes(w.state));
+  const tracked = await ctx.db
+    .select()
+    .from(workItems)
+    .where(and(eq(workItems.projectId, binding.projectId), eq(workItems.provider, binding.provider)));
+  const open = tracked.filter((w) => !['done', 'rejected', 'cancelled', 'failed'].includes(w.state));
   // The listing only covers open, labelled issues: re-read tracked items and the sub-issues of unfinished
   // tasks, so label edits and hand closes are seen without webhooks (7.6). Deduplicated by updatedAt.
   const listed = new Set(issues.map((i) => i.externalId));
@@ -420,7 +420,10 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
       { source: 'poll', bindingId: binding.id, issue },
     );
   }
-  for (const wi of open) {
+  // Docs/decisions/0036: a rejected item's issue stays open, and a comment on it (`/factory replan`) lists it again;
+  // its comments are read so a person can overrule the rejection.
+  const reopenable = tracked.filter((w) => w.state === 'rejected' && listed.has(w.externalId));
+  for (const wi of [...open, ...reopenable]) {
     for (const c of await tracker.listCommentsSince(wi.externalId, cursors.comments)) {
       ingested += await ingest(ctx, binding, `poll:${binding.id}:comment:${c.id}`, 'comment.polled', {
         source: 'poll',
@@ -540,8 +543,25 @@ export async function judgeJob(
 export async function routeTriage(
   ctx: AppContext,
   workItemId: string,
-  t: Awaited<ReturnType<AppContext['judgments']['triage']>>,
+  triage: Awaited<ReturnType<AppContext['judgments']['triage']>>,
 ): Promise<void> {
+  let t = triage;
+  // Docs/decisions/0036: only work still in progress makes an issue a duplicate, named by its key.
+  if (t.duplicateOf !== null) {
+    const [item] = await ctx.db
+      .select({ projectId: workItems.projectId })
+      .from(workItems)
+      .where(eq(workItems.id, workItemId));
+    const key = item
+      ? matchDuplicate(t.duplicateOf, await duplicateCandidates(ctx.db, item.projectId, workItemId, 1000))
+      : null;
+    if (key === null)
+      ctx.logger.info(
+        { work_item: workItemId, duplicate_of: t.duplicateOf },
+        'triage named a duplicate that is not open work; ignored',
+      );
+    t = key === null ? { ...t, duplicateOf: null, duplicateAboveAuto: false } : { ...t, duplicateOf: key };
+  }
   await ctx.db
     .update(workItems)
     .set({ triage: t, size: t.size, riskFlags: t.highRisk ? ['high_risk'] : [] })

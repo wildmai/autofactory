@@ -133,6 +133,8 @@ export type WorkItemEffect =
 
 export type WorkItemContext = {
   state: WorkState;
+  /** work_items.kind; a rejected item a person reopens keeps it when it can be built (docs/decisions/0036). */
+  kind?: WorkKind | null;
   pausedFrom: WorkState | null;
   /** p >= auto threshold for the duplicate question (intake.triage). */
   duplicateAboveAuto?: boolean;
@@ -440,6 +442,30 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
           next: ctx.pausedFrom ?? 'in_progress',
           pausedFrom: null,
           effects: [comment('resumed'), { type: 'schedule' }, { type: 'status.sync' }],
+        };
+      }
+      return null;
+
+    // Docs/decisions/0036: a person overrules a rejection (a duplicate or out-of-scope call) and the item is planned.
+    case 'rejected':
+      if ((event.type === 'command.replan' || event.type === 'command.type') && event.hasWriteAccess) {
+        const kind =
+          event.type === 'command.type'
+            ? event.kind
+            : ctx.kind && BUILDABLE_KINDS.has(ctx.kind)
+              ? undefined
+              : ('feature' as const);
+        return {
+          next: 'planning',
+          ...(kind ? { kind } : {}),
+          effects: [
+            {
+              type: 'supervisor',
+              mode: 'plan',
+              ...(event.type === 'command.replan' && event.note ? { note: event.note } : {}),
+            },
+            { type: 'status.sync' },
+          ],
         };
       }
       return null;

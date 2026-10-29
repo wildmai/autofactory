@@ -16,6 +16,7 @@ import { LEVEL_P } from '@factory/jev';
 import { parseRoleSpec, thresholdsFor } from '@factory/registry';
 import type { AppContext, PlanOutcome, ProjectRow, Supervisor, TriageResult } from '../context';
 import { configOf, playbookFor, roleUnavailable } from '../context';
+import { candidatesSection, duplicateCandidates } from '../duplicates';
 import { latestRun } from '../effects';
 import { runRole } from './role-run';
 
@@ -242,6 +243,10 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       { name: 'header', full: `# Supervisor briefing\n\nMode: triage\nWork item: ${item.externalKey}` },
       { name: 'repo', full: await repoMap(ctx, project) },
       await issueSection(ctx, project, item),
+      {
+        name: 'duplicates',
+        full: candidatesSection(await duplicateCandidates(ctx.db, project.id, item.id), newNonce()),
+      },
       {
         name: 'output',
         full: '## Output\n\nClassify the issue (kind, readiness 1–5, size XS–XL, high risk, areas, duplicate_of or null) with a level of certainty for each, and a short rationale.',

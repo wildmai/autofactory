@@ -22,6 +22,7 @@ import {
   type WorkItemEffect,
   type WorkItemEvent,
   type WorkItemTransition,
+  type WorkKind,
   type WorkState,
   transitionWorkItem,
 } from './work-item-machine';
@@ -126,6 +127,7 @@ export class Engine {
       const t: WorkItemTransition | null = transitionWorkItem(
         {
           state: from,
+          kind: item.kind as WorkKind | null,
           pausedFrom: item.pausedFrom as WorkState | null,
           duplicateAboveAuto: opts.duplicateAboveAuto,
           questionsAnswered: (answered?.rows[0]?.n ?? 0) > 0,

@@ -288,6 +288,26 @@ describe('work item transitions (section 6.1)', () => {
       'accepting',
       ['attention.clear', 'integrate', 'status.sync'],
     ],
+    [
+      'rejected + replan (writer) plans the item (0036)',
+      w('rejected', { kind: 'feature' }),
+      { type: 'command.replan', hasWriteAccess: true, note: 'GH #112 was closed by me' },
+      'planning',
+      ['supervisor:plan', 'status.sync'],
+    ],
+    [
+      'rejected + type (writer) plans the item (0036)',
+      w('rejected', { kind: 'out_of_scope' }),
+      { type: 'command.type', kind: 'bug', hasWriteAccess: true },
+      'planning',
+    ],
+    [
+      'rejected + replan (no write access)',
+      w('rejected'),
+      { type: 'command.replan', hasWriteAccess: false, note: '' },
+      null,
+    ],
+    ['rejected + comment', w('rejected'), { type: 'comment.added', authorIsBot: false }, null],
     ['wrong event is ignored', w('received'), { type: 'plan.valid' }, null],
   ];
   it.each(rows)('%s', (_name, ctx, event, next, effects) => {
@@ -301,6 +321,17 @@ describe('work item transitions (section 6.1)', () => {
     expect(
       transitionWorkItem(w('paused', { pausedFrom: 'in_progress' }), { type: 'command.resume' })!.pausedFrom,
     ).toBeNull();
+  });
+
+  it('a reopened rejection passes the note and keeps a buildable kind, else becomes a feature (0036)', () => {
+    const replan = { type: 'command.replan', hasWriteAccess: true, note: 'go' } as const;
+    const kept = transitionWorkItem(w('rejected', { kind: 'bug' }), replan)!;
+    expect(kept.kind).toBeUndefined();
+    expect(kept.effects[0]).toEqual({ type: 'supervisor', mode: 'plan', note: 'go' });
+    expect(transitionWorkItem(w('rejected', { kind: 'out_of_scope' }), replan)!.kind).toBe('feature');
+    expect(
+      transitionWorkItem(w('rejected'), { type: 'command.type', kind: 'docs', hasWriteAccess: true })!.kind,
+    ).toBe('docs');
   });
 
   it('records the triage kind', () => {

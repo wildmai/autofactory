@@ -22,6 +22,12 @@ describe('parseCommands', () => {
     expect(parseCommands('please run /factory stop\n```\n/factory stop\n```\n/factorystop')).toEqual([]);
   });
 
+  it('reads a colon after the command as a space (0036)', () => {
+    expect(parseCommands('/factory replan: #112 has closed by user')).toEqual([
+      { ok: true, command: 'replan', args: ['#112 has closed by user'] },
+    ]);
+  });
+
   it('normalizes case', () => {
     expect(parseCommands('/factory APPROVE')).toEqual([{ ok: true, command: 'approve', args: [] }]);
   });

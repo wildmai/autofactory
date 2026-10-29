@@ -50,7 +50,9 @@ export function parseCommands(body: string): ParsedCommand[] {
       continue;
     }
     if (fenced || !/^\/factory(\s|$)/.test(line)) continue;
-    const [, command = '', ...args] = line.split(/\s+/);
+    const [, word = '', ...args] = line.split(/\s+/);
+    // `/factory replan: <note>` reads as `/factory replan <note>` (docs/decisions/0036).
+    const command = word.replace(/:$/, '');
     if (!command) {
       out.push({
         ok: false,

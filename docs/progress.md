@@ -410,3 +410,9 @@ shared clone run one at a time, and a failing tool or bad agent output stays ins
   rules now apply (control roles never get write tools), the seed supervisor may run read-only `gh` commands and
   is told to prefer them, agents get the operator's `GH_*` login variables, a project can name more host variables
   (`harnesses.env_passthrough`), and `config/` updates seed roles nobody edited (0035).
+
+## autofactory 0.2.4
+
+Decision 0035: every role's tool rules apply (control roles never get write tools), the supervisor reads GitHub
+with read-only `gh` commands, agents get the operator's `gh` login and the host variables a project names, and
+`config/` updates seed roles nobody edited.

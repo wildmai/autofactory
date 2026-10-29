@@ -442,3 +442,8 @@ colon) is read as `replan`.
   project's refusals on every screen, with an editable rule and Allow / Dismiss. Allow publishes a new role
   version (keeping an open draft newest), and a task's tool rules are now the role's current ones, so the next
   run has the rule.
+
+## autofactory 0.2.6
+
+Decision 0037: every role may use the common Claude Code tools unless its owner removes one, and a tool call an
+agent was refused shows in the console with Allow / Dismiss; Allow publishes the rule for the role's next run.

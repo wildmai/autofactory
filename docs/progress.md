@@ -425,3 +425,9 @@ with read-only `gh` commands, agents get the operator's `gh` login and the host 
   `replan:` an unknown command. A duplicate must now be open work (the supervisor gets the list, and code checks the
   answer), `/factory replan` or `/factory type` plans a rejected item, the poll reads a rejected item's new
   comments, and a colon after the command word is accepted (0036).
+
+## autofactory 0.2.5
+
+Decision 0036: an issue is a duplicate only of open work, `/factory replan` or `/factory type` from someone with
+write access plans a rejected item, the poll reads new comments on rejected items, and `/factory replan:` (with a
+colon) is read as `replan`.

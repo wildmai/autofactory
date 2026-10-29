@@ -15,6 +15,89 @@ export const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'
 export const ruleTool = (rule: string): string => rule.trim().replace(/\(.*$/s, '');
 
 /**
+ * Docs/decisions/0037: the Claude Code tools every role may use unless its owner removes them. Read-only tools need
+ * no rule; they are listed so the console shows the whole set.
+ */
+export const COMMON_TOOLS = [
+  'Read',
+  'Grep',
+  'Glob',
+  'Edit',
+  'Write',
+  'NotebookEdit',
+  'Bash',
+  'WebFetch',
+  'WebSearch',
+  'Task',
+  'Skill',
+];
+
+/** A tool call the CLI refused, with the rule that would allow it (docs/decisions/0037). */
+export type ToolRefusal = { tool: string; detail: string; rule: string };
+
+export const refusalText = (r: Pick<ToolRefusal, 'tool' | 'detail'>): string =>
+  `${r.tool}${r.detail ? `: ${r.detail}` : ''}`;
+
+/** CLIs whose first word is a subcommand: `Bash(git status:*)`, not `Bash(git:*)`. */
+const SUBCOMMAND_CLIS = new Set([
+  'git',
+  'gh',
+  'npm',
+  'pnpm',
+  'yarn',
+  'bun',
+  'docker',
+  'kubectl',
+  'cargo',
+  'go',
+  'pip',
+  'pip3',
+  'uv',
+  'poetry',
+  'dotnet',
+  'mvn',
+  'gradle',
+]);
+
+/**
+ * The rule a person would add to allow a refused call: `Bash(git push:*)` for `git push origin main`, `Bash(node:*)`
+ * for `node -e "…"`, the bare tool name otherwise. Only the first command of a compound one is named.
+ */
+export function suggestRule(tool: string, input: Record<string, unknown>): string {
+  if (tool !== 'Bash' || typeof input.command !== 'string') return tool;
+  const words = (input.command.split(/&&|\|\||;|\||\n/)[0] ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+  const [prog, sub] = words;
+  if (!prog || !/^[A-Za-z0-9./_-]+$/.test(prog)) return 'Bash';
+  const name = prog.replace(/^.*\//, '');
+  return sub && SUBCOMMAND_CLIS.has(name) && /^[a-z][a-z0-9:_-]*$/i.test(sub)
+    ? `Bash(${prog} ${sub}:*)`
+    : `Bash(${prog}:*)`;
+}
+
+/** A rule that can sit in --allowedTools: a tool name, optionally with an argument, and no comma or newline. */
+export const isToolRule = (rule: string): boolean => /^[A-Za-z_][\w-]*(\([^,\n]+\))?$/.test(rule.trim());
+
+/**
+ * Whether `general` matches everything `specific` does: `Bash` covers `Bash(git push:*)`, `Bash(git:*)` covers
+ * `Bash(git push:*)` and `Bash(git push)`, and an equal rule covers itself.
+ */
+export function ruleCovers(general: string, specific: string): boolean {
+  const g = /^(\w[\w-]*)(?:\((.*)\))?$/s.exec(general.trim());
+  const s = /^(\w[\w-]*)(?:\((.*)\))?$/s.exec(specific.trim());
+  if (!g || !s || g[1] !== s[1]) return false;
+  if (g[2] === undefined) return true;
+  if (s[2] === undefined) return false;
+  if (g[2] === s[2]) return true;
+  if (g[1] !== 'Bash' || !g[2].endsWith(':*')) return false;
+  const prefix = g[2].slice(0, -2).trim();
+  const cmd = s[2].replace(/:\*$/, '').trim();
+  return cmd === prefix || cmd.startsWith(`${prefix} `);
+}
+
+/**
  * Network tools need no rule: Codex runs without network (`network_access: false`, or a read-only sandbox). A bare
  * `Bash` deny is left out: Codex reads files through the shell, so it cannot work without one.
  */

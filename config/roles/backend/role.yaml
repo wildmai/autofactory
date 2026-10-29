@@ -10,8 +10,9 @@ permissions:
   claude: { permission_mode: acceptEdits }
   codex:  { sandbox: workspace-write }
 tools:
-  allow: ["Read", "Edit", "Write", "Bash(npm test:*)", "Bash(npm run lint:*)", "Bash(git diff:*)"]
-  deny:  ["Bash(git push:*)", "Bash(curl:*)", "WebFetch"]
+  # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
+  allow: ["Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
+  deny:  ["Bash(git push:*)"]
 skills: ["api-contracts", "db-migrations", "house-testing", "error-handling"]
 # Suggested in the console design: postgres-readonly, docs-search. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []

@@ -32,8 +32,10 @@ import {
 import {
   type HarnessEvent,
   type HarnessKind,
+  type ToolRefusal,
   codexCommands,
   namedEnv,
+  refusalText,
   roleDenies,
   throttleEvents,
 } from '@factory/harness';
@@ -129,13 +131,24 @@ async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow)
   };
 }
 
-/** Tool calls refused in a task's latest run of a cycle, from its run.finished event (docs/decisions/0023). */
+/**
+ * Tool calls refused in a task's latest run of a cycle, from its run.finished event (docs/decisions/0023), less the
+ * ones a person allowed from the console since (docs/decisions/0037).
+ */
 async function deniedTools(db: Db, taskId: string, cycle: number): Promise<string[]> {
-  const r = await db.execute<{ denied: string[] | null }>(sql`
-    select e.data->'permission_denials' as denied from events e join runs r on r.id = e.run_id
+  const r = await db.execute<{ denied: string[] | null; refusals: ToolRefusal[] | null }>(sql`
+    select e.data->'permission_denials' as denied,
+      case when e.data ? 'refusals' then coalesce((
+        select jsonb_agg(x) from jsonb_array_elements(e.data->'refusals') x
+        where not exists (
+          select 1 from events a where a.type = 'role.tool_allowed' and a.created_at > e.created_at
+            and a.data->>'role' = r.role_id and a.data->>'rule' = x->>'rule')), '[]'::jsonb) end as refusals
+    from events e join runs r on r.id = e.run_id
     where e.task_id = ${taskId} and e.type = 'run.finished' and r.cycle = ${cycle}
     order by e.created_at desc limit 1`);
-  return r.rows[0]?.denied ?? [];
+  const row = r.rows[0];
+  // Events from before 0037 carry only the strings.
+  return row?.refusals ? row.refusals.map(refusalText) : (row?.denied ?? []);
 }
 
 /**
@@ -196,12 +209,15 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     harness: task.harness,
     defaultModel: (h) => config.harnesses[h].model,
   });
-  // Docs/decisions/0030: the task keeps its pinned prompt, tools and skills, but a run's limits are the current
-  // published ones, and it may not spend more than the work item and the day have left.
+  // Docs/decisions/0030: the task keeps its pinned prompt and skills, but a run's limits are the current published
+  // ones, and it may not spend more than the work item and the day have left. Its tool rules are the current ones
+  // too, so a tool a person allows from the console applies to the next run (docs/decisions/0037).
   const current = await currentRoleVersion(ctx.db, task.roleId);
-  const limits = current ? parseRoleSpec(current.spec).budget : pinned.budget;
+  const currentSpec = current ? parseRoleSpec(current.spec) : null;
+  const limits = currentSpec?.budget ?? pinned.budget;
   const role = {
     ...pinned,
+    tools: currentSpec?.tools ?? pinned.tools,
     budget: {
       ...limits,
       max_cycles: pinned.budget.max_cycles,
@@ -376,6 +392,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       cost_usd: result.usage.costUsd,
       error: result.error,
       permission_denials: result.permissionDenials ?? [],
+      refusals: result.toolRefusals ?? [],
     },
   });
   log.info(
@@ -409,12 +426,15 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
   const role = await getRoleVersion(ctx.db, task.roleId, task.roleVersion);
   const spec = role ? parseRoleSpec(role.spec) : null;
   const readOnly = spec?.output_schema === 'review';
-  // Codex cannot enforce the role's tool denies while it runs; they are checked here (decision 0025).
+  // Codex cannot enforce the role's tool denies while it runs; they are checked here (decision 0025), against the
+  // rules the run had: the current published ones (docs/decisions/0037).
+  const now = await currentRoleVersion(ctx.db, task.roleId);
+  const denyRules = (now ? parseRoleSpec(now.spec) : spec)?.tools.deny ?? [];
   const transcript = run?.transcriptPath && existsSync(run.transcriptPath) ? run.transcriptPath : null;
   const roleRules =
     task.harness === 'codex' && spec
       ? {
-          denies: roleDenies(spec.tools.deny),
+          denies: roleDenies(denyRules),
           commands: transcript ? codexCommands(readFileSync(transcript, 'utf8')) : [],
         }
       : undefined;

@@ -13,6 +13,7 @@ import {
 } from './materialize';
 import { capture, spawnStreaming } from './process';
 import { redactArgv, secretValues } from './redact';
+import { type ToolRefusal, refusalText } from './tool-rules';
 import {
   type HarnessAdapter,
   type HarnessEvent,
@@ -31,8 +32,8 @@ export type LineInfo = {
   final?: { isError: boolean; output: unknown | null; text: string | null; reason?: string };
   /** The account's usage limit was hit; resetsAt (ISO) when the CLI reports it. */
   usageLimit?: { resetsAt: string | null };
-  /** Tool calls the CLI refused (docs/decisions/0023), as `Tool: input`. */
-  permissionDenials?: string[];
+  /** Tool calls the CLI refused (docs/decisions/0023, 0037). */
+  refusals?: ToolRefusal[];
   /**
    * Claude: the session's cost so far, and whether usage.costUsd is this invocation's alone (docs/decisions/0030).
    * When it is not, a resumed turn's cost is this minus what the session had cost before.
@@ -113,7 +114,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       });
     const env = this.childEnv(req, paths);
     const argvLog: string[] = [];
-    const denials: string[] = [];
+    const denials: ToolRefusal[] = [];
     const usage = emptyUsage(this.costSource);
     const deadline = Date.now() + req.timeoutMs;
     let sessionId: string | null = req.resumeSessionId ?? null;
@@ -129,7 +130,8 @@ export abstract class CliAdapter implements HarnessAdapter {
       transcriptPath: paths.transcriptPath,
       argv: argvLog,
       error,
-      permissionDenials: denials,
+      permissionDenials: denials.map(refusalText),
+      toolRefusals: denials,
     });
 
     try {
@@ -227,7 +229,8 @@ export abstract class CliAdapter implements HarnessAdapter {
         transcriptPath: paths.transcriptPath,
         argv: argvLog,
         error: null,
-        permissionDenials: denials,
+        permissionDenials: denials.map(refusalText),
+        toolRefusals: denials,
       };
     } catch (err) {
       if (req.container && (err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -253,7 +256,7 @@ export abstract class CliAdapter implements HarnessAdapter {
     onEvent: (e: HarnessEvent) => void,
     signal: AbortSignal,
     argvLog: string[],
-    denials: string[],
+    denials: ToolRefusal[],
     sessionBefore: number | undefined,
   ) {
     let env = childEnv;
@@ -307,7 +310,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         if (info.final) state.final = info.final;
         if (info.usageLimit)
           state.usageLimit = { resetsAt: info.usageLimit.resetsAt ?? state.usageLimit?.resetsAt ?? null };
-        if (info.permissionDenials) denials.push(...info.permissionDenials);
+        if (info.refusals) denials.push(...info.refusals);
         for (const e of info.events) {
           try {
             onEvent({ ...e, text: stripNul(e.text) });

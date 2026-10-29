@@ -10,7 +10,8 @@ permissions:
   claude: { permission_mode: acceptEdits }
   codex:  { sandbox: workspace-write }
 tools:
-  allow: ["Read", "Bash(./scripts/deploy-preview.sh:*)", "Bash(npm run smoke:*)"]
+  # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
+  allow: ["Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
   deny:  ["Bash(./scripts/deploy-prod.sh:*)", "Bash(git push:*)"]
 skills: ["preview-deploy", "smoke-tests", "release-notes"]
 # Suggested in the console design: preview-env, tracker-readonly. Enable after configuring config/mcp/ (docs/decisions/0003).

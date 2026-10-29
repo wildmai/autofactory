@@ -10,8 +10,9 @@ permissions:
   claude: { permission_mode: plan }
   codex:  { sandbox: read-only }
 tools:
-  allow: ["Read", "Grep", "Bash(git diff:*)"]
-  deny:  ["Edit", "Write", "WebFetch"]
+  # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
+  allow: ["Read", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
+  deny:  ["Edit", "Write", "Bash(git push:*)"]
 skills: ["code-review-rubric", "security-review", "contract-drift"]
 # Suggested in the console design: docs-search, semgrep. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []

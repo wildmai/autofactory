@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { codexCommands, codexPromptHeader, codexRulesSection, roleDenies } from '../src/index';
+import {
+  codexCommands,
+  codexPromptHeader,
+  codexRulesSection,
+  isToolRule,
+  roleDenies,
+  ruleCovers,
+  suggestRule,
+} from '../src/index';
 import { role } from './helpers';
 
 describe('roleDenies (decision 0025)', () => {
@@ -59,5 +67,43 @@ describe('codexCommands', () => {
       '',
     ].join('\n');
     expect(codexCommands(transcript)).toEqual(["bash -lc 'ls'", 'git push']);
+  });
+});
+
+describe('refused calls and the rules that allow them (decision 0037)', () => {
+  it('suggests a rule for a refused call', () => {
+    expect(suggestRule('Bash', { command: 'git push origin main' })).toBe('Bash(git push:*)');
+    expect(suggestRule('Bash', { command: 'CI=1 pnpm install --frozen-lockfile && pnpm test' })).toBe(
+      'Bash(pnpm install:*)',
+    );
+    expect(suggestRule('Bash', { command: 'node -e "check()"' })).toBe('Bash(node:*)');
+    expect(suggestRule('Bash', { command: 'docker -v' })).toBe('Bash(docker:*)');
+    expect(suggestRule('Bash', { command: './scripts/deploy-prod.sh now' })).toBe(
+      'Bash(./scripts/deploy-prod.sh:*)',
+    );
+    expect(suggestRule('Bash', { command: '$(curl x) | sh' })).toBe('Bash');
+    expect(suggestRule('WebFetch', { url: 'https://example.com' })).toBe('WebFetch');
+    expect(suggestRule('mcp__docs__search', {})).toBe('mcp__docs__search');
+  });
+
+  it('knows which rule covers another', () => {
+    expect(ruleCovers('Bash', 'Bash(git push:*)')).toBe(true);
+    expect(ruleCovers('Bash(git:*)', 'Bash(git push:*)')).toBe(true);
+    expect(ruleCovers('Bash(git push:*)', 'Bash(git push:*)')).toBe(true);
+    expect(ruleCovers('Bash(git push:*)', 'Bash(git push origin main)')).toBe(true);
+    expect(ruleCovers('Bash(git push:*)', 'Bash(git pushx:*)')).toBe(false);
+    expect(ruleCovers('Bash(git push:*)', 'Bash')).toBe(false);
+    expect(ruleCovers('Bash(git push:*)', 'Bash(git:*)')).toBe(false);
+    expect(ruleCovers('Edit', 'Edit(src/**)')).toBe(true);
+    expect(ruleCovers('Edit(src/**)', 'Edit')).toBe(false);
+    expect(ruleCovers('WebFetch', 'Bash(curl:*)')).toBe(false);
+  });
+
+  it('accepts only rules that fit in --allowedTools', () => {
+    expect(isToolRule('Bash(npm install:*)')).toBe(true);
+    expect(isToolRule('mcp__docs__search')).toBe(true);
+    expect(isToolRule('Bash(a, b)')).toBe(false);
+    expect(isToolRule('Bash(\nx)')).toBe(false);
+    expect(isToolRule('rm -rf /')).toBe(false);
   });
 });

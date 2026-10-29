@@ -29,5 +29,16 @@ export { spawnStreaming } from './process';
 export { stripNul } from './cli-adapter';
 export { redactArgv } from './redact';
 export { throttleEvents } from './throttle';
-export { type RoleDenies, codexCommands, codexRulesSection, roleDenies } from './tool-rules';
+export {
+  COMMON_TOOLS,
+  type RoleDenies,
+  type ToolRefusal,
+  codexCommands,
+  codexRulesSection,
+  isToolRule,
+  refusalText,
+  roleDenies,
+  ruleCovers,
+  suggestRule,
+} from './tool-rules';
 export * from './types';

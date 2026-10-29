@@ -1,5 +1,6 @@
 import type { SchemaName } from '@factory/contracts';
 import type { ContainerOptions } from './container';
+import type { ToolRefusal } from './tool-rules';
 
 export type HarnessKind = 'claude_code' | 'codex';
 
@@ -69,6 +70,8 @@ export type RunResult = {
   usageLimit?: { resetsAt: string | null };
   /** Tool calls the CLI refused during the run (docs/decisions/0023), as `Tool: input`. */
   permissionDenials?: string[];
+  /** The same calls with the rule that would allow each (docs/decisions/0037). */
+  toolRefusals?: ToolRefusal[];
 };
 
 export type HarnessEvent = {

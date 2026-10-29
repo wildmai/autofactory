@@ -4,6 +4,7 @@ import { ApiError, type Project, useHealth, useProjects } from '../api';
 import { useStream } from '../stream';
 import { SignIn } from './SignIn';
 import { Toaster } from './Toast';
+import { ToolRequests } from './ToolRequests';
 
 type ProjectCtx = { project: Project | undefined; projects: Project[]; setProjectId: (id: string) => void };
 const Ctx = createContext<ProjectCtx>({ project: undefined, projects: [], setProjectId: () => {} });
@@ -126,7 +127,10 @@ export function Layout() {
         ) : list.length === 0 && !SETUP_PATHS.includes(path) ? (
           <p className="muted">Loading…</p>
         ) : (
-          <Outlet />
+          <>
+            <ToolRequests projectId={project?.id} />
+            <Outlet />
+          </>
         )}
       </main>
       <Toaster />

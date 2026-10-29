@@ -317,6 +317,25 @@ export const useMetrics = (projectId: string | undefined) =>
   });
 export const useAttention = () =>
   useQuery({ queryKey: ['attention'], queryFn: () => api<Attention[]>('GET', '/api/attention') });
+/** A tool call a role was refused, waiting for a person to allow or dismiss it (docs/decisions/0037). */
+export type ToolRequest = {
+  role: string;
+  roleName: string;
+  rule: string;
+  tool: string;
+  detail: string;
+  count: number;
+  lastAt: string;
+  itemKey: string | null;
+  taskKey: string | null;
+  blockedBy: string[];
+};
+export const useToolRequests = (projectId: string | undefined) =>
+  useQuery({
+    queryKey: ['tool-requests', projectId],
+    queryFn: () => api<ToolRequest[]>('GET', `/api/tool-requests?project=${projectId}`),
+    enabled: !!projectId,
+  });
 export const useEvents = (projectId: string | undefined, workItem?: string, limit = 20) =>
   useQuery({
     queryKey: ['events', projectId, workItem ?? null, limit],

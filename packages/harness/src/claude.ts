@@ -1,7 +1,7 @@
 import { harnessSchema } from '@factory/contracts';
 import { CliAdapter, type LineInfo, jsonFromText } from './cli-adapter';
 import { type RunPaths, type SecretResolver, materializeClaude } from './materialize';
-import { WRITE_TOOLS, ruleTool } from './tool-rules';
+import { WRITE_TOOLS, ruleTool, suggestRule } from './tool-rules';
 import type { HarnessEvent, RunRequest, Usage } from './types';
 
 /** Supervisor and other control roles are always read-only (section 8.1). */
@@ -259,10 +259,15 @@ export function parseClaudeLine(line: string): LineInfo {
         ? (e.permission_denials as Array<{ tool_name?: string; tool_input?: Record<string, unknown> }>)
         : [];
       if (denied.length)
-        info.permissionDenials = denied.map((d) => {
+        info.refusals = denied.map((d) => {
           const input = d.tool_input ?? {};
-          const what = input.command ?? input.file_path ?? input.path ?? '';
-          return `${d.tool_name ?? 'tool'}${what ? `: ${String(what).replace(/\s+/g, ' ').slice(0, 160)}` : ''}`;
+          const what = input.command ?? input.file_path ?? input.path ?? input.url ?? '';
+          const tool = d.tool_name ?? 'tool';
+          return {
+            tool,
+            detail: String(what).replace(/\s+/g, ' ').slice(0, 160),
+            rule: suggestRule(tool, input),
+          };
         });
       const isError = e.is_error === true || (typeof e.subtype === 'string' && e.subtype !== 'success');
       const text = typeof e.result === 'string' ? e.result : null;

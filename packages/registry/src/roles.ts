@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { SCHEMA_NAMES } from '@factory/contracts';
-import type { McpServerSpec, SkillBundle } from '@factory/harness';
+import { COMMON_TOOLS, type McpServerSpec, type SkillBundle } from '@factory/harness';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
@@ -26,8 +26,12 @@ export const RoleSpecSchema = z.object({
         .prefault({ sandbox: 'workspace-write' }),
     })
     .prefault({}),
+  // Docs/decisions/0037: a role that names no allow list may use the common tools.
   tools: z
-    .object({ allow: z.array(z.string()).default([]), deny: z.array(z.string()).default([]) })
+    .object({
+      allow: z.array(z.string()).default(() => [...COMMON_TOOLS]),
+      deny: z.array(z.string()).default([]),
+    })
     .prefault({}),
   skills: z.array(z.string()).default([]),
   mcp_servers: z.array(z.string()).default([]),

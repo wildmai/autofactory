@@ -18,6 +18,7 @@ import {
   workItems,
 } from '@factory/db';
 import { WAITING_ON_PERSON } from '@factory/engine';
+import { isToolRule } from '@factory/harness';
 import { loadCatalog } from '@factory/jev';
 import { createDraft, parseRoleSpec, publishVersion } from '@factory/registry';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -25,6 +26,7 @@ import { stringify } from 'yaml';
 import { z } from 'zod';
 import { type AppContext, configOf } from '../context';
 import { spendToday } from '../spend';
+import { allowTool, dismissTool, pendingToolRequests } from '../tool-requests';
 
 const TERMINAL = ['done', 'rejected', 'cancelled', 'failed'] as const;
 const HARNESSES = ['claude_code', 'codex'] as const;
@@ -395,6 +397,42 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
       .where(and(eq(events.type, 'role.test_run'), sql`${events.data}->>'role' = ${id}`))
       .orderBy(desc(events.id))
       .limit(10);
+  });
+
+  // Refused tool calls waiting for a person (docs/decisions/0037) ----------------------------------------------
+  app.get('/api/tool-requests', async (req, reply) => {
+    const project = (req.query as { project?: string }).project;
+    if (!project) return bad(reply, 'project is required');
+    return pendingToolRequests(ctx.db, project);
+  });
+
+  const ToolDecision = z.object({ projectId: z.string().uuid(), rule: z.string().refine(isToolRule) });
+
+  app.post('/api/roles/:id/allow-tool', async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const body = ToolDecision.safeParse(req.body);
+    if (!body.success)
+      return bad(reply, 'body must be { projectId, rule } with a rule like Bash(npm install:*)');
+    try {
+      const r = await allowTool(ctx.db, {
+        projectId: body.data.projectId,
+        roleId: id,
+        rule: body.data.rule.trim(),
+      });
+      ctx.notify();
+      return r;
+    } catch (err) {
+      return bad(reply, (err as Error).message, 404);
+    }
+  });
+
+  app.post('/api/roles/:id/dismiss-tool', async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const body = ToolDecision.safeParse(req.body);
+    if (!body.success) return bad(reply, 'body must be { projectId, rule }');
+    await dismissTool(ctx.db, { projectId: body.data.projectId, roleId: id, rule: body.data.rule.trim() });
+    ctx.notify();
+    return { dismissed: true };
   });
 
   app.get('/api/roles/export', async () => {

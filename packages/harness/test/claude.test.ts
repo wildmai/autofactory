@@ -136,7 +136,7 @@ describe('parseClaudeLine against a real 2.1.309 stream', () => {
     .split('\n');
   const infos = lines.map(parseClaudeLine);
 
-  it('reads permission_denials from the result event (0023)', () => {
+  it('reads permission_denials from the result event, with the rule that would allow each (0023, 0037)', () => {
     const info = parseClaudeLine(
       JSON.stringify({
         type: 'result',
@@ -150,8 +150,11 @@ describe('parseClaudeLine against a real 2.1.309 stream', () => {
         ],
       }),
     );
-    expect(info.permissionDenials).toEqual(['Bash: node -e "1" && ls', 'Write: /tmp/x.mjs']);
-    expect(parseClaudeLine(JSON.stringify({ type: 'result', usage: {} })).permissionDenials).toBeUndefined();
+    expect(info.refusals).toEqual([
+      { tool: 'Bash', detail: 'node -e "1" && ls', rule: 'Bash(node:*)' },
+      { tool: 'Write', detail: '/tmp/x.mjs', rule: 'Write' },
+    ]);
+    expect(parseClaudeLine(JSON.stringify({ type: 'result', usage: {} })).refusals).toBeUndefined();
   });
 
   it('takes the session id from the first event', () => {

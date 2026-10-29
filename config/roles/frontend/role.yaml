@@ -10,8 +10,9 @@ permissions:
   claude: { permission_mode: acceptEdits }
   codex:  { sandbox: workspace-write }
 tools:
-  allow: ["Read", "Edit(src/ui/**)", "Write(src/ui/**)", "Bash(pnpm test:*)", "Bash(pnpm lint:a11y:*)"]
-  deny:  ["WebFetch", "Bash(curl:*)", "Edit(server/**)"]
+  # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
+  allow: ["Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
+  deny:  ["Edit(server/**)", "Bash(git push:*)"]
 skills: ["react-components", "design-tokens", "a11y-checks"]
 # Suggested in the console design: docs-search, browser-preview. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []

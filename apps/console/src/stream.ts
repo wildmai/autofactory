@@ -44,6 +44,7 @@ function apply(e: FactoryEvent): void {
     return;
   }
   if (e.type === 'binding.verified') inv(['projects']);
+  if (e.type === 'run.finished') inv(['tool-requests', e.projectId]);
   inv(['work-items', e.projectId]);
   inv(['metrics', e.projectId]);
   inv(['events']);

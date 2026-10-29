@@ -431,3 +431,14 @@ with read-only `gh` commands, agents get the operator's `gh` login and the host 
 Decision 0036: an issue is a duplicate only of open work, `/factory replan` or `/factory type` from someone with
 write access plans a rejected item, the poll reads new comments on rejected items, and `/factory replan:` (with a
 colon) is read as `replan`.
+
+## Common tools and refused-tool prompts (0037)
+
+- Every role may use the common Claude Code tools (`Read, Grep, Glob, Edit, Write, NotebookEdit, Bash, WebFetch,
+  WebSearch, Task, Skill`) unless its owner takes one out of allow and puts it in deny. The seed roles list them
+  and keep only the denies that define the role (`git push` everywhere, `Edit(src/**)` for analyst, architect and
+  tester, and the like). Control runs still never write.
+- A tool call Claude Code refuses is stored with the rule that would allow it. The console shows the selected
+  project's refusals on every screen, with an editable rule and Allow / Dismiss. Allow publishes a new role
+  version (keeping an open draft newest), and a task's tool rules are now the role's current ones, so the next
+  run has the rule.

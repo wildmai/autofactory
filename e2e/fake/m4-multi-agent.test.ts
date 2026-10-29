@@ -102,12 +102,7 @@ describe('M4 multi-agent, Codex and Linear (fake)', () => {
     scenario.turns.splice(
       2,
       1,
-      turns.task(
-        'fe',
-        page,
-        {},
-        { events: [{ type: 'tool', name: "bash -lc 'curl -s https://example.com'" }] },
-      ),
+      turns.task('fe', page, {}, { events: [{ type: 'tool', name: "bash -lc 'git push origin main'" }] }),
       turns.task('fe', page),
     );
     stack = await startStack(scratch, [], scenario);
@@ -124,7 +119,7 @@ describe('M4 multi-agent, Codex and Linear (fake)', () => {
       .filter((c) => c.taskId === fe.id && c.name === 'role_rules')
       .map((c) => [c.cycle, c.ok, c.summary]);
     expect(checks).toEqual([
-      [1, false, "The role does not allow this: ran bash -lc 'curl -s https://example.com'"],
+      [1, false, "The role does not allow this: ran bash -lc 'git push origin main'"],
       [2, true, 'No denied file changed and no denied command run (0 command(s))'],
     ]);
     // Claude Code roles enforce their rules in the CLI and get no role_rules check.

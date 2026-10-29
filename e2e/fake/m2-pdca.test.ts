@@ -281,6 +281,98 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     expect(d.tasks.find((t) => t.key === 'be')).toMatchObject({ state: 'accepted', cycle: 2 });
   });
 
+  it('asks the console about refused tool calls; Allow publishes the rule for the role (0037)', async () => {
+    const { projectId, bindingId } = await start([], {
+      turns: [
+        turns.plan(featurePlan()),
+        turns.task(
+          'be',
+          greetFiles,
+          {},
+          {
+            permission_denials: [
+              { tool_name: 'Bash', tool_input: { command: 'git push origin HEAD' } },
+              { tool_name: 'Bash', tool_input: { command: 'git push --force' } },
+              { tool_name: 'mcp__docs__search', tool_input: { q: 'greet' } },
+            ],
+          },
+        ),
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    });
+    const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
+    type Req = { role: string; rule: string; count: number; taskKey: string; blockedBy: string[] };
+    const pending = async () =>
+      (await app!.request('GET', `/api/tool-requests?project=${projectId}`)).json as Req[];
+    expect(
+      (await pending()).map((r) => ({ ...r, lastAt: undefined, detail: undefined, roleName: undefined })),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: 'backend',
+          rule: 'Bash(git push:*)',
+          tool: 'Bash',
+          count: 2,
+          itemKey: issue.externalKey,
+          taskKey: 'be',
+          blockedBy: ['Bash(git push:*)'],
+        }),
+        expect.objectContaining({ role: 'backend', rule: 'mcp__docs__search', count: 1, blockedBy: [] }),
+      ]),
+    );
+
+    // A draft someone is editing stays the newest version, with the rule too.
+    type Role = {
+      id: string;
+      currentVersion: number;
+      current: { spec: { tools: { allow: string[]; deny: string[] } }; prompt: string };
+    };
+    const backend = async () =>
+      ((await app!.request('GET', '/api/roles')).json as Role[]).find((r) => r.id === 'backend')!;
+    const before = await backend();
+    await app!.request('POST', '/api/roles/backend/versions', {
+      spec: before.current.spec,
+      prompt: 'draft prompt',
+      note: 'my draft',
+    });
+    const allowed = await app!.request('POST', '/api/roles/backend/allow-tool', {
+      projectId,
+      rule: 'Bash(git push:*)',
+    });
+    expect(allowed.json).toEqual({ version: before.currentVersion + 1, removedDeny: ['Bash(git push:*)'] });
+    const after = await backend();
+    expect(after.currentVersion).toBe(before.currentVersion + 1);
+    expect(after.current.spec.tools.deny).not.toContain('Bash(git push:*)');
+    expect(after.current.prompt).toBe(before.current.prompt);
+    const versions = (await app!.request('GET', '/api/roles/backend/versions')).json as Array<{
+      version: number;
+      published: boolean;
+      prompt: string;
+      spec: { tools: { deny: string[] } };
+    }>;
+    expect(versions[0]).toMatchObject({
+      version: before.currentVersion + 2,
+      published: false,
+      prompt: 'draft prompt',
+    });
+    expect(versions[0]!.spec.tools.deny).not.toContain('Bash(git push:*)');
+
+    expect(
+      (
+        await app!.request('POST', '/api/roles/backend/dismiss-tool', {
+          projectId,
+          rule: 'mcp__docs__search',
+        })
+      ).json,
+    ).toEqual({ dismissed: true });
+    expect(await pending()).toEqual([]);
+    expect(
+      (await app!.request('POST', '/api/roles/backend/allow-tool', { projectId, rule: 'a, b' })).status,
+    ).toBe(400);
+  });
+
   it('escalates when the recovery has a question only the author can answer (0022)', async () => {
     const { projectId, bindingId } = await start([], {
       turns: [

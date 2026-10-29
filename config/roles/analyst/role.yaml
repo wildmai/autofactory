@@ -10,8 +10,9 @@ permissions:
   claude: { permission_mode: acceptEdits }
   codex:  { sandbox: workspace-write }
 tools:
-  allow: ["Read", "Grep", "Write(docs/specs/**)"]
-  deny:  ["Bash", "Edit(src/**)"]
+  # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
+  allow: ["Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
+  deny:  ["Edit(src/**)", "Bash(git push:*)"]
 skills: ["spec-writing", "acceptance-criteria", "clarifying-questions"]
 # Suggested in the console design: tracker-readonly, docs-search. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []

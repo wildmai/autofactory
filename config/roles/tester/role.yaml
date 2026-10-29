@@ -10,7 +10,8 @@ permissions:
   claude: { permission_mode: acceptEdits }
   codex:  { sandbox: workspace-write }
 tools:
-  allow: ["Read", "Write(tests/**)", "Bash(npm test:*)", "Bash(npx playwright:*)"]
+  # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
+  allow: ["Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
   deny:  ["Edit(src/**)", "Bash(git push:*)"]
 skills: ["test-evidence", "e2e-playwright", "flaky-triage"]
 # Suggested in the console design: browser-preview, postgres-readonly. Enable after configuring config/mcp/ (docs/decisions/0003).

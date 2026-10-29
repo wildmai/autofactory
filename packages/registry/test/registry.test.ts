@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Database } from '@factory/db';
 import { resetTestDb } from '@factory/db/testing';
+import { COMMON_TOOLS } from '@factory/harness';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   createDraft,
@@ -12,6 +13,7 @@ import {
   loadRoles,
   loadSkills,
   parseFactoryConfig,
+  parseRoleSpec,
   publishVersion,
   resolveRole,
   seedRoles,
@@ -75,6 +77,23 @@ describe('seed content', () => {
       'supervisor',
       'tester',
     ]);
+  });
+
+  it('lets every role use the common tools; a role that writes nothing lists no write tool (0037)', () => {
+    for (const { spec } of roles) {
+      const writes = !spec.tools.deny.includes('Edit');
+      expect(spec.tools.allow, spec.id).toEqual(
+        writes
+          ? [...COMMON_TOOLS]
+          : COMMON_TOOLS.filter((t) => !['Edit', 'Write', 'NotebookEdit'].includes(t)),
+      );
+      expect(spec.tools.deny, spec.id).toContain('Bash(git push:*)');
+    }
+    const bare = parseRoleSpec({
+      ...roles[0]!.spec,
+      tools: undefined,
+    });
+    expect(bare.tools).toEqual({ allow: COMMON_TOOLS, deny: [] });
   });
 
   it('resolves every role against the skill and MCP libraries', () => {

@@ -10,26 +10,10 @@ permissions:
   claude: { permission_mode: plan }
   codex:  { sandbox: read-only }
 tools:
-  # Read-only GitHub CLI commands with the operator's gh login (docs/decisions/0035). Not `gh api`: one flag makes
-  # it a write. Write tools are always denied for control roles, whatever this list says.
-  allow:
-    - Read
-    - Grep
-    - Glob
-    - Bash(gh repo view:*)
-    - Bash(gh repo list:*)
-    - Bash(gh search:*)
-    - Bash(gh issue view:*)
-    - Bash(gh issue list:*)
-    - Bash(gh pr view:*)
-    - Bash(gh pr list:*)
-    - Bash(gh pr diff:*)
-    - Bash(gh pr checks:*)
-    - Bash(gh release view:*)
-    - Bash(gh release list:*)
-    - Bash(gh run view:*)
-    - Bash(gh run list:*)
-  deny:  ["Edit", "Write"]
+  # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
+  # A control role: write tools are always denied, whatever this list says (docs/decisions/0035).
+  allow: ["Read", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
+  deny:  ["Edit", "Write", "Bash(git push:*)"]
 skills: ["task-decomposition", "pdca-briefing", "api-contract-first"]
 # Suggested in the console design: tracker-readonly, docs-search. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []

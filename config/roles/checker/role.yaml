@@ -10,8 +10,9 @@ permissions:
   claude: { permission_mode: acceptEdits }
   codex:  { sandbox: workspace-write }
 tools:
-  # It may run the project's runtime and check commands (added per run, docs/decisions/0014 and 0023).
-  allow: ["Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)"]
+  # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
+  # It also gets the project's check commands (docs/decisions/0014 and 0023). It reports; it does not change code.
+  allow: ["Read", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
   deny:  ["Edit", "Write", "Bash(git push:*)", "Bash(git commit:*)"]
 skills: ["test-evidence", "smoke-tests"]
 mcp_servers: []

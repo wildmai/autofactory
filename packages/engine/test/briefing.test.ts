@@ -57,6 +57,46 @@ describe('compileWorkerPrompt (section 8.3)', () => {
     expect([...idx].sort((a, b) => a - b)).toEqual(idx);
   });
 
+  it('names the files to start from, the steps and the project (0040)', () => {
+    const p = compileWorkerPrompt({
+      ...base,
+      dependencies: [
+        { key: 'spec', title: 'Spec', summary: 's', files: ['docs/specs/gh-142.md'] },
+        {
+          key: 'api',
+          title: 'Contract',
+          summary: 's',
+          files: ['docs/contracts/export.md', 'docs/specs/gh-142.md'],
+        },
+      ],
+      project: { entries: ['README.md', 'src/app.js', 'tests/app.test.js'], readme: '# Shop\nA small shop.' },
+    });
+    const start = p.slice(p.indexOf('## Start here'), p.indexOf('## How to work'));
+    expect(start).toContain('- docs/specs/gh-142.md\n- docs/contracts/export.md');
+    expect(start.match(/gh-142\.md/g)).toHaveLength(1);
+    expect(p).toContain('2. Make the smallest change that meets every acceptance criterion');
+    const order = [
+      '## Paths',
+      '## Start here',
+      '## How to work',
+      '## Work this task builds on',
+      '## The project',
+      '- src/app.js',
+      'A small shop.',
+      '## The issue',
+    ];
+    const idx = order.map((x) => p.indexOf(x));
+    expect(idx.every((v) => v >= 0)).toBe(true);
+    expect([...idx].sort((a, b) => a - b)).toEqual(idx);
+  });
+
+  it('gives a read-only task the review steps, with one line per criterion (0040)', () => {
+    const p = compileWorkerPrompt({ ...base, task: { ...base.task, allowedPaths: [] } });
+    expect(p).toContain('give one line per criterion');
+    expect(p).not.toContain('## Start here');
+    expect(p).not.toContain('## The project');
+  });
+
   it('omits the rework section on the first cycle', () => {
     expect(compileWorkerPrompt(base)).not.toContain('## Rework');
   });

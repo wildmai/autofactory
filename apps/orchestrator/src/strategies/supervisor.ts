@@ -18,6 +18,7 @@ import type { AppContext, PlanOutcome, ProjectRow, Supervisor, TriageResult } fr
 import { configOf, playbookFor, roleUnavailable } from '../context';
 import { candidatesSection, duplicateCandidates } from '../duplicates';
 import { latestRun } from '../effects';
+import { projectMap } from '../project-map';
 import { runRole } from './role-run';
 
 export async function issueSection(
@@ -53,13 +54,12 @@ async function repoMap(ctx: AppContext, project: ProjectRow): Promise<string> {
   try {
     const ws = await ctx.workspace(project);
     await ws.ensureRepo();
-    const files = execFileSync('git', ['ls-files'], { cwd: ws.repoDir, maxBuffer: 50_000_000 })
-      .toString()
-      .split('\n')
-      .filter(Boolean);
-    const top = [...new Set(files.map((f) => f.split('/').slice(0, 2).join('/')))].slice(0, 300);
-    const readme = ['README.md', 'readme.md'].map((f) => join(ws.repoDir, f)).find(existsSync);
-    return `## Repository map (top two levels of git ls-files)\n\n${top.map((t) => `- ${t}`).join('\n')}\n\n### README (head)\n\n${readme ? readFileSync(readme, 'utf8').slice(0, 3000) : '(none)'}`;
+    const map = projectMap(ws.repoDir);
+    if (!map) throw new Error('git ls-files failed');
+    return `## Repository map (top two levels of git ls-files)\n\n${map.entries
+      .slice(0, 300)
+      .map((t) => `- ${t}`)
+      .join('\n')}\n\n### README (head)\n\n${map.readme ?? '(none)'}`;
   } catch (err) {
     return `## Repository map\n\n(unavailable: ${(err as Error).message})`;
   }
@@ -103,6 +103,16 @@ const ESCALATE_RULE =
   'Escalate only when the issue lacks information that only its author can give, and put that one question in question_for_human. Do not escalate to pick between ways to continue, for a tool or permission the agent lacked, or for evidence it could not attach: choose the action yourself.';
 const DECIDE_RULES = `## Rules\n\nPick accept, rework, replan, retry or escalate. Never accept when a required check failed. Give rework instructions when you choose rework. ${ESCALATE_RULE}`;
 const RECOVER_RULES = `## Rules\n\nThe factory would escalate this task (the reason is in the facts). Finish the work without a person instead:\n- accept: the run succeeded, every required check passed, and the work is good enough; evidence that is missing can be proven by a later task.\n- rework: give the agent exact instructions. Answer its open questions yourself with best practice and the issue text, and say how to get around what blocked it.\n- retry: the failure looks transient.\n- replan: the task cannot succeed as planned (wrong role, a tool the role does not have, a wrong split). Say in the reason what the new plan must change.\n${ESCALATE_RULE}`;
+
+/**
+ * Docs/decisions/0040: a task's goal is the agent's whole assignment. Written for an agent new to the repository,
+ * it saves the turns a smaller model spends finding its way, and fewer tasks save a run, a judgment and a merge each.
+ */
+export const GOAL_RULES = [
+  'Write each goal for an agent that has never seen this repository, in four parts: the files to read first (the spec, the code it changes), the files to create or change, what to do in them, and what done looks like. Name files by path; do not say "the spec" or "the page" without one.',
+  "Use as few tasks as the issue needs: the roles the playbook requires, and one task per area that changes. Do not split one area's change into several tasks, and add an architect or a separate spec only when the playbook or the issue calls for one.",
+  'Acceptance criteria are checks on the result (a test passes, a file has this), each one sentence. Restate the spec criteria a task must meet rather than pointing at them by number alone.',
+].join('\n');
 
 export const TRIAGE_KINDS = [
   'feature',
@@ -216,7 +226,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     sections.push(await issueSection(ctx, project, item));
     sections.push({
       name: 'output',
-      full: `## Output\n\nReturn ${mode === 'replan' ? 'the next version of the plan' : 'a plan'} matching the provided schema: tasks a single role can finish in one cycle, with keys, roles, dependencies, allowed paths, acceptance criteria and estimates in minutes.${mode === 'replan' ? ' An accepted task listed again with the same key and role is kept as accepted and does not run again; give work that must be redone a new key.' : ''}`,
+      full: `## Output\n\nReturn ${mode === 'replan' ? 'the next version of the plan' : 'a plan'} matching the provided schema: tasks a single role can finish in one cycle, with keys, roles, dependencies, allowed paths, acceptance criteria and estimates in minutes.\n\n${GOAL_RULES}${mode === 'replan' ? ' An accepted task listed again with the same key and role is kept as accepted and does not run again; give work that must be redone a new key.' : ''}`,
     });
     const r = await runRole(ctx, {
       project,

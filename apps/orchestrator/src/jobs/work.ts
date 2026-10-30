@@ -59,6 +59,7 @@ import {
   storeRunLog,
 } from '../context';
 import { latestRun } from '../effects';
+import { projectMap } from '../project-map';
 import { refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
 import {
   findingsFor,
@@ -244,6 +245,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       key: d.key,
       title: d.title,
       summary: String((r?.output as { summary?: string } | null)?.summary ?? '(no report)'),
+      files: (r?.output as { files_changed?: string[] } | null)?.files_changed ?? [],
     });
   }
   const plan = (
@@ -272,6 +274,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     forbiddenPaths: config.policies.forbidden_paths,
     checks: projectChecks,
     dependencies,
+    project: projectMap(path),
     rework: await reworkFeedback(ctx, task, item),
     issue: {
       key: item.externalKey,

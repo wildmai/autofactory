@@ -469,3 +469,10 @@ agent was refused shows in the console with Allow / Dismiss; Allow publishes the
 Decisions 0038 and 0039: a refused call the role already allows is shown as coming from outside the factory, with
 Claude Code's matching settings rules; a review is judged on its verdict, findings and summary; F2 replans only on
 what a read-only task found; a free-text triage kind maps to a work kind.
+
+## Briefings for smaller models (0040)
+
+- Worker briefings list the files the task's dependencies changed ("Start here"), four numbered working steps
+  (review steps for read-only tasks), and the repository map with the README's start. The supervisor writes goals
+  for a newcomer (files by path, what done looks like) with as few tasks as the playbook needs. The seed role prompts
+  no longer assume API contracts or an accessibility lint.

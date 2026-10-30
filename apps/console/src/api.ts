@@ -329,6 +329,10 @@ export type ToolRequest = {
   itemKey: string | null;
   taskKey: string | null;
   blockedBy: string[];
+  /** The role already allows the rule: the refusal came from outside the factory (docs/decisions/0038). */
+  allowedByRole: boolean;
+  /** Deny and ask rules in Claude Code's own settings files on the factory's computer that match the call. */
+  elsewhere: Array<{ file: string; kind: 'deny' | 'ask'; rule: string }>;
 };
 export const useToolRequests = (projectId: string | undefined) =>
   useQuery({

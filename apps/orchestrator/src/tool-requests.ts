@@ -1,7 +1,7 @@
 // Docs/decisions/0037: tool calls a role was refused wait in the console until a person allows the rule that would
 // have let them through (a new published role version) or dismisses them. The next run of the role has the rule.
 import { type Db, and, appendEvent, desc, eq, roleVersions, roles, sql } from '@factory/db';
-import { ruleCovers } from '@factory/harness';
+import { type SettingsRule, ruleCovers, ruleTool } from '@factory/harness';
 import {
   type RoleSpec,
   createDraft,
@@ -23,13 +23,36 @@ export type ToolRequest = {
   taskKey: string | null;
   /** Deny rules of the role's current version that allowing the rule removes. */
   blockedBy: string[];
+  /**
+   * Docs/decisions/0038: the role already allows the rule, so the refusal came from outside the factory's rules and
+   * Allow would change nothing.
+   */
+  allowedByRole: boolean;
+  /** Deny and ask rules in Claude Code's own settings files on this host that match the refused call. */
+  elsewhere: SettingsRule[];
 };
+
+/** Settings rules about the same calls as `rule`. Read rules also govern Glob and Grep. */
+function related(settings: SettingsRule[], rule: string): SettingsRule[] {
+  const tool = ruleTool(rule);
+  return settings.filter((s) => {
+    if (ruleCovers(s.rule, rule) || ruleCovers(rule, s.rule)) return true;
+    return (tool === 'Glob' || tool === 'Grep') && ruleTool(s.rule) === 'Read';
+  });
+}
 
 /** How far back refusals are offered: older ones belong to runs nobody is waiting on. */
 const WINDOW_DAYS = 14;
 
-/** Refusals in this project's runs that came after the last decision on their role and rule. */
-export async function pendingToolRequests(db: Db, projectId: string): Promise<ToolRequest[]> {
+/**
+ * Refusals in this project's runs that came after the last decision on their role and rule, with the deny and ask
+ * rules of Claude Code's settings files (`claudeSettingsRules`) that match each.
+ */
+export async function pendingToolRequests(
+  db: Db,
+  projectId: string,
+  settings: SettingsRule[] = [],
+): Promise<ToolRequest[]> {
   const res = await db.execute<{
     role: string;
     rule: string;
@@ -86,6 +109,8 @@ export async function pendingToolRequests(db: Db, projectId: string): Promise<To
       itemKey: r.item_key,
       taskKey: r.task_key,
       blockedBy: spec.tools.deny.filter((d) => ruleCovers(d, r.rule)),
+      allowedByRole: !withRule(spec.tools, r.rule).changed,
+      elsewhere: related(settings, r.rule),
     });
   }
   return out;

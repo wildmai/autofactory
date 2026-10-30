@@ -39,6 +39,7 @@ export {
   refusalText,
   roleDenies,
   ruleCovers,
+  ruleTool,
   suggestRule,
 } from './tool-rules';
 export * from './types';

@@ -447,3 +447,11 @@ colon) is read as `replan`.
 
 Decision 0037: every role may use the common Claude Code tools unless its owner removes one, and a tool call an
 agent was refused shows in the console with Allow / Dismiss; Allow publishes the rule for the role's next run.
+
+## Live check of autofactory 0.2.6 (wildcode, Windows)
+
+- Runs kept being refused Glob and WebFetch after the operator allowed them. The roles already allowed both, so
+  the console's Allow changed nothing. The calls were not refused on Linux with the same flags and settings (plan
+  and acceptEdits, background sub-agents, `~` paths). The console now says when a role already allows a refused
+  rule and lists matching deny and ask rules in Claude Code's own settings files (operator, managed, repository)
+  (0038). The Windows cause is still open.

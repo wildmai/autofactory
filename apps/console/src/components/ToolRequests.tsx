@@ -31,32 +31,62 @@ function Request({ r, projectId }: { r: ToolRequest; projectId: string }) {
         {where && <span className="muted"> in {where}</span>}
         {r.count > 1 && <span className="muted"> ({r.count} times)</span>}
       </div>
-      <div className="row" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
-        <label className="field" style={{ flexBasis: 280, flexGrow: 1 }}>
-          Rule to allow
-          <input
-            className="input mono"
-            value={rule}
-            onChange={(e) => setRule(e.target.value)}
-            aria-label={`Rule to allow for ${r.roleName}`}
-          />
-        </label>
-        <button
-          type="button"
-          className="btn primary"
-          disabled={busy || !rule.trim()}
-          onClick={() => void decide('allow')}
-        >
-          Allow for {r.roleName}
-        </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => void decide('dismiss')}>
-          Dismiss
-        </button>
-      </div>
+      {r.allowedByRole ? (
+        <div className="row" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <div className="s13" style={{ flexBasis: 280, flexGrow: 1 }}>
+            The role already allows <span className="mono">{r.rule}</span>, so Allow would change nothing:
+            Claude Code refused the call for a reason outside the factory&apos;s rules.{' '}
+            {r.elsewhere.length === 0 &&
+              'No Claude Code settings file on this computer denies it. Look at the call in the run log: a path outside the run’s folders, or one written with ~ on Windows, is refused in unattended runs.'}
+          </div>
+          <button type="button" className="btn" disabled={busy} onClick={() => void decide('dismiss')}>
+            Dismiss
+          </button>
+        </div>
+      ) : (
+        <div className="row" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <label className="field" style={{ flexBasis: 280, flexGrow: 1 }}>
+            Rule to allow
+            <input
+              className="input mono"
+              value={rule}
+              onChange={(e) => setRule(e.target.value)}
+              aria-label={`Rule to allow for ${r.roleName}`}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={busy || !rule.trim()}
+            onClick={() => void decide('allow')}
+          >
+            Allow for {r.roleName}
+          </button>
+          <button type="button" className="btn" disabled={busy} onClick={() => void decide('dismiss')}>
+            Dismiss
+          </button>
+        </div>
+      )}
       {r.blockedBy.length > 0 && (
         <div className="s13 muted">
           The role denies this with <span className="mono">{r.blockedBy.join(', ')}</span>; allowing removes
           that rule.
+        </div>
+      )}
+      {r.elsewhere.length > 0 && (
+        <div className="s13">
+          Claude Code&apos;s own settings on this computer refuse it too, whatever the role allows; change
+          them there:
+          <ul style={{ margin: '4px 0 0 18px' }}>
+            {r.elsewhere.map((e) => (
+              <li key={`${e.file} ${e.kind} ${e.rule}`}>
+                <span className="mono">
+                  {e.kind} {e.rule}
+                </span>{' '}
+                in <span className="mono">{e.file}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </div>

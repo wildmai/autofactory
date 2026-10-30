@@ -17,6 +17,52 @@ export function operatorClaudeDir(env: Env = process.env): string {
   return env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
 }
 
+/**
+ * The Claude Code settings files a run reads besides the factory's own (docs/decisions/0038): the operator's,
+ * the managed (admin) ones, and the repository's. Their deny rules, and their ask rules in a `-p` run, refuse a
+ * tool call whatever the role allows.
+ */
+export function claudeSettingsFiles(
+  repoDir: string | null,
+  platform: NodeJS.Platform = process.platform,
+  env: Env = process.env,
+): string[] {
+  const managed =
+    platform === 'win32'
+      ? [
+          join(env.ProgramData ?? 'C:\\ProgramData', 'ClaudeCode', 'managed-settings.json'),
+          join(env.ProgramFiles ?? 'C:\\Program Files', 'ClaudeCode', 'managed-settings.json'),
+        ]
+      : platform === 'darwin'
+        ? ['/Library/Application Support/ClaudeCode/managed-settings.json']
+        : ['/etc/claude-code/managed-settings.json'];
+  const repo = repoDir
+    ? [join(repoDir, '.claude', 'settings.json'), join(repoDir, '.claude', 'settings.local.json')]
+    : [];
+  return [join(operatorClaudeDir(env), 'settings.json'), ...managed, ...repo];
+}
+
+export type SettingsRule = { file: string; kind: 'deny' | 'ask'; rule: string };
+
+/** The deny and ask rules in those files. A missing or unreadable file has none. */
+export function claudeSettingsRules(files: string[]): SettingsRule[] {
+  const out: SettingsRule[] = [];
+  for (const file of files) {
+    let perms: { deny?: unknown; ask?: unknown } | undefined;
+    try {
+      perms = (JSON.parse(readFileSync(file, 'utf8')) as { permissions?: typeof perms }).permissions;
+    } catch {
+      continue;
+    }
+    for (const kind of ['deny', 'ask'] as const) {
+      const rules = perms?.[kind];
+      if (Array.isArray(rules))
+        for (const rule of rules) if (typeof rule === 'string') out.push({ file, kind, rule });
+    }
+  }
+  return out;
+}
+
 /** Claude Code keeps account and onboarding state in ~/.claude.json, or inside CLAUDE_CONFIG_DIR when set. */
 export function operatorClaudeJson(env: Env = process.env): string {
   return env.CLAUDE_CONFIG_DIR

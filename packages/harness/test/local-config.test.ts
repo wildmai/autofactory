@@ -8,6 +8,8 @@ import {
   CodexAdapter,
   type RunPaths,
   type RunRequest,
+  claudeSettingsFiles,
+  claudeSettingsRules,
   cleanupRunSecrets,
   codexEnvKeys,
   materializeClaude,
@@ -246,5 +248,32 @@ describe('passthroughEnv on Windows (docs/decisions/0032)', () => {
 
   it('keeps names case-sensitive elsewhere', () => {
     expect(passthroughEnv({ Path: '/bin', PATH: '/usr/bin' }, [], 'linux')).toEqual({ PATH: '/usr/bin' });
+  });
+});
+
+describe('Claude Code settings outside the factory (decision 0038)', () => {
+  it('names the operator, managed and repository settings files', () => {
+    expect(claudeSettingsFiles('/w/repo', 'linux', { CLAUDE_CONFIG_DIR: '/c' })).toEqual([
+      join('/c', 'settings.json'),
+      '/etc/claude-code/managed-settings.json',
+      join('/w/repo', '.claude', 'settings.json'),
+      join('/w/repo', '.claude', 'settings.local.json'),
+    ]);
+    const win = claudeSettingsFiles(null, 'win32', { CLAUDE_CONFIG_DIR: '/c', ProgramData: 'D:/PD' });
+    expect(win).toContain(join('D:/PD', 'ClaudeCode', 'managed-settings.json'));
+    expect(win).toHaveLength(3);
+  });
+
+  it('reads their deny and ask rules and skips files it cannot read', () => {
+    const dir = tmp('claude-settings-');
+    writeFileSync(
+      join(dir, 'a.json'),
+      JSON.stringify({ permissions: { allow: ['Read'], deny: ['Glob', 7], ask: ['WebFetch'] } }),
+    );
+    writeFileSync(join(dir, 'b.json'), '{ not json');
+    expect(claudeSettingsRules([join(dir, 'a.json'), join(dir, 'b.json'), join(dir, 'none.json')])).toEqual([
+      { file: join(dir, 'a.json'), kind: 'deny', rule: 'Glob' },
+      { file: join(dir, 'a.json'), kind: 'ask', rule: 'WebFetch' },
+    ]);
   });
 });

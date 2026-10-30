@@ -294,6 +294,7 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
               { tool_name: 'Bash', tool_input: { command: 'git push origin HEAD' } },
               { tool_name: 'Bash', tool_input: { command: 'git push --force' } },
               { tool_name: 'mcp__docs__search', tool_input: { q: 'greet' } },
+              { tool_name: 'Glob', tool_input: { pattern: '~\\.factory\\runs\\**' } },
             ],
           },
         ),
@@ -319,7 +320,15 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
           taskKey: 'be',
           blockedBy: ['Bash(git push:*)'],
         }),
-        expect.objectContaining({ role: 'backend', rule: 'mcp__docs__search', count: 1, blockedBy: [] }),
+        expect.objectContaining({
+          role: 'backend',
+          rule: 'mcp__docs__search',
+          count: 1,
+          blockedBy: [],
+          allowedByRole: false,
+        }),
+        // The role allows Glob: the refusal came from outside the factory's rules, and Allow would change nothing.
+        expect.objectContaining({ role: 'backend', rule: 'Glob', blockedBy: [], allowedByRole: true }),
       ]),
     );
 
@@ -367,6 +376,7 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
         })
       ).json,
     ).toEqual({ dismissed: true });
+    await app!.request('POST', '/api/roles/backend/dismiss-tool', { projectId, rule: 'Glob' });
     expect(await pending()).toEqual([]);
     expect(
       (await app!.request('POST', '/api/roles/backend/allow-tool', { projectId, rule: 'a, b' })).status,

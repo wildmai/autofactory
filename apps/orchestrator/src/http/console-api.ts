@@ -18,7 +18,7 @@ import {
   workItems,
 } from '@factory/db';
 import { WAITING_ON_PERSON } from '@factory/engine';
-import { isToolRule } from '@factory/harness';
+import { claudeSettingsFiles, claudeSettingsRules, isToolRule } from '@factory/harness';
 import { loadCatalog } from '@factory/jev';
 import { createDraft, parseRoleSpec, publishVersion } from '@factory/registry';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -401,9 +401,12 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
 
   // Refused tool calls waiting for a person (docs/decisions/0037) ----------------------------------------------
   app.get('/api/tool-requests', async (req, reply) => {
-    const project = (req.query as { project?: string }).project;
-    if (!project) return bad(reply, 'project is required');
-    return pendingToolRequests(ctx.db, project);
+    const id = (req.query as { project?: string }).project;
+    if (!id) return bad(reply, 'project is required');
+    const [project] = await ctx.db.select().from(projects).where(eq(projects.id, id));
+    if (!project) return bad(reply, 'no such project', 404);
+    const repoDir = (await ctx.workspace(project)).repoDir;
+    return pendingToolRequests(ctx.db, id, claudeSettingsRules(claudeSettingsFiles(repoDir)));
   });
 
   const ToolDecision = z.object({ projectId: z.string().uuid(), rule: z.string().refine(isToolRule) });

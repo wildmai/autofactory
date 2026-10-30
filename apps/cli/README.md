@@ -57,6 +57,7 @@ uses another file. Use `FACTORY_LINEAR_TOKEN` for Linear.
 | `factory doctor` | Check git, gh, claude, codex, docker and the database |
 | `factory logs [-f] [--level warn] [--json]` | Print or follow the log file |
 | `factory token` | Print the admin token and sign-in link |
+| `factory uninstall [--yes] [--keep-data]` | Remove the service, stop the built-in Postgres and delete `~/.factory` |
 | `factory help` | All options |
 
 Useful `start` options: `--port`, `--host`, `--config`, `--database-url`, `--log-level`,
@@ -90,6 +91,18 @@ current folder or a `DATABASE_URL` meant for another app.
 change the key.
 
 The built-in Postgres does not run as root. As root, set `FACTORY_DATABASE_URL` to a PostgreSQL 16 database.
+
+## Uninstall
+
+```sh
+factory uninstall              # lists what goes and asks first
+npm uninstall -g autofactory
+```
+
+This deletes `~/.factory`: settings and secrets, the built-in database, workspaces with any unpushed work, and logs.
+Stop a factory running in a terminal first. `--keep-data` keeps the folder, and `--yes` skips the question. An external
+database, webhooks on GitHub or Linear, and your `claude` and `codex` logins are left alone. The tokens in an external
+database cannot be read without `FACTORY_SECRET_KEY`, so back that key up if you plan to use the database again.
 
 ## License
 

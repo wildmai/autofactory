@@ -192,7 +192,7 @@ export async function runStart(o: StartOptions): Promise<void> {
   process.on('SIGTERM', () => void stop('SIGTERM'));
 }
 
-function splitBind(bind: string | undefined): { host: string; port: number } | null {
+export function splitBind(bind: string | undefined): { host: string; port: number } | null {
   if (!bind) return null;
   const i = bind.lastIndexOf(':');
   return i < 0

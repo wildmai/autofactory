@@ -10,6 +10,7 @@ import { findAssets } from './paths';
 import { bold, formatChecks, printer } from './print';
 import { runService } from './service';
 import { runStart } from './start';
+import { runUninstall } from './uninstall';
 
 export const HELP = `${bold('factory')} — Software Factory: issues in, reviewed pull requests out.
 
@@ -20,6 +21,7 @@ Usage
   factory logs [-f]           Print (or follow) the log file
   factory token               Print the console admin token and sign-in link
   factory service <action>    install | uninstall | status: run as a systemd user service that restarts itself
+  factory uninstall [options] Remove the service, stop the built-in Postgres and delete ~/.factory
   factory version | help
 
 Start options
@@ -48,6 +50,11 @@ Logs options
   --level <level>       Only this level and above
   --json                Raw JSON lines
 
+Uninstall options
+  --yes                 Do not ask before deleting
+  --keep-data           Remove the service and stop Postgres, but keep ~/.factory
+  --port <n>            Port to check for a running factory, if it is not the one in ${ENV_FILE}
+
 Common options
   --home <dir>          Settings and data folder (default ~/.factory, or FACTORY_HOME)
   --env-file <file>     Extra settings file, read after ~/.factory/${ENV_FILE}
@@ -69,6 +76,7 @@ const OPTIONS = {
   'log-file': { type: 'string' },
   'no-open': { type: 'boolean' },
   yes: { type: 'boolean', short: 'y' },
+  'keep-data': { type: 'boolean' },
   repo: { type: 'string' },
   token: { type: 'string' },
   label: { type: 'string' },
@@ -96,7 +104,7 @@ export function parseCli(argv: string[]): Parsed {
   let command = positionals[0] ?? 'start';
   if (values.help) command = 'help';
   if (values.version) command = 'version';
-  const known = ['start', 'init', 'doctor', 'logs', 'token', 'service', 'version', 'help'];
+  const known = ['start', 'init', 'doctor', 'logs', 'token', 'service', 'uninstall', 'version', 'help'];
   if (!known.includes(command)) throw new Error(`Unknown command "${command}". Run \`factory help\`.`);
   for (const k of ['log-level', 'level'] as const) {
     const v = values[k];
@@ -152,6 +160,24 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'service':
       return runService(action!, { home, out });
+    case 'uninstall': {
+      const ask = v.yes || !process.stdin.isTTY ? undefined : terminalAsk();
+      try {
+        return await runUninstall({
+          home,
+          settings: loadSettings(home, { envFile: v['env-file'] }),
+          yes: v.yes,
+          keepData: v['keep-data'],
+          port: num(v.port),
+          databaseUrl: v['database-url'],
+          ask,
+          packaged: findAssets().packaged,
+          out,
+        });
+      } finally {
+        ask?.close();
+      }
+    }
     case 'token': {
       const settings = readEnvFile(join(home, ENV_FILE));
       const token = process.env.FACTORY_ADMIN_TOKEN ?? settings.FACTORY_ADMIN_TOKEN;

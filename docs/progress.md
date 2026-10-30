@@ -482,3 +482,9 @@ what a read-only task found; a free-text triage kind maps to a work kind.
 Decision 0040: worker briefings list the files to start from, numbered working steps and the repository map; the
 supervisor writes goals for a newcomer with as few tasks as the playbook needs; the seed role prompts assume nothing
 about the project.
+
+## `factory uninstall` (0041)
+
+- New command: removes the service if it runs this home, refuses while a factory answers on its port, stops the
+  embedded Postgres and deletes the home after asking. `--keep-data` keeps the folder and `--yes` skips the question.
+  It refuses a folder that holds the user's home or has no `factory.env`, and leaves an external database alone.

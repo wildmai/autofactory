@@ -1,6 +1,15 @@
-import { appendFileSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { type Server, createServer } from 'node:http';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { parseFactoryConfig } from '@factory/registry';
 import { describe, expect, it } from 'vitest';
 import {
@@ -17,7 +26,8 @@ import { parseCli } from '../src/main';
 import { findAssets } from '../src/paths';
 import { platformPackage } from '../src/postgres';
 import { printer } from '../src/print';
-import { SERVICE_NAME, runService, serviceUnit } from '../src/service';
+import { SERVICE_NAME, runService, serviceUnit, unitHome } from '../src/service';
+import { assertRemovableHome, runUninstall } from '../src/uninstall';
 
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
 const quiet = printer(() => {});
@@ -86,6 +96,134 @@ describe('factory service (0024)', () => {
     expect(() => runService('restart', { home: '/h', out: quiet, run, unitFile })).toThrow(
       /Unknown service action/,
     );
+  });
+});
+
+describe('factory uninstall (0041)', () => {
+  // A port nothing answers on, so these never see a factory running on this machine.
+  const port = 1;
+  const setup = (unitHomeDir?: string) => {
+    const home = tmp('factory-home-');
+    writeFileSync(join(home, 'factory.env'), 'FACTORY_ADMIN_TOKEN=x\n');
+    mkdirSync(join(home, 'workspaces'));
+    const unitFile = join(tmp('svc-'), 'user', SERVICE_NAME);
+    if (unitHomeDir !== undefined) {
+      mkdirSync(dirname(unitFile), { recursive: true });
+      writeFileSync(unitFile, serviceUnit({ command: ['/n'], home: unitHomeDir || home, path: '' }));
+    }
+    const calls: string[] = [];
+    const run = (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args].join(' '));
+      return '';
+    };
+    return { home, unitFile, calls, run, settings: {}, port, out: quiet };
+  };
+  const removal = [`systemctl --user disable --now ${SERVICE_NAME}`, 'systemctl --user daemon-reload'];
+
+  it('accepts the flags and no extra argument', () => {
+    expect(parseCli(['uninstall', '--yes', '--keep-data']).values).toMatchObject({
+      yes: true,
+      'keep-data': true,
+    });
+    expect(() => parseCli(['uninstall', 'now'])).toThrow(/Unexpected argument/);
+  });
+
+  it('reads the home back from the unit, however it was quoted', () => {
+    const of = (home: string) => unitHome(serviceUnit({ command: ['/n'], home, path: '' }));
+    expect(of('/h/.factory')).toBe('/h/.factory');
+    expect(of('/h/my factory')).toBe('/h/my factory');
+    expect(of('/h/100%')).toBe('/h/100%');
+    expect(unitHome('[Service]\nType=simple\n')).toBeNull();
+  });
+
+  it('removes the service and the home folder with --yes', async () => {
+    const s = setup('');
+    expect(await runUninstall({ ...s, yes: true })).toBe(0);
+    expect(s.calls).toEqual(removal);
+    expect(existsSync(s.unitFile)).toBe(false);
+    expect(existsSync(s.home)).toBe(false);
+  });
+
+  it('asks first, and changes nothing unless told yes', async () => {
+    const s = setup('');
+    expect(await runUninstall({ ...s, ask: async () => '' })).toBe(0);
+    expect(await runUninstall({ ...s, ask: async () => 'no' })).toBe(0);
+    expect(s.calls).toEqual([]);
+    expect(existsSync(s.unitFile)).toBe(true);
+    expect(existsSync(s.home)).toBe(true);
+    await runUninstall({ ...s, ask: async () => 'y' });
+    expect(existsSync(s.home)).toBe(false);
+  });
+
+  it('refuses to delete without a terminal or --yes', async () => {
+    const s = setup('');
+    await expect(runUninstall(s)).rejects.toThrow(/--yes/);
+    expect(s.calls).toEqual([]);
+    expect(existsSync(s.home)).toBe(true);
+  });
+
+  it('with --keep-data removes the service, keeps the folder and does not ask', async () => {
+    const s = setup('');
+    expect(await runUninstall({ ...s, keepData: true })).toBe(0);
+    expect(s.calls).toEqual(removal);
+    expect(existsSync(join(s.home, 'factory.env'))).toBe(true);
+  });
+
+  it('leaves a service that runs another home alone', async () => {
+    const s = setup('/somewhere/else');
+    const lines: string[] = [];
+    await runUninstall({ ...s, yes: true, out: printer((l) => lines.push(l)) });
+    expect(s.calls).toEqual([]);
+    expect(existsSync(s.unitFile)).toBe(true);
+    expect(lines.join('\n')).toContain('/somewhere/else');
+    expect(existsSync(s.home)).toBe(false);
+  });
+
+  it('keeps everything while a factory answers on its port', async () => {
+    const s = setup();
+    const server: Server = createServer((_req, res) => res.end('{"ok":true}'));
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port: running } = server.address() as { port: number };
+    try {
+      await expect(runUninstall({ ...s, yes: true, port: running })).rejects.toThrow(/is running at/);
+      expect(existsSync(s.home)).toBe(true);
+    } finally {
+      await new Promise((done) => server.close(done));
+    }
+  });
+
+  it('warns that stored tokens need the key when the database is external, and leaves it alone', async () => {
+    const s = setup();
+    const lines: string[] = [];
+    await runUninstall({
+      ...s,
+      yes: true,
+      settings: { FACTORY_DATABASE_URL: 'postgres://u:secret@db:5432/f' },
+      out: printer((l) => lines.push(l)),
+    });
+    const text = lines.join('\n');
+    expect(text).toContain('FACTORY_SECRET_KEY');
+    expect(text).not.toContain('secret@');
+  });
+
+  it('refuses a folder that holds the home folder or is not a factory home', async () => {
+    expect(() => assertRemovableHome('/')).toThrow(/holds your home folder/);
+    expect(() => assertRemovableHome(homedir())).toThrow(/holds your home folder/);
+    const other = tmp('not-factory-');
+    writeFileSync(join(other, 'precious.txt'), 'x');
+    expect(() => assertRemovableHome(other)).toThrow(/not a factory home/);
+    const s = setup();
+    await expect(runUninstall({ ...s, home: other, yes: true })).rejects.toThrow(/not a factory home/);
+    expect(existsSync(join(other, 'precious.txt'))).toBe(true);
+  });
+
+  it('has nothing to do on a machine without a home or service, and names the npm package', async () => {
+    const s = setup();
+    const lines: string[] = [];
+    const home = join(s.home, 'missing');
+    await runUninstall({ ...s, home, packaged: true, out: printer((l) => lines.push(l)) });
+    expect(lines.join('\n')).toContain('Nothing to remove');
+    expect(lines.join('\n')).toContain('npm uninstall -g autofactory');
   });
 });
 

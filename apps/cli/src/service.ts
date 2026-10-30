@@ -47,7 +47,14 @@ export function serviceUnit(o: { command: string[]; home: string; path: string }
 
 export const unitPath = (): string => join(homedir(), '.config', 'systemd', 'user', SERVICE_NAME);
 
-type Run = (cmd: string, args: string[]) => string;
+/** The FACTORY_HOME a unit written by serviceUnit runs, or null when it names none. */
+export function unitHome(unit: string): string | null {
+  const m = /^Environment=("?)FACTORY_HOME=(.*)\1$/m.exec(unit);
+  if (!m) return null;
+  return m[2]!.replace(/\\(["\\])/g, '$1').replace(/%%/g, '%');
+}
+
+export type Run = (cmd: string, args: string[]) => string;
 const exec: Run = (cmd, args) =>
   execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 

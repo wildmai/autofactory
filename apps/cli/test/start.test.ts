@@ -10,6 +10,7 @@ import { readEnvFile } from '../src/home';
 import { startEmbeddedPostgres } from '../src/postgres';
 import { printer } from '../src/print';
 import { type RunningFactory, startFactory } from '../src/start';
+import { runUninstall } from '../src/uninstall';
 
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
 
@@ -41,6 +42,28 @@ describe('embedded Postgres', () => {
     }
     await expect(query(a.url, 'select 1')).rejects.toThrow();
     await a.stop(); // stopping twice is harmless
+  }, 120_000);
+
+  it('factory uninstall stops the server and deletes its data (0041)', async () => {
+    const home = tmp('factory-uninstall-');
+    writeFileSync(join(home, 'factory.env'), 'FACTORY_ADMIN_TOKEN=x\n');
+    const port = 19000 + Math.floor(Math.random() * 500);
+    const a = await startEmbeddedPostgres({
+      dataDir: join(home, 'postgres'),
+      port,
+      password: 'pw',
+      logFile: join(home, 'logs', 'postgres.log'),
+    });
+    await runUninstall({
+      home,
+      settings: {},
+      yes: true,
+      port: 1,
+      unitFile: join(home, 'no-such.service'),
+      out: printer(() => {}),
+    });
+    await expect(query(a.url, 'select 1')).rejects.toThrow();
+    expect(existsSync(home)).toBe(false);
   }, 120_000);
 });
 

@@ -122,10 +122,15 @@ export async function startEmbeddedPostgres(o: EmbeddedPostgresOptions): Promise
   return {
     url: `${base}/${database}`,
     reused: running,
-    async stop() {
-      if ((await run(bin.pg_ctl, ['status', '-D', o.dataDir])).code !== 0) return;
-      const r = await run(bin.pg_ctl, ['stop', '-D', o.dataDir, '-m', 'fast', '-w', '-t', '60']);
-      if (r.code !== 0) throw new Error(`Postgres did not stop: ${r.out}`);
-    },
+    stop: () => stopEmbeddedPostgres(o.dataDir),
   };
+}
+
+/** Stops the server on this data folder if one is running; without a pid file the binaries are not needed. */
+export async function stopEmbeddedPostgres(dataDir: string): Promise<void> {
+  if (!existsSync(join(dataDir, 'postmaster.pid'))) return;
+  const bin = await binaries();
+  if ((await run(bin.pg_ctl, ['status', '-D', dataDir])).code !== 0) return;
+  const r = await run(bin.pg_ctl, ['stop', '-D', dataDir, '-m', 'fast', '-w', '-t', '60']);
+  if (r.code !== 0) throw new Error(`Postgres did not stop: ${r.out}`);
 }

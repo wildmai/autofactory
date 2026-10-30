@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { WorkReport } from '@factory/contracts';
+import type { Review, WorkReport } from '@factory/contracts';
 import { and, asc, desc, eq, gte, judgments, runs, sql, workItems } from '@factory/db';
 import type { TaskRow, WorkItemRow } from '@factory/engine';
 import {
@@ -47,6 +47,30 @@ async function repoFacts(
   } catch {
     return { readme: '', modules: [] };
   }
+}
+
+/**
+ * Docs/decisions/0039: a review has no claim per criterion, only a verdict, findings and a summary that holds the
+ * evidence. Without this every criterion of a review read "no claim" and was judged not met.
+ */
+export function reviewClaim(
+  review: Review | null,
+  criterionId: string,
+): { met: boolean; evidence: string } | null {
+  if (!review || typeof review.verdict !== 'string' || typeof review.summary !== 'string') return null;
+  const mine = (review.findings ?? []).filter((f) => f.criterion_id === criterionId);
+  const severe = mine.some((f) => f.severity === 'blocker' || f.severity === 'major');
+  const findings = mine.map((f) => `${f.severity}: ${f.title} (${f.file}${f.line ? `:${f.line}` : ''})`);
+  return {
+    met: review.verdict === 'approve' && !severe,
+    evidence: [
+      `Review verdict: ${review.verdict}.`,
+      findings.length
+        ? `Findings on ${criterionId}: ${findings.join('; ')}.`
+        : `No findings on ${criterionId}.`,
+      `Review summary:\n${review.summary}`,
+    ].join('\n'),
+  };
 }
 
 export function createJevJudgments(
@@ -156,7 +180,8 @@ export function createJevJudgments(
     const testTail = i.checks.find((c) => c.name === 'test')?.tail ?? '';
     const out: Array<{ id: string; p: number; judgmentId: string | null }> = [];
     for (const c of i.task.acceptance as Array<{ id: string; text: string }>) {
-      const claim = report?.acceptance?.find((x) => x.id === c.id) ?? null;
+      const claim =
+        report?.acceptance?.find((x) => x.id === c.id) ?? reviewClaim(i.report as Review | null, c.id);
       const r = await svc.ask({
         checkpoint: 'check.acceptance',
         projectId: i.project.id,

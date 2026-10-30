@@ -126,7 +126,8 @@ export function decideAct(i: ActInput): ActOutcome {
     );
   }
   // F2 (docs/decisions/0029): a task that may not change files found problems nothing could place. Reworking it
-  // cannot help, so the supervisor replans with what it found.
+  // cannot help, so the supervisor replans with what it found. Low acceptance answers are not something it found:
+  // they fall through to the supervisor like any task's (docs/decisions/0039).
   if (i.readOnly && (i.reopensLeft ?? 0) > 0) {
     const severe = [...(i.review?.findings ?? []), ...(i.review ? [] : (i.report?.findings ?? []))].filter(
       (f) => f.severity === 'blocker' || f.severity === 'major',
@@ -138,7 +139,6 @@ export function decideAct(i: ActInput): ActOutcome {
         : []),
       ...i.checks.filter((c) => !c.ok && c.required).map((c) => `check ${c.name} failed`),
       ...(i.report && i.report.status !== 'done' ? [`the report says ${i.report.status}`] : []),
-      ...i.acceptance.filter((a) => a.p < supervisor).map((a) => `${a.id} not met (${a.p.toFixed(2)})`),
     ];
     if (problems.length)
       return decide(

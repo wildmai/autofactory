@@ -145,6 +145,19 @@ describe('Act rules (section 6.3)', () => {
     ],
     ['F2 not when the read-only task found nothing', base({ readOnly: true, reopensLeft: 2 }), 'R5:accept'],
     [
+      'F2 not for low acceptance answers alone: an approving review goes to the supervisor (0039)',
+      base({
+        review: { verdict: 'approve', summary: 's', findings: [] },
+        acceptance: [
+          { id: 'AC1', p: 0.05 },
+          { id: 'report_consistent', p: 0.48 },
+        ],
+        readOnly: true,
+        reopensLeft: 2,
+      }),
+      'need:supervisor',
+    ],
+    [
       'R5 ignores a failed optional check',
       base({ checks: [{ name: 'custom:x', ok: false, required: false }] }),
       'R5:accept',

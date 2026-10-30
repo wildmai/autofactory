@@ -455,3 +455,11 @@ agent was refused shows in the console with Allow / Dismiss; Allow publishes the
   and acceptEdits, background sub-agents, `~` paths). The console now says when a role already allows a refused
   rule and lists matching deny and ask rules in Claude Code's own settings files (operator, managed, repository)
   (0038). The Windows cause is still open.
+
+## Live check of autofactory 0.2.6 (wildcode GH #132, Linux)
+
+- A small site change spent $8.74 in 31 minutes and stopped at the usage limit. All three reviews approved, but
+  every review criterion was judged "no claim" (a review has no per-criterion claims) and F2 replanned on those
+  low scores, adding review and report tasks until the reopens ran out: $3.97 of the total. Two triage jobs also
+  failed on the kind `enhancement`. Reviews are now judged on their verdict, findings and summary; F2 replans only
+  on findings, failed checks or a request for changes; a free-text triage kind maps to a work kind (0039).

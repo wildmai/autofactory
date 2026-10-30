@@ -476,3 +476,9 @@ what a read-only task found; a free-text triage kind maps to a work kind.
   (review steps for read-only tasks), and the repository map with the README's start. The supervisor writes goals
   for a newcomer (files by path, what done looks like) with as few tasks as the playbook needs. The seed role prompts
   no longer assume API contracts or an accessibility lint.
+
+## autofactory 0.2.8
+
+Decision 0040: worker briefings list the files to start from, numbered working steps and the repository map; the
+supervisor writes goals for a newcomer with as few tasks as the playbook needs; the seed role prompts assume nothing
+about the project.

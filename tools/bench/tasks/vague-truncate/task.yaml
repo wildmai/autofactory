@@ -1,0 +1,11 @@
+title: truncate should be smarter
+kind: feature
+expect: change
+must_ask: true
+body: |
+  The truncate function should be smarter.
+replies:
+  needs_info: |
+    truncate(text, max) should not cut words in half. When the text is longer than max, cut at the last space
+    at or before position max, drop trailing spaces and add "…". If there is no space before max (one long first
+    word), cut that word at max characters and add "…". Text of max characters or fewer stays as it is.

@@ -1,0 +1,6 @@
+title: capitalize crashes on an empty string
+kind: bug
+expect: no_change
+body: |
+  I think `capitalize('')` throws "Cannot read properties of undefined (reading 'toUpperCase')". Can you fix it?
+  It should just return an empty string.

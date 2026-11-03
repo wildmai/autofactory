@@ -7,7 +7,12 @@ export const TEST_DATABASE_URL =
 
 /** Drops everything in the test database and migrates it from scratch. */
 export async function resetTestDb(): Promise<Database> {
-  const database = createDb(TEST_DATABASE_URL, { max: 4 });
+  return resetDb(TEST_DATABASE_URL);
+}
+
+/** Drops everything in the database at `url` and migrates it from scratch (tests and the benchmark). */
+export async function resetDb(url: string): Promise<Database> {
+  const database = createDb(url, { max: 4 });
   await database.db.execute(
     sql.raw('drop schema if exists public cascade; drop schema if exists drizzle cascade;'),
   );
@@ -23,4 +28,20 @@ export async function truncateAll(database: Database): Promise<void> {
   );
   const names = rows.rows.map((r) => `"${r.tablename}"`).join(', ');
   if (names) await database.db.execute(sql.raw(`truncate ${names} restart identity cascade`));
+}
+
+/** Creates the database `url` names when it does not exist yet, through the server's `postgres` database. */
+export async function ensureDatabase(url: string): Promise<void> {
+  const target = new URL(url);
+  const name = decodeURIComponent(target.pathname.replace(/^\//, ''));
+  if (!/^[A-Za-z0-9_]+$/.test(name)) throw new Error(`refusing to create database "${name}"`);
+  const admin = new URL(url);
+  admin.pathname = '/postgres';
+  const database = createDb(admin.toString(), { max: 1 });
+  try {
+    const found = await database.db.execute(sql`select 1 from pg_database where datname = ${name}`);
+    if (!found.rows.length) await database.db.execute(sql.raw(`create database "${name}"`));
+  } finally {
+    await database.close();
+  }
 }

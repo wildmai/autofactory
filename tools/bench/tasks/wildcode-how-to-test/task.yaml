@@ -1,0 +1,9 @@
+title: 这个仓库的测试怎么跑？
+kind: question
+expect: answer
+repo: { git: "https://github.com/189-sketch/wildcode.git", ref: 5c9e8a63d9bb938eda71895146b63bcc197a8dcb }
+source_paths: [site/]
+checks: { test: "node --test tests/*.test.mjs" }
+answer_contains: ["node --test", "tests/"]
+body: |
+  我想在改页面之前先跑一遍测试。这个仓库的测试用什么命令跑？要先装依赖吗？

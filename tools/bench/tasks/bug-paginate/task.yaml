@@ -1,0 +1,13 @@
+title: paginate skips the first page
+kind: bug
+expect: change
+body: |
+  `paginate(items, 1, 10)` should return the first ten items (the README says pages start at 1), but it returns
+  items 11 to 20. Page 2 returns items 21 to 30, and the last page comes back empty.
+
+  To reproduce:
+
+  ```js
+  const items = Array.from({ length: 25 }, (_, i) => i + 1);
+  paginate(items, 1, 10).items; // expected [1..10], got [11..20]
+  ```

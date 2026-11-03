@@ -1,0 +1,15 @@
+title: Add a slugify helper
+kind: feature
+expect: change
+body: |
+  We need URL slugs for article titles. Please add `slugify(text)` to `src/strings.js`, exported next to
+  `capitalize` and `truncate`.
+
+  Rules:
+  - lower-case the result
+  - letters with accents become plain letters ("Crème Brûlée" → "creme-brulee")
+  - every run of characters that are not a-z or 0-9 becomes a single hyphen
+  - no hyphen at the start or the end
+  - an empty or all-punctuation input gives an empty string
+
+  Examples: `slugify("Hello, World!")` is `"hello-world"`, `slugify("  Rock & Roll  ")` is `"rock-roll"`.

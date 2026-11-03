@@ -11,6 +11,9 @@ importers:
       '@biomejs/biome':
         specifier: 1.9.4
         version: 1.9.4
+      '@factory/bench':
+        specifier: workspace:^
+        version: link:tools/bench
       '@factory/contracts':
         specifier: workspace:^
         version: link:packages/contracts
@@ -345,6 +348,27 @@ importers:
       execa:
         specifier: ^10.2.0
         version: 10.2.0
+
+  tools/bench:
+    dependencies:
+      '@factory/db':
+        specifier: workspace:^
+        version: link:../../packages/db
+      '@factory/orchestrator':
+        specifier: workspace:^
+        version: link:../../apps/orchestrator
+      '@factory/trackers':
+        specifier: workspace:^
+        version: link:../../packages/trackers
+      '@factory/workspace':
+        specifier: workspace:^
+        version: link:../../packages/workspace
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   tools/fake-harness: {}
 

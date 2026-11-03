@@ -1,0 +1,9 @@
+title: 404 页面没有回首页的入口
+kind: bug
+expect: no_change
+repo: { git: "https://github.com/189-sketch/wildcode.git", ref: 5c9e8a63d9bb938eda71895146b63bcc197a8dcb }
+source_paths: [site/]
+checks: { test: "node --test tests/*.test.mjs" }
+verify: "node --test verify/*.test.mjs"
+body: |
+  访客打开一个不存在的地址时，404 页面上没有回首页的入口，只能关掉页面。请加一个回首页的按钮。

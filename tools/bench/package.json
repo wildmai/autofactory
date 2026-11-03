@@ -1,0 +1,23 @@
+{
+  "name": "@factory/bench",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/runner.ts",
+    "./tasks": "./src/tasks.ts",
+    "./report": "./src/report.ts",
+    "./score": "./src/score.ts"
+  },
+  "dependencies": {
+    "@factory/db": "workspace:^",
+    "@factory/orchestrator": "workspace:^",
+    "@factory/trackers": "workspace:^",
+    "@factory/workspace": "workspace:^",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "scripts": {
+    "bench": "tsx src/cli.ts"
+  }
+}

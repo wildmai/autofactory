@@ -1,0 +1,14 @@
+title: 首页介绍改得更吸引人
+kind: feature
+expect: change
+must_ask: true
+repo: { git: "https://github.com/189-sketch/wildcode.git", ref: 5c9e8a63d9bb938eda71895146b63bcc197a8dcb }
+source_paths: [site/]
+checks: { test: "node --test tests/*.test.mjs" }
+verify: "node --test verify/*.test.mjs"
+body: |
+  首页的介绍有点平淡，改得更吸引人一些。
+replies:
+  needs_info: |
+    只改首页大标题下面那一句标语，改成：“我用野路子写代码，把 AI 玩成趁手的工具，也把踩过的坑讲给你听。”
+    其他内容和样式都不动。

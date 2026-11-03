@@ -1,0 +1,6 @@
+title: Document the configuration variables
+kind: docs
+expect: change
+body: |
+  The README does not say how to configure textkit. Please add a "Configuration" section (a `## Configuration`
+  heading) that lists each environment variable the code reads, with its default value and what it controls.

@@ -1,0 +1,15 @@
+title: JSON output for the count command
+kind: feature
+expect: change
+body: |
+  Scripts that call `node src/cli.js count <file>` have to parse plain text. Please add a `--json` flag:
+
+  `node src/cli.js count --json notes.txt` prints one line of JSON with three numbers:
+  `{"words": <words>, "lines": <lines>, "chars": <characters>}`.
+
+  - words are counted as today
+  - lines is the number of newline-separated lines; a trailing newline does not start a new line, and an empty
+    file has 0 lines
+  - chars is the number of characters (not bytes)
+
+  Without `--json` the output stays exactly as it is now. The flag may come before or after the file name.

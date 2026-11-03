@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>野码AI · 我的个人空间</title>
+    <meta name="description" content="野码AI 的个人空间：我在这里分享 AI 与编程的实践笔记、B 站视频和开源项目。">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#0B0E14">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="野码AI">
+    <meta property="og:locale" content="zh_CN">
+    <meta property="og:title" content="野码AI · 我的个人空间">
+    <meta property="og:description" content="野码AI 的个人空间：我在这里分享 AI 与编程的实践笔记、B 站视频和开源项目。">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳到主要内容</a>
+    <p id="new-window-hint" hidden>在新窗口打开</p>
+
+    <header class="site-header">
+      <div class="container site-header__inner">
+        <a class="brand" href="./" aria-label="野码AI 首页">野码AI</a>
+        <nav aria-label="外部链接">
+          <ul class="nav-list">
+            <li><a href="projects.html">项目</a></li>
+            <li><a href="./#skills">技能</a></li>
+            <li><a href="https://space.bilibili.com/402098977" target="_blank" rel="noopener noreferrer" aria-describedby="new-window-hint">B 站</a></li>
+            <li><a href="https://github.com/189-sketch" target="_blank" rel="noopener noreferrer" aria-describedby="new-window-hint">GitHub</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="container hero__inner">
+          <div class="hero__copy">
+            <p class="eyebrow">你好，我是</p>
+            <h1 id="hero-title" class="hero__title">野码AI</h1>
+            <p class="hero__tagline">我用野路子写代码，把 AI 玩成趁手的工具，也把踩过的坑讲给你听。</p>
+            <div class="hero__actions">
+              <a class="button button--primary" href="https://space.bilibili.com/402098977" target="_blank" rel="noopener noreferrer" aria-describedby="new-window-hint">前往 B 站空间</a>
+              <a class="button button--ghost" href="https://github.com/189-sketch" target="_blank" rel="noopener noreferrer" aria-describedby="new-window-hint">看看我的 GitHub</a>
+            </div>
+          </div>
+
+          <figure class="terminal" aria-labelledby="terminal-caption">
+            <figcaption id="terminal-caption" class="terminal__bar">
+              <span class="terminal__dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              <span class="terminal__title">我的终端 · ~/yema-ai</span>
+            </figcaption>
+            <pre class="terminal__body" role="region" tabindex="0" aria-label="命令行示例"><code><span class="terminal__prompt" aria-hidden="true">&gt;</span> whoami
+我是野码AI，一个爱折腾的独立开发者
+<span class="terminal__prompt" aria-hidden="true">&gt;</span> ls ~/在做的事
+AI 编程实践  视频教程  开源小工具
+<span class="terminal__prompt" aria-hidden="true">&gt;</span> echo "欢迎来我的 B 站和 GitHub 逛逛"
+欢迎来我的 B 站和 GitHub 逛逛<span class="terminal__cursor" aria-hidden="true"></span></code></pre>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="about-title">
+        <div class="container">
+          <h2 id="about-title" class="section__title">我在做什么</h2>
+          <ul class="card-grid">
+            <li class="card">
+              <h3 class="card__title">视频</h3>
+              <p class="card__text">我在 B 站录制 AI 与编程的实操视频，从零到能跑，一步不跳。</p>
+            </li>
+            <li class="card">
+              <h3 class="card__title">文章</h3>
+              <p class="card__text">我把踩过的坑写成笔记，力求代码能复制、步骤能复现。</p>
+            </li>
+            <li class="card">
+              <h3 class="card__title">项目</h3>
+              <p class="card__text">我把顺手写的小工具开源在 GitHub，欢迎提 issue 一起改。</p>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="featured-projects-title">
+        <div class="container">
+          <h2 id="featured-projects-title" class="section__title">热门项目</h2>
+          <ul class="card-grid">
+            <li class="card card--link">
+              <h3 class="card__title">fun-bench</h3>
+              <p class="card__text">我做的 AI 模型盲测工具：用你自己的真实任务做盲测评估，支持 OpenAI 和 Anthropic 兼容接口，看看哪个模型真正好用。</p>
+              <p class="card__tags">AI 评测 · 盲测 · JavaScript</p>
+              <a class="card__link" href="https://github.com/189-sketch/fun-bench" target="_blank" rel="noopener noreferrer" aria-describedby="new-window-hint">去 GitHub 看 fun-bench</a>
+            </li>
+            <li class="card card--link">
+              <h3 class="card__title">software-factory</h3>
+              <p class="card__text">我在折腾的“软件工厂”：让 AI 智能体分工接需求、写代码、跑测试，一起把活干完。</p>
+              <p class="card__tags">AI 智能体 · 自动化</p>
+              <a class="card__link" href="https://github.com/189-sketch/software-factory" target="_blank" rel="noopener noreferrer" aria-describedby="new-window-hint">去 GitHub 看 software-factory</a>
+            </li>
+            <li class="card card--link">
+              <h3 class="card__title">screen-highlighter</h3>
+              <p class="card__text">我写的 Windows 小工具：按住热键拖动鼠标，就能在屏幕上画矩形、椭圆和自由线条，演示和讲解时把重点圈出来。Rust + Python 实现。</p>
+              <p class="card__tags">Windows · 演示工具 · Rust</p>
+              <a class="card__link" href="https://github.com/189-sketch/screen-highlighter" target="_blank" rel="noopener noreferrer" aria-describedby="new-window-hint">去 GitHub 看 screen-highlighter</a>
+            </li>
+          </ul>
+          <p class="section__more"><a href="projects.html">查看全部项目</a></p>
+        </div>
+      </section>
+
+      <section id="skills" class="section" aria-labelledby="skills-title">
+        <div class="container">
+          <h2 id="skills-title" class="section__title">我的技能</h2>
+          <p class="section__lead">我把常用的 AI 工作流写成可复用的技能，开源在 GitHub。</p>
+          <ul class="card-grid">
+            <li class="card card--link">
+              <h3 class="card__title">spec-dev</h3>
+              <p class="card__text">我用来把需求写成可测试规格的技能：先写清验收标准，再动手写代码。</p>
+              <p class="card__tags">AI 技能 · 规格驱动开发</p>
+              <a class="card__link" href="https://github.com/wildmai/spec-dev" target="_blank" rel="noopener noreferrer" aria-describedby="new-window-hint">去 GitHub 看 spec-dev</a>
+            </li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container site-footer__inner">
+        <p>© 野码AI · 我写的代码，我拍的视频。</p>
+        <ul class="footer-links">
+          <li><a href="https://space.bilibili.com/402098977" target="_blank" rel="noopener noreferrer" aria-describedby="new-window-hint">B 站空间</a></li>
+          <li><a href="https://github.com/189-sketch" target="_blank" rel="noopener noreferrer" aria-describedby="new-window-hint">GitHub</a></li>
+        </ul>
+        <a class="back-to-top" href="#main">回到顶部</a>
+      </div>
+    </footer>
+  </body>
+</html>

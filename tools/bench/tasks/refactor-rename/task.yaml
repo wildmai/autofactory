@@ -1,0 +1,6 @@
+title: Rename capitalize to capitalizeFirst
+kind: refactor
+expect: change
+body: |
+  `capitalize` reads as if it capitalizes every word, which confuses people. Rename it to `capitalizeFirst`
+  everywhere: the source, the tests and the README. Do not keep the old name as an alias. Behavior stays the same.

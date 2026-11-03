@@ -1,0 +1,6 @@
+title: How many retries by default?
+kind: question
+expect: answer
+body: |
+  How many times does textkit retry a failing call by default, and how do I change that number?
+answer_contains: ["3", "TEXTKIT_RETRIES"]

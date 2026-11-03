@@ -499,3 +499,16 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
   operator, so benchmarks compare one model family). A task the plan leaves at `harness: null` runs on its role's
   harness, the reviewer included; 0007's "review on the other harness" rule is gone. The M4 scenario names Codex for
   its frontend task in the plan, so two harnesses still run in parallel there.
+
+## Benchmark (0043)
+
+- `pnpm bench` runs real issues through the whole factory: the orchestrator in-process on its own database
+  (`factory_bench`), the fake tracker, a bare git remote and the real `claude` CLI, every role on one model (default
+  `claude-haiku-4-5`: a weaker model finds problems sooner). The bench plays the person (scripted replies when the
+  item waits on one) and judges the result on hidden tests the agents never see, plus the project's own checks.
+  Report and per-task logs, transcripts and checkouts go to `bench-results/`; `--save-baseline` and `--strict` flag
+  regressions. Role budgets are scaled up (×3) and the item budget is $20 for the bench only.
+- 14 tasks: 8 on `textkit` (a small library written for the bench: feature, bug, multi-file feature, refactor,
+  docs, question, a report that is not a bug, an issue too vague to build) and 6 on the operator's real site,
+  `189-sketch/wildcode` at a pinned commit (fetched with `GH_TOKEN` for that git command only). `pnpm bench --check`
+  checks every task without a model; the unit tests do the same for the local ones.

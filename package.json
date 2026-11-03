@@ -24,10 +24,12 @@
     "runner:build": "tsx scripts/build-runner.ts",
     "factory": "tsx apps/cli/src/bin.ts",
     "pack:npm": "tsx scripts/pack-npm.ts",
-    "e2e:package": "vitest run --project package"
+    "e2e:package": "vitest run --project package",
+    "bench": "tsx tools/bench/src/cli.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",
+    "@factory/bench": "workspace:^",
     "@factory/contracts": "workspace:^",
     "@factory/db": "workspace:^",
     "@factory/fake-harness": "workspace:^",

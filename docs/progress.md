@@ -488,3 +488,7 @@ about the project.
 - New command: removes the service if it runs this home, refuses while a factory answers on its port, stops the
   embedded Postgres and deletes the home after asking. `--keep-data` keeps the folder and `--yes` skips the question.
   It refuses a folder that holds the user's home or has no `factory.env`, and leaves an external database alone.
+
+## autofactory 0.2.9
+
+Decision 0041: `factory uninstall` removes the service, stops the embedded Postgres and deletes the home after asking.

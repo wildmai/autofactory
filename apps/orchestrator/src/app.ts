@@ -59,6 +59,7 @@ import { LogBuffer, type Logger, createLogger } from './logger';
 import { type MaintenanceData, jevHealth, maintenanceJob } from './maintenance';
 import { type NotifyData, notifyJob } from './notify';
 import { OutboxSender } from './outbox';
+import { type LearnJobData, learnJob } from './preferences';
 import { RESUMABLE_ITEM_STATES, resumeItemStep, resumeTask } from './resume';
 import { schedulesJob, syncSchedules } from './schedules';
 import { createJevJudgments, jevClientFor } from './strategies/jev';
@@ -287,6 +288,11 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       'analyst',
       { concurrency: 1 },
       wrap('analyst', (d: { workItemId: string }) => analystJob(ctx, d)),
+    );
+    await queue.work(
+      'learn',
+      { concurrency: 1 },
+      wrap('learn', (d: LearnJobData) => learnJob(ctx, d)),
     );
     await queue.work(
       'harness',

@@ -89,7 +89,7 @@ export async function recordFindings(
 export async function reopensUsed(db: Db, workItemId: string): Promise<number> {
   const r = await db.execute<{ n: number }>(
     sql`select count(*)::int as n from decisions
-        where work_item_id = ${workItemId} and rule_id in ('F1', 'F2', 'C2', 'C3')`,
+        where work_item_id = ${workItemId} and rule_id in ('F1', 'F2', 'C2', 'C3', 'P1')`,
   );
   return r.rows[0]?.n ?? 0;
 }

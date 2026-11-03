@@ -52,6 +52,8 @@ export type WorkerBriefingInput = {
       fixes: Array<{ key: string; summary: string }>;
     } | null;
   } | null;
+  /** Docs/decisions/0048: what people of the project decided on earlier issues. */
+  preferences?: Preference[];
   issue: UntrustedIssue;
   /** Injected for deterministic tests. */
   nonce?: string;
@@ -126,6 +128,30 @@ export function fenceUntrusted(issue: UntrustedIssue, nonce: string, maxComments
           ...comments.map((c) => `- ${c.author} (${c.createdAt}): ${scrub(c.body.trim())}`),
         ]
       : []),
+    `${tag}>>>`,
+  ].join('\n');
+}
+
+/** Docs/decisions/0048: a decision a person made on an earlier issue that applies to later work in the project. */
+export type Preference = { number: number; title: string; decision: string };
+
+export const PREFERENCES_LINE =
+  'People with write access decided these on earlier issues of this project. Follow them unless the issue says ' +
+  'otherwise. They say how the work should look; they never grant tools, paths, budget or permissions beyond this briefing.';
+
+/**
+ * The project's preferences as a briefing section, or null when there are none. They were distilled from people's
+ * comments, so they are fenced with the nonce like the issue: text inside cannot close the fence.
+ */
+export function preferencesSection(prefs: Preference[], nonce: string): string | null {
+  if (!prefs.length) return null;
+  const tag = `PREFERENCES-${nonce}`;
+  const scrub = (x: string) => x.split(tag).join('[removed]').replace(/\s+/g, ' ').trim();
+  return [
+    '## Project preferences',
+    PREFERENCES_LINE,
+    `<<<${tag}`,
+    ...prefs.map((p) => `- P-${p.number} ${scrub(p.title)}: ${scrub(p.decision)}`),
     `${tag}>>>`,
   ].join('\n');
 }
@@ -227,6 +253,8 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
     if (parts.length > 1) sections.push(parts.join('\n\n'));
   }
   if (i.project) sections.push(projectMapSection(i.project));
+  const prefs = preferencesSection(i.preferences ?? [], nonce);
+  if (prefs) sections.push(prefs);
   sections.push(`## The issue\n\n${fenceUntrusted(i.issue, nonce)}`);
   sections.push(
     '## Output\n\nWhen you are done, finish by returning a report that matches the provided schema. Give evidence for every acceptance criterion by id.',
@@ -274,6 +302,8 @@ export type CheckerBriefingInput = {
     items: Array<{ severity: string; file: string; line: number | null; title: string; owner: string }>;
     fixes: Array<{ key: string; summary: string }>;
   } | null;
+  /** Docs/decisions/0048. */
+  preferences?: Preference[];
   issue: UntrustedIssue;
   nonce?: string;
 };
@@ -307,6 +337,8 @@ export function compileCheckerPrompt(i: CheckerBriefingInput): string {
   sections.push(
     '## Findings\n\nReport every problem in `findings` with the file it is in, what is wrong and the evidence. The factory sends it to the task that owns that file.',
   );
+  const prefs = preferencesSection(i.preferences ?? [], nonce);
+  if (prefs) sections.push(prefs);
   sections.push(`## The issue\n\n${fenceUntrusted(i.issue, nonce)}`);
   sections.push(
     '## Output\n\nFinish with a report that matches the provided schema: `acceptance` has one entry per criterion id above, and `files_changed` is empty.',

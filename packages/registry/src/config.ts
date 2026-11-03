@@ -148,6 +148,8 @@ export const FactoryConfigSchema = z.object({
       allowed_paths_default: z.array(z.string()).default(['src/**', 'tests/**', 'docs/**']),
       forbidden_paths: z.array(z.string()).default(['.github/workflows/**', 'infra/prod/**', '**/.env*']),
       intake_paused: z.boolean().default(false),
+      /** Docs/decisions/0048: replies and replan notes from people with write access become project preferences. */
+      learn_preferences: z.boolean().default(true),
     })
     .prefault({}),
   budgets: z

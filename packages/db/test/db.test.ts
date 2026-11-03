@@ -46,6 +46,8 @@ describe('migrations', () => {
         'judgments',
         'outbox',
         'plans',
+        // docs/decisions/0048
+        'preferences',
         'projects',
         'role_versions',
         'roles',
@@ -63,7 +65,7 @@ describe('migrations', () => {
     await migrateDown(database.db);
     expect(await tableNames()).toEqual([]);
     await migrateUp(database.db);
-    expect((await tableNames()).length).toBe(19);
+    expect((await tableNames()).length).toBe(20);
   });
 });
 

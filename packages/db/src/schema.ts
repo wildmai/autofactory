@@ -446,3 +446,28 @@ export const events = pgTable(
   },
   (t) => [index('events_project_id_id_idx').on(t.projectId, t.id)],
 );
+
+/**
+ * Docs/decisions/0048: what people decided on earlier issues that applies to later ones, distilled from their replies
+ * and `/factory replan` notes. Numbered per project (P-1, P-2, ...); `/factory forget P-n` retires one.
+ */
+export const preferences = pgTable(
+  'preferences',
+  {
+    id: uuid('id').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    number: integer('number').notNull(),
+    title: text('title').notNull(),
+    decision: text('decision').notNull(),
+    author: text('author').notNull(),
+    workItemId: uuid('work_item_id').references(() => workItems.id),
+    sourceCommentId: text('source_comment_id'),
+    active: boolean('active').notNull().default(true),
+    retiredBy: text('retired_by'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    retiredAt: tstz('retired_at'),
+  },
+  (t) => [unique('preferences_project_number').on(t.projectId, t.number)],
+);

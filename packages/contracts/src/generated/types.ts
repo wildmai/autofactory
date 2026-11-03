@@ -96,3 +96,10 @@ export interface Choice {
 value: string
 level: Level
 }
+
+export interface Preferences {
+preferences: {
+title: string
+decision: string
+}[]
+}

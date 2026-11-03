@@ -34,6 +34,16 @@ describe('score (docs/decisions/0043)', () => {
     expect(score(change, { ...base, finalState: 'in_progress', timedOut: true }).reason).toMatch(/timed out/);
   });
 
+  it('fails a task that learns when the reply left no preference (0048)', () => {
+    const learns = { ...change, learns: true };
+    expect(score(learns, base).reason).toMatch(/recorded no preference from the reply/);
+    expect(score(learns, { ...base, preferencesRecorded: [{ title: 't', decision: 'd' }] }).success).toBe(
+      true,
+    );
+    // A failed change stays failed for its own reason.
+    expect(score(learns, { ...base, branchExists: false }).reason).toMatch(/no integration branch/);
+  });
+
   it('requires asking first when the issue is too vague', () => {
     const vague = { ...change, must_ask: true };
     expect(score(vague, base).reason).toMatch(/built without asking/);

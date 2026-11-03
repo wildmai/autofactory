@@ -21,13 +21,25 @@ export type Outcome = {
   /** Runs of plan tasks that started before the item first reached needs_info. */
   workerRunsBeforeAsk: number | null;
   escalations: number;
+  /** Docs/decisions/0048: preferences the factory recorded from this item's replies. */
+  preferencesRecorded?: Array<{ title: string; decision: string }>;
 };
 
 export type Score = { success: boolean; reason: string };
 
 const DELIVERED = new Set(['awaiting_approval', 'done']);
 
-export function score(task: Pick<BenchTask, 'expect' | 'must_ask' | 'answer_contains'>, o: Outcome): Score {
+export function score(
+  task: Pick<BenchTask, 'expect' | 'must_ask' | 'answer_contains'> & { learns?: boolean },
+  o: Outcome,
+): Score {
+  const s = scoreWork(task, o);
+  if (s.success && task.learns && !o.preferencesRecorded?.length)
+    return fail(`${s.reason}, but recorded no preference from the reply`);
+  return s;
+}
+
+function scoreWork(task: Pick<BenchTask, 'expect' | 'must_ask' | 'answer_contains'>, o: Outcome): Score {
   const where = o.timedOut
     ? `timed out in ${o.finalState ?? 'no state'}`
     : `ended in ${o.finalState ?? 'no state'}`;

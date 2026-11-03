@@ -37,6 +37,11 @@ export type ActInput = {
   reopensLeft?: number;
   /** F2 (docs/decisions/0029): the task has no allowed paths, so a rework cannot fix what it found. */
   readOnly?: boolean;
+  /**
+   * P1 (docs/decisions/0049): files the run changed outside the task's allowed paths, when policy allows every one of
+   * them (none is in policies.forbidden_paths). Empty when any is forbidden by policy.
+   */
+  outsidePlan?: string[];
 };
 
 export type ActOutcome =
@@ -152,6 +157,24 @@ export function decideAct(i: ActInput): ActOutcome {
     return decide('escalate', 'R4', 'The agent is blocked and needs answers.', {
       questions: i.report.open_questions,
     });
+  }
+  // P1 (docs/decisions/0049): the work is done and only went outside the plan's paths, to files policy allows. The
+  // project needed those files changed (its own tests, a config next to the code), so the plan scoped the task too
+  // narrowly. A rework could only undo a change the project needs; a replan gives those paths to a task.
+  const failedRequired = i.checks.filter((c) => !c.ok && c.required).map((c) => c.name);
+  if (
+    i.outsidePlan?.length &&
+    failedRequired.length === 1 &&
+    failedRequired[0] === 'forbidden_paths' &&
+    i.report?.status === 'done' &&
+    (i.reopensLeft ?? 0) > 0
+  ) {
+    const files = i.outsidePlan.slice(0, 10).join(', ');
+    return decide(
+      'replan',
+      'P1',
+      `The work needed ${files} outside the task's allowed paths, and every other required check passed: the plan's paths are too narrow. Replan so a task may change ${files}, or say in the plan why it must not.`,
+    );
   }
   // R5 accept
   const checksOk = i.checks.every((c) => c.ok || !c.required);

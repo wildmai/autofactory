@@ -43,6 +43,7 @@ import {
   storeRunLog,
 } from '../context';
 import { latestRun } from '../effects';
+import { activePreferences } from '../preferences';
 import { refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
 import { bisectCheck } from './bisect';
 import {
@@ -250,6 +251,7 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     criteria,
     checks: projectChecks,
     recheck: round > 1 ? await checkerRecheckFor(ctx.db, item.id, round) : null,
+    preferences: await activePreferences(ctx.db, item.projectId),
     issue: {
       key: item.externalKey,
       title: item.title,

@@ -1,5 +1,15 @@
 // Section 7.5: `/factory` lines in comments, parsed by code. Permission is checked by the caller per author.
-export const COMMANDS = ['approve', 'replan', 'retry', 'pause', 'resume', 'stop', 'type', 'budget'] as const;
+export const COMMANDS = [
+  'approve',
+  'replan',
+  'retry',
+  'pause',
+  'resume',
+  'stop',
+  'type',
+  'budget',
+  'forget',
+] as const;
 export type CommandName = (typeof COMMANDS)[number];
 export const KINDS = ['feature', 'bug', 'refactor', 'docs', 'ops', 'idea', 'question'] as const;
 
@@ -34,6 +44,18 @@ export function checkCommand(command: string, args: string[]): ParsedCommand {
         reason: '`budget` needs an amount in USD, like `/factory budget 25`',
       };
     return { ok: true, command: c, args: [String(usd)] };
+  }
+  // Docs/decisions/0048: `/factory forget P-3` (or `3`) retires a project preference.
+  if (c === 'forget') {
+    const n = (args[0] ?? '').match(/^(?:P-?)?(\d+)$/i)?.[1];
+    if (!n || Number(n) < 1)
+      return {
+        ok: false,
+        command: c,
+        args,
+        reason: '`forget` needs a preference number, like `/factory forget P-3`',
+      };
+    return { ok: true, command: c, args: [n] };
   }
   if (c === 'replan') return { ok: true, command: c, args: args.length ? [args.join(' ')] : [] };
   return { ok: true, command: c, args: [] };

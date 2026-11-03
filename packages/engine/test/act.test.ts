@@ -369,3 +369,42 @@ describe('F1 (docs/decisions/0028)', () => {
     );
   });
 });
+
+describe('P1 (docs/decisions/0049)', () => {
+  const outside = (over: Partial<ActInput> = {}) =>
+    base({
+      checks: [
+        { name: 'forbidden_paths', ok: false, required: true },
+        { name: 'test', ok: true, required: true },
+      ],
+      outsidePlan: ['tests/public-repo-links.test.mjs'],
+      reopensLeft: 3,
+      sameFailureStreak: 1,
+      ...over,
+    });
+
+  it('replans when the done work only went outside the plan, to files policy allows', () => {
+    const o = decideAct(outside());
+    expect(o).toMatchObject({ kind: 'decision', action: 'replan', ruleId: 'P1' });
+    expect(o.kind === 'decision' && o.reason).toMatch(/tests\/public-repo-links\.test\.mjs/);
+  });
+
+  it('does not apply when another required check failed, a file is forbidden by policy, or the work is not done', () => {
+    expect(
+      rule(
+        outside({
+          checks: [
+            { name: 'forbidden_paths', ok: false, required: true },
+            { name: 'test', ok: false, required: true },
+          ],
+        }),
+      ),
+    ).not.toBe('P1:replan');
+    expect(rule(outside({ outsidePlan: [] }))).not.toBe('P1:replan');
+    expect(rule(outside({ report: report({ status: 'blocked' }) }))).not.toBe('P1:replan');
+  });
+
+  it('stops replanning when the reopen limit is used up', () => {
+    expect(rule(outside({ reopensLeft: 0 }))).not.toBe('P1:replan');
+  });
+});

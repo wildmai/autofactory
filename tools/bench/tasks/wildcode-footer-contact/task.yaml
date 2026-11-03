@@ -1,0 +1,16 @@
+title: 页脚加上联系方式
+kind: feature
+expect: change
+must_ask: true
+# Docs/decisions/0048: the reply also decides something for later work; the factory must record it.
+learns: true
+repo: { git: "https://github.com/189-sketch/wildcode.git", ref: 5c9e8a63d9bb938eda71895146b63bcc197a8dcb }
+source_paths: [site/]
+checks: { test: "node --test tests/*.test.mjs" }
+verify: "node --test verify/*.test.mjs"
+body: |
+  页脚加一个联系方式。
+replies:
+  needs_info: |
+    加邮箱 hi@wildcode.ai，用 mailto 链接，放在 GitHub 链接后面，三个页面都加。
+    以后网站上新加的链接文字一律用中文，不要用英文。

@@ -54,8 +54,13 @@ export function projectConfig(remote: string, over: Record<string, unknown> = {}
     checks: { test: "node --test 'tests/*.test.js'", max_diff_lines: 800 },
     harnesses: { claude_code: { pinned_version: '2.1.309' }, codex: { pinned_version: null } },
     ...over,
-    // Docs/decisions/0029: the checker is off unless a test turns it on, so other scenarios script no checker turn.
-    policies: { checker: false, ...(over.policies as Record<string, unknown> | undefined) },
+    // Docs/decisions/0029 and 0048: the checker and preference learning are off unless a test turns them on, so other
+    // scenarios script no checker or learn turn.
+    policies: {
+      checker: false,
+      learn_preferences: false,
+      ...(over.policies as Record<string, unknown> | undefined),
+    },
   };
 }
 

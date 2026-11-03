@@ -10,6 +10,7 @@ import {
 } from '@factory/trackers';
 import { type AppContext, configOf, loadProject } from './context';
 import { enqueueOutbox } from './outbox';
+import { ASKING_STATES, forgetPreference, queueLearn } from './preferences';
 import { refreshSpent, spendToday } from './spend';
 
 export type CommandResult = { id: string; accepted: boolean; reason: string | null; duplicate: boolean };
@@ -31,6 +32,7 @@ function toEvent(c: ParsedCommand & { ok: true }, hasWriteAccess: boolean): Work
     case 'type':
       return { type: 'command.type', hasWriteAccess, kind: c.args[0] as 'feature' };
     case 'budget':
+    case 'forget':
       return null;
   }
 }
@@ -75,6 +77,14 @@ export async function applyCommand(
 
     const accepted = reason === null;
     await tx.db.update(commands).set({ accepted, reason }).where(eq(commands.id, id));
+    // Docs/decisions/0048: a replan note may decide something for later work too.
+    if (accepted && a.parsed.ok && a.parsed.command === 'replan' && a.parsed.args[0])
+      await queueLearn(
+        ctx,
+        a.item,
+        { commentId: a.sourceId, author: a.actor, body: a.parsed.args[0], kind: 'replan' },
+        tx,
+      );
     await appendEvent(tx.db, {
       projectId: a.item.projectId,
       workItemId: a.item.id,
@@ -109,6 +119,13 @@ async function dispatch(
   c: ParsedCommand & { ok: true },
   actor: string,
 ): Promise<string | null> {
+  if (c.command === 'forget')
+    return forgetPreference(tx, {
+      projectId: item.projectId,
+      workItemId: item.id,
+      number: Number(c.args[0]),
+      actor,
+    });
   if (c.command === 'budget') {
     const [row] = await tx.db.select().from(workItems).where(eq(workItems.id, item.id)).for('update');
     const usd = Number(c.args[0]);
@@ -174,6 +191,15 @@ export async function handleTrackerComment(
   const { project } = await loadProject(ctx.db, item.projectId);
   const parsed = configOf(project).sync.comment_commands ? parseCommands(comment.body) : [];
   if (!parsed.length) {
+    // Docs/decisions/0048: a reply to a question or an escalation may decide something for later work too; only
+    // from people who may command the factory, so a stranger's comment never becomes a project preference.
+    if (ASKING_STATES.has(item.state) && (await tracker.actorCanCommand(comment.author).catch(() => false)))
+      await queueLearn(ctx, item, {
+        commentId: comment.id,
+        author: comment.author,
+        body: comment.body,
+        kind: 'reply',
+      });
     await ctx.engine.workItem(workItemId, { type: 'comment.added', authorIsBot: false });
     return;
   }

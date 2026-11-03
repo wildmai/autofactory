@@ -546,3 +546,19 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
   request and deletes the factory's branches after judging (`--keep` leaves them). First run:
   `wildcode-how-to-test` passed on GitHub #153 ($0.32, 5 minutes), and `wildcode-404-home` passed on #157: the plan
   said `no_change` and the item was rejected in a minute for $0.10 (before 0045/0046: escalated after 31 minutes, $2.72).
+
+## Project preferences (0048)
+
+- A reply to the factory's questions or to an escalation, and a `/factory replan` note, from a person with write
+  access may decide something for later work too. A small supervisor `learn` run distills it (usually into nothing),
+  the factory records it as P-n, says so on the issue, and every later plan, decision, clarify, worker and checker
+  briefing of the project carries it, fenced. `/factory forget P-n` retires one; `policies.learn_preferences` turns it
+  off. The bench can seed preferences and score learning (`wildcode-footer-contact`), and now waits for the factory's
+  questions before it replies, as a person would.
+
+## Replan when the plan's paths are too narrow (0049)
+
+- Found on GitHub (`wildcode-add-project`, #167): the card needed the repository's allowlist test changed too; the
+  agent did it, `forbidden_paths` failed, and three reworks asked it to undo a needed change until R6 escalated
+  ($0.57). Rule P1 replans instead, naming the files, when that is the only failed required check and policy allows
+  every file; it uses the item's reopen budget.

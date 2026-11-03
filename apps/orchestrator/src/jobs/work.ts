@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { allRequiredOk, commandChecks, runChecks, tail } from '@factory/checks';
+import { allRequiredOk, commandChecks, pathViolations, runChecks, tail } from '@factory/checks';
 import { type Review, type WorkReport, getSchema } from '@factory/contracts';
 import {
   type Db,
@@ -60,6 +60,7 @@ import {
   storeRunLog,
 } from '../context';
 import { latestRun } from '../effects';
+import { activePreferences } from '../preferences';
 import { projectMap } from '../project-map';
 import { refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
 import {
@@ -291,6 +292,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       ? { reproduce: reproducers.has(task.key), fixes: task.dependsOn.filter((k) => reproducers.has(k)) }
       : null,
     rework: await reworkFeedback(ctx, task, item),
+    preferences: await activePreferences(ctx.db, item.projectId),
     issue: {
       key: item.externalKey,
       title: item.title,
@@ -520,6 +522,19 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
   ctx.notify();
 }
 
+/**
+ * Docs/decisions/0049: the files the forbidden_paths check found outside the task's allowed paths, when policy allows
+ * every one of them; none when any is in policies.forbidden_paths (that is never widened by a replan).
+ */
+export function outsidePlan(
+  current: Array<{ name: string; ok: boolean; detail: unknown }>,
+  forbidden: string[],
+): string[] {
+  const failed = current.find((c) => c.name === 'forbidden_paths' && !c.ok);
+  const violations = (failed?.detail as { violations?: string[] } | null)?.violations ?? [];
+  return pathViolations(violations, [], forbidden).length ? [] : violations;
+}
+
 export async function actJob(ctx: AppContext, data: { taskId: string; cycle: number }): Promise<void> {
   const { task, item } = await loadTask(ctx.db, data.taskId);
   if (task.state !== 'deciding' || task.cycle !== data.cycle) return;
@@ -571,6 +586,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     routedFindings: routed,
     readOnly: task.allowedPaths.length === 0,
     reopensLeft: config.policies.max_reopens - (await reopensUsed(ctx.db, item.id)),
+    outsidePlan: outsidePlan(current, config.policies.forbidden_paths),
   };
 
   const approvedBy = await humanApproval(ctx.db, task, item);

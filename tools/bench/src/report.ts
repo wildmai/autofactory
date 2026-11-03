@@ -6,7 +6,11 @@ export type ResultLike = {
   success: boolean;
   reason: string;
   model: string | null;
-  outcome: { finalState: string | null; escalations: number };
+  outcome: {
+    finalState: string | null;
+    escalations: number;
+    preferencesRecorded?: Array<{ title: string; decision: string }>;
+  };
   metrics: {
     costUsd: number;
     minutes: number;
@@ -131,6 +135,13 @@ export function renderMarkdown(results: ResultLike[], regressions: Regression[] 
         `$${r.metrics.costUsd.toFixed(2)} | ${r.metrics.minutes.toFixed(1)} | ${r.metrics.runs} | ` +
         `${r.metrics.humanTouches} | ${esc(decisions) || '-'} |`,
     );
+  }
+  const learned = results.filter((r) => r.outcome.preferencesRecorded?.length);
+  if (learned.length) {
+    lines.push('', '## Preferences recorded (docs/decisions/0048)', '');
+    for (const r of learned)
+      for (const p of r.outcome.preferencesRecorded ?? [])
+        lines.push(`- ${r.id}: **${p.title}**: ${p.decision}`);
   }
   if (regressions) {
     lines.push('', '## Against the baseline', '');

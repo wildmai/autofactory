@@ -10,11 +10,13 @@ import {
   eq,
   inArray,
   newId,
+  preferences,
   projects,
   roleVersions,
   roles,
   sql,
   tasks,
+  withTx,
   workItems,
 } from '@factory/db';
 import { WAITING_ON_PERSON } from '@factory/engine';
@@ -25,6 +27,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { stringify } from 'yaml';
 import { z } from 'zod';
 import { type AppContext, configOf } from '../context';
+import { forgetPreference } from '../preferences';
 import { spendToday } from '../spend';
 import { allowTool, dismissTool, pendingToolRequests } from '../tool-requests';
 
@@ -400,6 +403,29 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
   });
 
   // Refused tool calls waiting for a person (docs/decisions/0037) ----------------------------------------------
+  // Docs/decisions/0048: the project's preferences, active and retired, newest first.
+  app.get('/api/projects/:id/preferences', async (req) => {
+    const id = (req.params as { id: string }).id;
+    return ctx.db
+      .select()
+      .from(preferences)
+      .where(eq(preferences.projectId, id))
+      .orderBy(desc(preferences.number));
+  });
+
+  app.post('/api/projects/:id/preferences/:number/forget', async (req, reply) => {
+    const { id, number } = req.params as { id: string; number: string };
+    const n = Number(number);
+    if (!Number.isInteger(n) || n < 1) return bad(reply, 'number must be a positive integer');
+    const actor = (req.body as { actor?: string } | undefined)?.actor ?? 'console';
+    const reason = await withTx(ctx.database.pool, (tx) =>
+      forgetPreference(tx, { projectId: id, workItemId: null, number: n, actor }),
+    );
+    if (reason) return bad(reply, reason, 404);
+    ctx.notify();
+    return { forgotten: n };
+  });
+
   app.get('/api/tool-requests', async (req, reply) => {
     const id = (req.query as { project?: string }).project;
     if (!id) return bad(reply, 'project is required');

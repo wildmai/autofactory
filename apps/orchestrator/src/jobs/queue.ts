@@ -20,6 +20,7 @@ export const QUEUES = [
   'maintenance',
   'role-test',
   'notify',
+  'learn',
 ] as const;
 export type QueueName = (typeof QUEUES)[number];
 
@@ -56,6 +57,7 @@ const NO_RETRY: ReadonlySet<QueueName> = new Set([
   'integrate',
   'checker',
   'role-test',
+  'learn',
 ]);
 
 export class PgBossQueue implements JobQueue {

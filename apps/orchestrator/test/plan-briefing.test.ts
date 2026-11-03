@@ -1,6 +1,7 @@
 // Docs/decisions/0045: the plan briefing names the project's real check commands and says a plan may change nothing.
 import { parseFactoryConfig } from '@factory/registry';
 import { describe, expect, it } from 'vitest';
+import { outsidePlan } from '../src/jobs/work';
 import { NO_CHANGE_RULE, checksSection } from '../src/strategies/supervisor';
 
 const config = (checks: Record<string, unknown>) =>
@@ -27,5 +28,20 @@ describe('plan briefing (docs/decisions/0045)', () => {
     expect(NO_CHANGE_RULE).toMatch(/set no_change to the reason/);
     expect(NO_CHANGE_RULE).toMatch(/files and lines/);
     expect(NO_CHANGE_RULE).toMatch(/Do not plan tasks that only confirm/);
+  });
+});
+
+describe('outsidePlan (docs/decisions/0049)', () => {
+  const failed = (violations: string[]) => [
+    { name: 'forbidden_paths', ok: false, detail: { changed: violations, violations } },
+  ];
+  it('lists files outside the plan when policy allows them all', () => {
+    expect(outsidePlan(failed(['tests/a.test.mjs']), ['.github/workflows/**'])).toEqual(['tests/a.test.mjs']);
+  });
+  it('is empty when one file is forbidden by policy, or the check passed', () => {
+    expect(
+      outsidePlan(failed(['tests/a.test.mjs', '.github/workflows/ci.yml']), ['.github/workflows/**']),
+    ).toEqual([]);
+    expect(outsidePlan([{ name: 'forbidden_paths', ok: true, detail: {} }], [])).toEqual([]);
   });
 });

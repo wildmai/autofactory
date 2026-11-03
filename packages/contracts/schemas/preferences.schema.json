@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Preferences",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["preferences"],
+  "properties": {
+    "preferences": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "decision"],
+        "properties": {
+          "title": { "type": "string" },
+          "decision": { "type": "string" }
+        }
+      }
+    }
+  }
+}

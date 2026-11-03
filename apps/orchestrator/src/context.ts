@@ -97,7 +97,23 @@ export interface Supervisor {
     mode?: 'decide' | 'recover',
   ): Promise<{ decision: Decision; runId: string | null }>;
   triage(project: ProjectRow, item: WorkItemRow): Promise<TriageResult>;
+  /**
+   * Docs/decisions/0048: what a person's reply decides for later work in the project, if anything. Absent on
+   * strategies that do not learn (the fixed M1 planner).
+   */
+  learn?(
+    project: ProjectRow,
+    item: WorkItemRow,
+    input: LearnInput,
+  ): Promise<{ preferences: Array<{ title: string; decision: string }>; runId: string | null }>;
 }
+
+/** A person's reply, what the factory had asked or reported before it, and the preferences already recorded. */
+export type LearnInput = {
+  reply: { author: string; body: string; kind: 'reply' | 'replan' };
+  asked: string | null;
+  existing: Array<{ number: number; title: string; decision: string }>;
+};
 
 /** Abort handles for runs executing in this process (kill on stop, pause and supersede). */
 export class RunRegistry {

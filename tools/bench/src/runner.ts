@@ -4,7 +4,19 @@
 // reply is scripted, then judges.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { events, and, asc, decisions, eq, plans, runs, tasks as taskRows, workItems } from '@factory/db';
+import {
+  events,
+  and,
+  asc,
+  decisions,
+  eq,
+  newId,
+  plans,
+  preferences,
+  runs,
+  tasks as taskRows,
+  workItems,
+} from '@factory/db';
 import { ensureDatabase, resetDb } from '@factory/db/testing';
 import { type AppOverrides, createApp } from '@factory/orchestrator/app';
 import { loadEnv } from '@factory/orchestrator/env';
@@ -201,6 +213,17 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
     const project = (await request('POST', '/api/projects', { config: projectConfig(task, host, o) })) as {
       id: string;
     };
+    if (task.preferences.length)
+      await app.ctx.db.insert(preferences).values(
+        task.preferences.map((p, i) => ({
+          id: newId(),
+          projectId: project.id,
+          number: i + 1,
+          title: p.title,
+          decision: p.decision,
+          author: 'bench',
+        })),
+      );
     const binding = (await request('POST', `/api/projects/${project.id}/bindings/github`, {
       token: host.bindingToken(),
     })) as { id: string };
@@ -244,12 +267,23 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
       if (state && FINAL.has(state)) {
         // The PR is opened through the outbox after the state change; give it a moment.
         if (state === 'awaiting_approval')
-          await until(async () => (await host.prUrl(opened)) !== null, 60_000).catch(() => {});
+          await until(
+            async () => (await host.prUrl(opened)) !== null,
+            60_000,
+            host.kind === 'github' ? 5000 : 250,
+          ).catch(() => {});
         break;
       }
       if (state && WAITING_ON_PERSON.has(state)) {
         const reply = task.replies[state as keyof BenchTask['replies']];
         if (reply && !replied.has(state)) {
+          // A person answers the factory's questions, so wait until they are posted (0048: the learn run reads them).
+          if (state === 'needs_info')
+            await until(
+              async () => (await host.factoryComments(opened)).some((c) => c.includes('step=clarify')),
+              120_000,
+              host.kind === 'github' ? 5000 : 250,
+            ).catch(() => log(`${task.id}: no questions posted within 2 min; replying anyway`));
           replied.add(state);
           humanTouches += 1;
           await host.comment(issue, reply);
@@ -305,11 +339,11 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
   }
 }
 
-async function until(fn: () => Promise<boolean>, ms: number): Promise<void> {
+async function until(fn: () => Promise<boolean>, ms: number, everyMs = 250): Promise<void> {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (await fn().catch(() => false)) return;
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, everyMs));
   }
   throw new Error('bench: timed out waiting');
 }
@@ -384,6 +418,14 @@ async function collectOutcome(
     projectChecks,
     srcChanged,
     botComments: await p.host.factoryComments(p.issue),
+    preferencesRecorded: p.itemId
+      ? (
+          await db
+            .select({ title: preferences.title, decision: preferences.decision })
+            .from(preferences)
+            .where(eq(preferences.workItemId, p.itemId))
+        ).map((r) => ({ title: r.title, decision: r.decision }))
+      : [],
     workerRunsBeforeAsk,
     escalations,
   };

@@ -67,6 +67,12 @@ const TaskFile = z
     /** Runs the hidden tests, with verify/ copied into the result's checkout. */
     verify: z.string().default("node --test 'verify/*.test.js'"),
     timeout_minutes: z.number().positive().default(45),
+    /** Docs/decisions/0048: a reply decides something for later work; the factory must record a preference. */
+    learns: z.boolean().default(false),
+    /** Docs/decisions/0048: preferences recorded before the issue opens, as earlier issues would have left them. */
+    preferences: z
+      .array(z.object({ title: z.string().min(1), decision: z.string().min(1) }).strict())
+      .default([]),
   })
   .strict();
 

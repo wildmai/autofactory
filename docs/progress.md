@@ -492,3 +492,10 @@ about the project.
 ## autofactory 0.2.9
 
 Decision 0041: `factory uninstall` removes the service, stops the embedded Postgres and deletes the home after asking.
+
+## Every seed role runs on Claude Code (0042)
+
+- The seed `frontend` and `reviewer` roles name `claude_code`, so every seed agent runs on Claude (asked for by the
+  operator, so benchmarks compare one model family). A task the plan leaves at `harness: null` runs on its role's
+  harness, the reviewer included; 0007's "review on the other harness" rule is gone. The M4 scenario names Codex for
+  its frontend task in the plan, so two harnesses still run in parallel there.

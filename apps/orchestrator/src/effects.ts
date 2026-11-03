@@ -435,7 +435,6 @@ export class FactorySink implements EffectSink {
     const { project } = await loadProject(tx.db, item.projectId);
     const config = configOf(project);
     const body = plan.body as Plan;
-    const chosen = new Map<string, 'claude_code' | 'codex'>();
     // Accepted work survives a replan (docs/decisions/0012): a task the new plan lists with the same key and role
     // as an accepted one moves into the new plan as it is, instead of running again.
     const accepted = new Map(
@@ -456,15 +455,13 @@ export class FactorySink implements EffectSink {
           .update(tasks)
           .set({ planId: plan.id, updatedAt: new Date() })
           .where(eq(tasks.id, kept.id));
-        chosen.set(t.key, kept.harness);
         carried.push(t.key);
         continue;
       }
       const role = await currentRoleVersion(tx.db, t.role);
       if (!role) throw new Error(`plan.apply: role ${t.role} has no published version`);
       const spec = parseRoleSpec(role.spec);
-      const harness = t.harness ?? pickHarness(t, spec, chosen, (h) => this.ctx.harnessAvailable(h, config));
-      chosen.set(t.key, harness);
+      const harness = t.harness ?? pickHarness(spec, (h) => this.ctx.harnessAvailable(h, config));
       await tx.db.insert(tasks).values({
         id: newId(),
         workItemId: item.id,
@@ -494,25 +491,16 @@ export class FactorySink implements EffectSink {
 }
 
 /**
- * Harness for a task the plan left at null. A reviewer runs on the other harness from most of the work it
- * reviews, so a second model looks at the change (M4); other roles use their default. When the preferred
- * harness is not available, the other one is used, so a host without Codex still finishes the plan.
+ * Harness for a task the plan left at null: the role's own harness (docs/decisions/0042). When it is not
+ * available, the other one is used, so a host without Codex still finishes a plan that names a Codex role.
  */
 export function pickHarness(
-  t: Plan['tasks'][number],
-  spec: { id: string; harness: 'claude_code' | 'codex' },
-  chosen: Map<string, 'claude_code' | 'codex'>,
+  spec: { harness: 'claude_code' | 'codex' },
   available: (h: 'claude_code' | 'codex') => boolean,
 ): 'claude_code' | 'codex' {
-  const flip = (h: 'claude_code' | 'codex') => (h === 'codex' ? 'claude_code' : 'codex');
-  let preferred = spec.harness;
-  if (spec.id === 'reviewer') {
-    const reviewed = t.depends_on.map((k) => chosen.get(k)).filter((h): h is 'claude_code' | 'codex' => !!h);
-    const claude = reviewed.filter((h) => h === 'claude_code').length;
-    if (reviewed.length) preferred = claude * 2 >= reviewed.length ? 'codex' : 'claude_code';
-  }
-  if (available(preferred)) return preferred;
-  return available(flip(preferred)) ? flip(preferred) : preferred;
+  const other = spec.harness === 'codex' ? 'claude_code' : 'codex';
+  if (available(spec.harness)) return spec.harness;
+  return available(other) ? other : spec.harness;
 }
 
 /** Latest run of a task, for job handlers. */

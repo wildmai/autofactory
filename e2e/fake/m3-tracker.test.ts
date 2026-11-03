@@ -78,7 +78,7 @@ describe('M3 tracker as project management (fake)', () => {
         'factory:cycle/1',
       ]),
     );
-    expect(subs[2]!.labels).toContain('factory:harness/codex');
+    expect(subs[2]!.labels).toContain('factory:harness/claude_code');
     expect(subs[1]!.body).toContain(`Blocked by #${subs[0]!.externalId}`);
     expect(subs[0]!.body).toContain(`Part of #${issue.externalId}`);
 

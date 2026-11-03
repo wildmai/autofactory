@@ -455,7 +455,7 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     expect(d.judgments.some((j) => j.checkpoint === 'intake.triage' && j.source === 'jev')).toBe(true);
     expect(d.judgments.filter((j) => j.checkpoint === 'check.acceptance').length).toBeGreaterThanOrEqual(6);
     expect(d.runs.some((r) => r.kind === 'supervisor' && r.status === 'succeeded')).toBe(true);
-    expect(d.runs.find((r) => r.roleId === 'reviewer')?.harness).toBe('codex');
+    expect(d.runs.find((r) => r.roleId === 'reviewer')?.harness).toBe('claude_code');
     expect(jev!.requests.some((r) => r.checkpoint === 'intake.triage')).toBe(true);
 
     expect(remoteFile(remote, 'factory/gh-1', 'tests/greet-edge.test.js')).toContain('empty name');

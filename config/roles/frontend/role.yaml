@@ -2,7 +2,7 @@ id: frontend
 name: Frontend developer
 group: worker
 description: Builds UI against the contract, mocking it until the backend lands.
-harness: codex
+harness: claude_code
 model: null
 prompt_file: prompt.md
 workspace: worktree

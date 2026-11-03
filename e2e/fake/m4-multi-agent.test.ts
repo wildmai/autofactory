@@ -31,7 +31,15 @@ const parallelPlan = () =>
       depends_on: [],
       allowed_paths: ['docs/contracts/**'],
     },
-    { key: 'fe', role: 'frontend', title: 'Greeting page', depends_on: ['ar'], allowed_paths: ['web/**'] },
+    {
+      key: 'fe',
+      role: 'frontend',
+      title: 'Greeting page',
+      depends_on: ['ar'],
+      allowed_paths: ['web/**'],
+      // Every seed role runs on Claude Code (docs/decisions/0042); the plan names Codex for one task.
+      harness: 'codex',
+    },
     {
       key: 'be',
       role: 'backend',
@@ -79,8 +87,8 @@ async function expectParallelRun(s: Stack, key: string) {
   // The two runs overlapped in time.
   expect(Date.parse(fe.startedAt)).toBeLessThan(Date.parse(be.endedAt));
   expect(Date.parse(be.startedAt)).toBeLessThan(Date.parse(fe.endedAt));
-  // Most of the reviewed work ran on Claude Code, so the reviewer ran on Codex.
-  expect(runs.find((r) => r.roleId === 'reviewer')!.harness).toBe('codex');
+  // The reviewer runs on its role's harness (docs/decisions/0042).
+  expect(runs.find((r) => r.roleId === 'reviewer')!.harness).toBe('claude_code');
   // Everything merged into the integration branch.
   const branch = integrationBranch(key);
   expect(remoteFile(s.remote, branch, 'web/greet.html')).toContain('greeting');

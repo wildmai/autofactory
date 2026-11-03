@@ -2,7 +2,7 @@ id: reviewer
 name: Reviewer
 group: worker
 description: Reviews diffs written by other agents for correctness, security and contract drift.
-harness: codex
+harness: claude_code
 model: null
 prompt_file: prompt.md
 workspace: readonly_checkout

@@ -20,6 +20,8 @@ export type PlanTask = {
   depends_on: string[];
   allowed_paths: string[];
   title: string;
+  /** A plan may name a harness for a task; null runs it on its role's harness (docs/decisions/0042). */
+  harness?: 'claude_code' | 'codex' | null;
 };
 export function plan(tasks: PlanTask[]) {
   return {
@@ -29,7 +31,7 @@ export function plan(tasks: PlanTask[]) {
     needs_human_approval: false,
     tasks: tasks.map((t) => ({
       ...t,
-      harness: null,
+      harness: t.harness ?? null,
       goal: t.title,
       acceptance: ac(t.title),
       estimate_minutes: 20,
@@ -37,7 +39,7 @@ export function plan(tasks: PlanTask[]) {
   };
 }
 
-/** Feature plan: backend → tester → reviewer (the reviewer runs on Codex, its role default). */
+/** Feature plan: backend → tester → reviewer (every seed role runs on Claude Code, docs/decisions/0042). */
 export const featurePlan = (suffix = '') =>
   plan([
     {

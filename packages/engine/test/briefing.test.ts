@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { UNTRUSTED_LINE, capBriefing, compileWorkerPrompt, fenceUntrusted } from '../src/briefing';
+import {
+  REPRODUCE_SECTION,
+  UNTRUSTED_LINE,
+  capBriefing,
+  compileWorkerPrompt,
+  fenceUntrusted,
+} from '../src/briefing';
 
 const issue = {
   key: 'GH #142',
@@ -159,6 +165,44 @@ describe('compileWorkerPrompt (section 8.3)', () => {
     expect(p).toContain('## Recheck');
     expect(p).toContain('- blocker: No header row (src/export.js), owned by be');
     expect(p).toContain('### Fix by be\nAdded the header row');
+  });
+});
+
+describe('bug briefings (docs/decisions/0044)', () => {
+  const base = {
+    task: {
+      key: 'qa1',
+      title: 'Reproduce',
+      goal: 'Write a failing test',
+      cycle: 1,
+      maxCycles: 2,
+      criteria: [{ id: 'AC1', text: 'a test fails on the current code' }],
+      allowedPaths: ['tests/**'],
+    },
+    workItemKey: 'GH #7',
+    forbiddenPaths: [],
+    dependencies: [],
+    issue,
+    nonce: 'n',
+  };
+
+  it('tells the reproduce task its test must fail, before how to work', () => {
+    const p = compileWorkerPrompt({ ...base, bug: { reproduce: true, fixes: [] } });
+    expect(p).toContain(REPRODUCE_SECTION);
+    expect(p.indexOf('## Reproduce the bug')).toBeLessThan(p.indexOf('## How to work'));
+    expect(p).not.toContain('## Make the failing test pass');
+  });
+
+  it('tells the fix task which failing tests to make pass', () => {
+    const p = compileWorkerPrompt({ ...base, bug: { reproduce: false, fixes: ['qa1'] } });
+    expect(p).toContain('## Make the failing test pass\n\nqa1 wrote a test that fails');
+    expect(p).not.toContain('## Reproduce the bug');
+  });
+
+  it('says nothing about bugs otherwise', () => {
+    const p = compileWorkerPrompt(base);
+    expect(p).not.toContain('## Reproduce the bug');
+    expect(p).not.toContain('## Make the failing test pass');
   });
 });
 

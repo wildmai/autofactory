@@ -7,6 +7,7 @@ import {
   criticalPathMinutes,
   dueDate,
   globsOverlap,
+  reproduceTaskKeys,
   validatePlan,
 } from '../src/plan';
 
@@ -165,5 +166,25 @@ describe('globs, critical path and due dates', () => {
     ).toBe('2026-10-26');
     // 120 min × 1.5 = 3 h after Thursday 10:00 UTC → Thursday.
     expect(dueDate(featurePlan().tasks, new Date('2026-10-22T10:00:00Z'), 'UTC')).toBe('2026-10-22');
+  });
+});
+
+describe('reproduceTaskKeys (docs/decisions/0044)', () => {
+  const t = (key: string, role: string, depends_on: string[] = []) => ({ key, role, depends_on });
+  const plan = [
+    t('qa1', 'tester'),
+    t('be', 'backend', ['qa1']),
+    t('qa2', 'tester', ['be']),
+    t('rv', 'reviewer', ['qa1', 'be', 'qa2']),
+  ];
+
+  it('finds the tester task a bug fix builds on, not the tester that verifies the fix', () => {
+    expect(reproduceTaskKeys('bug', plan)).toEqual(new Set(['qa1']));
+  });
+
+  it('is empty outside bugs, and for a tester no developer builds on', () => {
+    expect(reproduceTaskKeys('feature', plan).size).toBe(0);
+    expect(reproduceTaskKeys('bug', [t('qa', 'tester'), t('be', 'backend')]).size).toBe(0);
+    expect(reproduceTaskKeys(null, plan).size).toBe(0);
   });
 });

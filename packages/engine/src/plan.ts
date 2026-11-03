@@ -50,6 +50,26 @@ export function ancestors(tasks: Pick<PlanTask, 'key' | 'depends_on'>[], key: st
   return out;
 }
 
+/**
+ * Docs/decisions/0044: the tasks that reproduce a bug. In a `bug` work item, a tester task that no developer task
+ * comes before, and that a developer task builds on, writes a test that fails until the fix lands.
+ */
+export function reproduceTaskKeys(
+  kind: string | null,
+  tasks: Array<Pick<PlanTask, 'key' | 'depends_on'> & { role: string }>,
+): Set<string> {
+  const out = new Set<string>();
+  if (kind !== 'bug') return out;
+  const devs = tasks.filter((t) => DEVELOPER_ROLES.has(t.role));
+  for (const t of tasks) {
+    if (t.role !== 'tester') continue;
+    const before = ancestors(tasks, t.key);
+    if (devs.some((d) => before.has(d.key))) continue;
+    if (devs.some((d) => ancestors(tasks, d.key).has(t.key))) out.add(t.key);
+  }
+  return out;
+}
+
 /** The literal directory prefix of a glob, as path segments ('src/api/**' → ['src', 'api']). */
 export function globPrefix(glob: string): string[] {
   const segs = glob.split('/').filter(Boolean);

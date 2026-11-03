@@ -27,6 +27,7 @@ import {
   compileWorkerPrompt,
   decideAct,
   decideHumanApproval,
+  reproduceTaskKeys,
   waitsForPerson,
 } from '@factory/engine';
 import {
@@ -91,6 +92,16 @@ export function agentEnv(ctx: AppContext, config: FactoryConfig): Record<string,
       if (k.startsWith('FAKE_') && v !== undefined) env[k] = v;
   }
   return env;
+}
+
+/** Docs/decisions/0044: the reproduce tasks of the task's plan, when the work item is a bug. */
+async function reproduceKeys(ctx: AppContext, task: TaskRow, item: WorkItemRow): Promise<Set<string>> {
+  if (item.kind !== 'bug') return new Set();
+  const rows = await ctx.db
+    .select({ key: tasks.key, role: tasks.roleId, depends_on: tasks.dependsOn })
+    .from(tasks)
+    .where(eq(tasks.planId, task.planId));
+  return reproduceTaskKeys(item.kind, rows);
 }
 
 /** Rework feedback for cycle n comes from the ledger of cycle n-1 (section 8.3 item 5). */
@@ -254,6 +265,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     )
   ).rows[0];
   const goal = plan?.body.tasks.find((t) => t.key === task.key)?.goal ?? task.title;
+  const reproducers = await reproduceKeys(ctx, task, item);
   const tracker = await ctx.trackers.forProject(project.id, item.provider as 'github' | 'linear');
   const comments = tracker
     ? ((await tracker.getIssue(item.externalId).catch(() => null))?.comments ?? [])
@@ -275,6 +287,9 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     checks: projectChecks,
     dependencies,
     project: projectMap(path),
+    bug: reproducers.size
+      ? { reproduce: reproducers.has(task.key), fixes: task.dependsOn.filter((k) => reproducers.has(k)) }
+      : null,
     rework: await reworkFeedback(ctx, task, item),
     issue: {
       key: item.externalKey,
@@ -453,6 +468,14 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
     roleRules,
     logDir: join(ctx.env.FACTORY_HOME, 'artifacts', run?.id ?? task.id, 'checks'),
   });
+  // Docs/decisions/0044: a bug's reproduce task writes a test that must fail, so its test check is not required.
+  if ((await reproduceKeys(ctx, task, item)).has(task.key)) {
+    for (const c of outcomes)
+      if (c.name === 'test') {
+        c.required = false;
+        c.summary = `${c.summary} (not required: this task reproduces the bug, so its new test is expected to fail)`;
+      }
+  }
   for (const c of outcomes) {
     await ctx.db.insert(checks).values({
       id: newId(),

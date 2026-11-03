@@ -512,3 +512,10 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
   docs, question, a report that is not a bug, an issue too vague to build) and 6 on the operator's real site,
   `189-sketch/wildcode` at a pinned commit (fetched with `GH_TOKEN` for that git command only). `pnpm bench --check`
   checks every task without a model; the unit tests do the same for the local ones.
+
+## A bug's reproduce task is accepted with its new test failing (0044)
+
+- Found by the first benchmark run (`bug-paginate`, Haiku 4.5): the bug playbook's tester wrote the failing test it
+  was asked for, the required test check failed, R8 sent it back and R10 replanned into the same plan, twice in eight
+  minutes. A bug's reproduce task (a tester that every fix builds on) now has an optional test check, and the
+  briefings tell it to write a failing test and the fix task to make that test pass.

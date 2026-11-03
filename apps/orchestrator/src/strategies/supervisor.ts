@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { commandChecks } from '@factory/checks';
 import { type Decision, type Plan, type Triage, getSchema } from '@factory/contracts';
 import { and, asc, decisions, eq, plans, roleVersions, roles, tasks } from '@factory/db';
 import {
@@ -114,6 +115,24 @@ export const GOAL_RULES = [
   'Acceptance criteria are checks on the result (a test passes, a file has this), each one sentence. Restate the spec criteria a task must meet rather than pointing at them by number alone.',
 ].join('\n');
 
+/**
+ * Docs/decisions/0045: a plan may say the code already does what the issue asks. Planning tasks that only re-verify
+ * it (a spec, a styling check, a test run and a review of nothing) cost four runs and a person's review of an empty PR.
+ */
+export const NO_CHANGE_RULE =
+  'Read the code the issue is about before planning. If it already does what the issue asks (the reported bug does not happen, the requested feature is there), set no_change to the reason a person can check, naming the files and lines that show it, and return no tasks. Otherwise set no_change to null. Do not plan tasks that only confirm that nothing needs to change.';
+
+/** Docs/decisions/0045: the commands the factory runs, so goals and criteria name real ones. */
+export function checksSection(config: ReturnType<typeof configOf>): BriefingSection {
+  const named = commandChecks(config.checks);
+  return {
+    name: 'checks',
+    full: named.length
+      ? `## Checks\n\nThe factory runs these commands on every task and on the merged work. Name these commands in goals and criteria, not others:\n${named.map((c) => `- ${c.name}: \`${c.command}\``).join('\n')}`
+      : '## Checks\n\nThe project configures no check commands.',
+  };
+}
+
 export const TRIAGE_KINDS = [
   'feature',
   'bug',
@@ -185,6 +204,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
           '- Every task needs at least one acceptance criterion with an id (AC1, AC2, ...). Writing roles need allowed_paths.',
         ].join('\n'),
       },
+      checksSection(config),
       { name: 'repo', full: await repoMap(ctx, project) },
     ];
     if (mode === 'replan') {
@@ -226,7 +246,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     sections.push(await issueSection(ctx, project, item));
     sections.push({
       name: 'output',
-      full: `## Output\n\nReturn ${mode === 'replan' ? 'the next version of the plan' : 'a plan'} matching the provided schema: tasks a single role can finish in one cycle, with keys, roles, dependencies, allowed paths, acceptance criteria and estimates in minutes.\n\n${GOAL_RULES}${mode === 'replan' ? ' An accepted task listed again with the same key and role is kept as accepted and does not run again; give work that must be redone a new key.' : ''}`,
+      full: `## Output\n\nReturn ${mode === 'replan' ? 'the next version of the plan' : 'a plan'} matching the provided schema: tasks a single role can finish in one cycle, with keys, roles, dependencies, allowed paths, acceptance criteria and estimates in minutes.\n\n${GOAL_RULES}${mode === 'replan' ? ' An accepted task listed again with the same key and role is kept as accepted and does not run again; give work that must be redone a new key.' : ''}\n\n${NO_CHANGE_RULE}`,
     });
     const r = await runRole(ctx, {
       project,

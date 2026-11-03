@@ -634,7 +634,11 @@ export async function supervisorJob(
     runId: outcome.runId,
     active: false,
   });
-  await ctx.engine.workItem(item.id, { type: 'plan.valid' });
+  const noChange = outcome.plan.no_change;
+  await ctx.engine.workItem(
+    item.id,
+    noChange !== null ? { type: 'plan.no_change', reason: noChange.trim() } : { type: 'plan.valid' },
+  );
   ctx.notify();
 }
 

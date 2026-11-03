@@ -3,7 +3,7 @@
   "title": "Plan",
   "type": "object",
   "additionalProperties": false,
-  "required": ["summary", "assumptions", "tasks", "risks", "needs_human_approval"],
+  "required": ["summary", "assumptions", "tasks", "risks", "needs_human_approval", "no_change"],
   "properties": {
     "summary": { "type": "string" },
     "assumptions": { "type": "array", "items": { "type": "string" } },
@@ -49,6 +49,10 @@
       }
     },
     "risks": { "type": "array", "items": { "type": "string" } },
-    "needs_human_approval": { "type": "boolean" }
+    "needs_human_approval": { "type": "boolean" },
+    "no_change": {
+      "type": ["string", "null"],
+      "description": "Docs/decisions/0045: when the code already does what the issue asks, why, with the files and lines that show it; then tasks is empty. Otherwise null."
+    }
   }
 }

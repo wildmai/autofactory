@@ -519,3 +519,12 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
   was asked for, the required test check failed, R8 sent it back and R10 replanned into the same plan, twice in eight
   minutes. A bug's reproduce task (a tester that every fix builds on) now has an optional test check, and the
   briefings tell it to write a failing test and the fix task to make that test pass.
+
+## A plan can say nothing needs to change (0045)
+
+- Found by the benchmark (`wildcode-404-home`, Haiku 4.5): the issue asked for a "back home" button the 404 page
+  already has. The supervisor noticed ("tasks verification-only") and still planned a spec, a styling check, a tester
+  and a reviewer, because a plan needed tasks; its goals also named `pnpm test:unit`, which the repository does not
+  have. A plan now has `no_change` (the reason with files and lines, and no tasks): the item is rejected with that
+  evidence, and `/factory replan <what you see>` overrules it. The plan briefing lists the project's real check
+  commands.

@@ -1,4 +1,5 @@
 // Docs/decisions/0036: a finished item never makes a new issue a duplicate, and a person can overrule a rejection.
+// Docs/decisions/0045: a plan that finds nothing to change rejects the item with its evidence, the same way.
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -74,5 +75,47 @@ describe('rejections (0036)', () => {
     await left(s, a.externalKey, ['rejected']);
     const d = await s.detail(a.externalKey);
     expect(d.item.kind).toBe('feature');
+  });
+
+  it('rejects an item whose plan finds nothing to change, with the evidence, and plans it on /factory replan', async () => {
+    const nothing = {
+      ...featurePlan(),
+      tasks: [],
+      no_change: 'site/404.html:39 already has a 回到首页 button linking to ./',
+    };
+    stack = await startStack(
+      scratch,
+      [
+        {
+          checkpoint: 'intake.triage',
+          answers: { kind: choice(KINDS, 'bug', 0.95), high_risk: { noul: 0.05 } },
+        },
+      ],
+      { turns: [turns.plan(nothing), turns.plan(featurePlan(), 4)] },
+    );
+    const s = stack;
+    const i = await s.openIssue('The 404 page has no way back home');
+    await s.reach(i.externalKey, 'rejected');
+
+    const d = await s.detail(i.externalKey);
+    expect(d.tasks).toEqual([]);
+    expect(d.runs.filter((r) => r.kind === 'worker')).toEqual([]);
+    expect(s.app.tracker.prs.size).toBe(0);
+    await waitFor(
+      async () =>
+        s.app.tracker
+          .commentsOn(i.externalId)
+          .some(
+            (c) =>
+              c.body.includes('found nothing to change: site/404.html:39 already has a 回到首页 button') &&
+              c.body.includes('/factory replan <what you see>'),
+          ),
+      { what: 'no-change comment' },
+    );
+
+    // The person still sees it: the rejection is overruled like any other (0036).
+    s.app.tracker.comment(i.externalId, '/factory replan it is gone on mobile', 'alice');
+    await s.reconcile();
+    await left(s, i.externalKey, ['rejected']);
   });
 });

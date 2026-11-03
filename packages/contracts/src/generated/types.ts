@@ -20,6 +20,10 @@ estimate_minutes: number
 }[]
 risks: string[]
 needs_human_approval: boolean
+/**
+ * Docs/decisions/0045: when the code already does what the issue asks, why, with the files and lines that show it; then tasks is empty. Otherwise null.
+ */
+no_change: (string | null)
 }
 
 export interface WorkReport {

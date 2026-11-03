@@ -331,6 +331,8 @@ export class FactorySink implements EffectSink {
         const text: Record<string, string> = {
           questions: 'needs more detail before work can start. Questions follow.',
           rejected: `will not work on this: ${reason ?? 'out of scope'}.`,
+          // Docs/decisions/0045: the evidence goes to the person, who can overrule it (docs/decisions/0036).
+          no_change: `found nothing to change: ${reason ?? 'the code already does this'}\n\nIf it still happens, reply with \`/factory replan <what you see>\` and the factory plans it.`,
           ask_type: `is not sure what kind of work this is (${reason ?? 'low confidence'}). Reply with \`/factory type <feature|bug|refactor|docs|ops|idea|question>\`.`,
           done: 'is done with this item. Thanks!',
           paused: 'paused this item. Resume with `/factory resume`.',

@@ -81,6 +81,8 @@ export type WorkItemEvent =
   | { type: 'claim.lost'; reason: string }
   | { type: 'plan.valid' }
   | { type: 'plan.invalid'; attempt: number; errors: string[] }
+  /** Docs/decisions/0045: the supervisor found that the code already does what the issue asks. */
+  | { type: 'plan.no_change'; reason: string }
   | { type: 'task.settled'; allAccepted: boolean }
   | { type: 'task.replan_requested'; reason: string }
   | { type: 'task.escalated'; reason: string }
@@ -108,6 +110,7 @@ export type WorkItemEffect =
         | 'triaged'
         | 'questions'
         | 'rejected'
+        | 'no_change'
         | 'ask_type'
         | 'approval'
         | 'done'
@@ -304,6 +307,9 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
           next: 'in_progress',
           effects: [{ type: 'plan.apply' }, { type: 'schedule' }, { type: 'status.sync' }],
         };
+      // Docs/decisions/0045: nothing to change. Rejected, so `/factory replan <note>` overrules it (0036).
+      if (event.type === 'plan.no_change')
+        return { next: 'rejected', effects: [comment('no_change', event.reason), { type: 'status.sync' }] };
       if (event.type === 'plan.invalid') {
         if (event.attempt >= 2) {
           const reason = `The plan failed validation twice: ${event.errors.slice(0, 3).join('; ')}`;
@@ -350,6 +356,17 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
         return {
           next: 'in_progress',
           effects: [{ type: 'plan.apply' }, { type: 'schedule' }, { type: 'status.sync' }],
+        };
+      // Docs/decisions/0045: what the tasks found shows nothing needs to change (a bug that does not reproduce).
+      if (event.type === 'plan.no_change')
+        return {
+          next: 'rejected',
+          effects: [
+            { type: 'attention.clear' },
+            { type: 'subissues.close' },
+            comment('no_change', event.reason),
+            { type: 'status.sync' },
+          ],
         };
       if (event.type === 'plan.invalid') {
         if (event.attempt >= 2) {

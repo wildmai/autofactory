@@ -30,6 +30,7 @@ const plan = (tasks: T[]): Plan => ({
   assumptions: [],
   tasks,
   risks: [],
+  no_change: null,
   needs_human_approval: false,
 });
 const ctx = (over: Partial<PlanValidationContext> = {}): PlanValidationContext => ({
@@ -186,5 +187,25 @@ describe('reproduceTaskKeys (docs/decisions/0044)', () => {
     expect(reproduceTaskKeys('feature', plan).size).toBe(0);
     expect(reproduceTaskKeys('bug', [t('qa', 'tester'), t('be', 'backend')]).size).toBe(0);
     expect(reproduceTaskKeys(null, plan).size).toBe(0);
+  });
+});
+
+describe('a plan that changes nothing (docs/decisions/0045)', () => {
+  const bug = ctx({ playbook: playbooks.get('bug')! });
+  const none = (reason: string | null, tasks: T[] = []): Plan => ({ ...plan(tasks), no_change: reason });
+
+  it('is valid with a reason and no tasks, whatever the playbook requires', () => {
+    expect(validatePlan(none('site/404.html:39 already has 回到首页'), bug)).toEqual([]);
+  });
+
+  it('refuses tasks next to a reason, and an empty reason', () => {
+    expect(validatePlan(none('done already', [task('be', 'backend')]), bug)).toEqual([
+      'A plan with no_change has no tasks: set no_change to null to plan work.',
+    ]);
+    expect(validatePlan(none('  '), bug)[0]).toMatch(/no_change is empty/);
+  });
+
+  it('still needs tasks when no_change is null', () => {
+    expect(validatePlan(none(null), bug)).toContain('The plan has no tasks.');
   });
 });

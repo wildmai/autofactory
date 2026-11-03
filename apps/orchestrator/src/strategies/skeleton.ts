@@ -73,6 +73,7 @@ export const skeletonSupervisor: Supervisor = {
         assumptions: ['Single-task walking-skeleton plan (no supervisor configured).'],
         risks: [],
         needs_human_approval: false,
+        no_change: null,
         tasks: [
           {
             key: 'impl',

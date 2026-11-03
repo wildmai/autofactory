@@ -97,6 +97,13 @@ function hasRole(tasks: PlanTask[], roles: string[]): PlanTask[] {
 export function validatePlan(plan: Plan, ctx: PlanValidationContext): string[] {
   const errors: string[] = [];
   const tasks = plan.tasks;
+  // Docs/decisions/0045: a plan that changes nothing has a reason and no tasks; nothing else applies to it.
+  if (plan.no_change !== null) {
+    if (!plan.no_change.trim())
+      errors.push('no_change is empty: give the reason with the files that show it, or null.');
+    if (tasks.length) errors.push('A plan with no_change has no tasks: set no_change to null to plan work.');
+    return errors;
+  }
   if (tasks.length === 0) errors.push('The plan has no tasks.');
 
   const seen = new Set<string>();

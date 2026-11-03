@@ -131,6 +131,20 @@ describe('work item transitions (section 6.1)', () => {
       'escalated',
     ],
     [
+      'planning + nothing to change (0045)',
+      w('planning'),
+      { type: 'plan.no_change', reason: 'site/404.html:39 already links home' },
+      'rejected',
+      ['comment:no_change', 'status.sync'],
+    ],
+    [
+      'replanning + nothing to change (0045)',
+      w('replanning'),
+      { type: 'plan.no_change', reason: 'the bug does not reproduce' },
+      'rejected',
+      ['attention.clear', 'subissues.close', 'comment:no_change', 'status.sync'],
+    ],
+    [
       'in_progress + all accepted',
       w('in_progress'),
       { type: 'task.settled', allAccepted: true },

@@ -71,6 +71,7 @@ describe('contracts', () => {
       assumptions: [],
       risks: [],
       needs_human_approval: false,
+      no_change: null,
       tasks: [
         {
           key: 'be',

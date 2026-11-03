@@ -226,7 +226,7 @@ describe('the work item Check phase (0029)', () => {
     expect(remoteFile(s.remote, integrationBranch(issue.externalKey), 'src/math.js')).toContain('add = sum');
   });
 
-  it('an unmet criterion nobody owns replans (C3); the new task closes it', async () => {
+  it('a criterion the checker finds unmet and nobody owns replans (C3); the new task closes it', async () => {
     const v2 = plan([
       ...featurePlan().tasks.slice(0, 2),
       {
@@ -263,6 +263,15 @@ describe('the work item Check phase (0029)', () => {
           turns.review('rv'),
           turns.task('doc', { 'README.md': '# sample\n\n`greet(name)` returns "Hello, <name>!".\n' }),
           turns.review('rv2'),
+          // Docs/decisions/0046: the checker says what is missing; a low answer alone would not replan.
+          {
+            ...checkTurn({
+              acceptance: [
+                { id: 'ISSUE', met: false, evidence: 'The README does not say how to use greet()' },
+              ],
+            }),
+            times: 1,
+          },
           checkTurn(),
         ],
       },

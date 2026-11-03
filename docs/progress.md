@@ -528,3 +528,11 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
   have. A plan now has `no_change` (the reason with files and lines, and no tasks): the item is rejected with that
   evidence, and `/factory replan <what you see>` overrules it. The plan briefing lists the project's real check
   commands.
+
+## The item check replans on what the checker finds (0046)
+
+- Found by the benchmark (`wildcode-404-home`, Haiku 4.5): the checker proved every criterion, Jev's
+  `check.acceptance` answered under 0.8 on some, and C3 replanned three times into the same work before escalating
+  ($2.72, 31 minutes). A criterion is now unmet only when the checker says so, or it does not claim it and Jev does not
+  find it met. A proven criterion with a low answer, and a doubted `report_consistent`, pass C1 and are listed in the
+  pull request for the reviewer (no auto-merge).

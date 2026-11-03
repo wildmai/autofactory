@@ -22,6 +22,8 @@ import {
 import {
   type ItemCheckInput,
   type ItemCheckOutcome,
+  REPORT_CONSISTENT,
+  REPORT_CONSISTENT_TEXT,
   type WorkItemRow,
   compileCheckerPrompt,
   decideItemCheck,
@@ -480,6 +482,7 @@ export async function applyItemCheck(
   });
   if (outcome.action === 'pass') {
     const byId = new Map(at.criteria.map((c) => [c.id, c]));
+    byId.set(REPORT_CONSISTENT, { id: REPORT_CONSISTENT, text: REPORT_CONSISTENT_TEXT });
     await markReady(
       ctx,
       item,

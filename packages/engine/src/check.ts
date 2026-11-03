@@ -33,11 +33,16 @@ export type ItemCheckOutcome = {
   reason: string;
   /** reopen: the keys of the tasks to reopen. */
   owners?: string[];
-  /** pass: criteria judged between the supervisor and auto thresholds (listed in the PR; no auto-merge). */
+  /** pass: criteria the checker proved that Jev judged below auto, and a doubted report (listed in the PR; no auto-merge). */
   uncertain?: string[];
 };
 
 const list = (xs: string[]) => xs.join('; ');
+
+/** check.acceptance's question whether the checker's report agrees with the change (section 10.3). */
+export const REPORT_CONSISTENT = 'report_consistent';
+/** How an uncertain report_consistent reads in the PR (docs/decisions/0046). */
+export const REPORT_CONSISTENT_TEXT = "The checker's report matches the merged change";
 
 /** The whole-issue criterion every work item's Check phase is judged on. */
 export const ISSUE_CRITERION = {
@@ -86,10 +91,17 @@ export function decideItemCheck(i: ItemCheckInput): ItemCheckOutcome {
       reason: `Found ${i.routed.length} problem(s) in the work of ${owners.join(', ')}: ${list(i.routed.map((f) => `${f.title} (${f.owner}: ${f.file})`))}. Reopening ${owners.join(', ')}.`,
     };
   }
-  // report_consistent is not a criterion the checker claims: only an answer below the supervisor threshold fails it.
-  const claimed = (id: string) =>
-    id === 'report_consistent' || i.report?.acceptance.find((a) => a.id === id)?.met === true;
-  const unmet = i.acceptance.filter((a) => a.p < supervisor || (a.p < auto && !claimed(a.id)));
+  // Docs/decisions/0046: a low answer alone is doubt, not a problem. A criterion fails when the checker says it is
+  // not met, or does not claim it and Jev does not find it met; one the checker proved stays uncertain, as does a
+  // report Jev finds inconsistent. Replanning on doubt alone repeats the same work until the reopens run out.
+  const claim = (id: string) => i.report?.acceptance.find((a) => a.id === id)?.met;
+  const unmet = i.acceptance.filter(
+    (a) => a.id !== REPORT_CONSISTENT && (claim(a.id) === false || (claim(a.id) !== true && a.p < auto)),
+  );
+  const uncertain = i.acceptance
+    .filter((a) => !unmet.includes(a))
+    .filter((a) => (a.id === REPORT_CONSISTENT ? a.p < supervisor : a.p < auto))
+    .map((a) => a.id);
   const problems = [
     ...(i.checksOk ? [] : i.unplacedChecks.length ? [`failed checks: ${i.unplacedChecks.join(', ')}`] : []),
     ...(run && i.report?.status !== 'done'
@@ -101,13 +113,13 @@ export function decideItemCheck(i: ItemCheckInput): ItemCheckOutcome {
       ? [`criteria not met: ${unmet.map((a) => `${a.id} (${a.p.toFixed(2)})`).join(', ')}`]
       : []),
   ];
-  // C1: everything passed; answers in the supervisor band that the checker proved are listed, not blocking.
+  // C1: everything passed; low answers on what the checker proved are listed in the PR, not blocking (0046).
   if (problems.length === 0 && i.checksOk && run)
     return {
       rule: 'C1',
       action: 'pass',
-      uncertain: i.acceptance.filter((a) => a.p < auto && a.id !== 'report_consistent').map((a) => a.id),
-      reason: 'The merged work passed the full checks and the checker found every criterion met.',
+      uncertain,
+      reason: `The merged work passed the full checks and the checker found every criterion met.${uncertain.length ? ` Judged uncertain, for the reviewer: ${uncertain.join(', ')}.` : ''}`,
     };
   if (i.reopensLeft > 0)
     return {

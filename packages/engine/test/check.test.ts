@@ -65,7 +65,24 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
       base({ routed: [{ owner: 'fe', file: 'src/app.js', title: 'button does nothing' }] }),
       'C2:reopen',
     ],
-    ['C3 an unmet criterion nobody owns', base({ acceptance: [{ id: 'ISSUE', p: 0.2 }] }), 'C3:replan'],
+    [
+      'C1 a low answer on a criterion the checker proved is doubt, not a replan (0046)',
+      base({ acceptance: [{ id: 'ISSUE', p: 0.2 }] }),
+      'C1:pass',
+    ],
+    [
+      'C3 a criterion the checker does not claim, judged below auto',
+      base({ report: report({ acceptance: [] }), acceptance: [{ id: 'ISSUE', p: 0.7 }] }),
+      'C3:replan',
+    ],
+    [
+      'C3 a criterion the checker says is not met, even when Jev finds it met (0046)',
+      base({
+        report: report({ acceptance: [{ id: 'ISSUE', met: false, evidence: 'no' }] }),
+        acceptance: [{ id: 'ISSUE', p: 0.95 }],
+      }),
+      'C3:replan',
+    ],
     [
       'C3 a criterion the checker says is not met, in the supervisor band',
       base({
@@ -82,9 +99,17 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
       base({ routed: [{ owner: 'be', file: 'src/a.js', title: 't' }], reopensLeft: 0 }),
       'C4:escalate',
     ],
-    ['C4 replans used up', base({ acceptance: [{ id: 'ISSUE', p: 0.1 }], reopensLeft: 0 }), 'C4:escalate'],
     [
-      'report_consistent only fails below the supervisor threshold',
+      'C4 replans used up',
+      base({
+        report: report({ acceptance: [{ id: 'ISSUE', met: false, evidence: 'no' }] }),
+        acceptance: [{ id: 'ISSUE', p: 0.1 }],
+        reopensLeft: 0,
+      }),
+      'C4:escalate',
+    ],
+    [
+      'report_consistent in the supervisor band passes',
       base({
         acceptance: [
           { id: 'ISSUE', p: 0.9 },
@@ -94,9 +119,9 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
       'C1:pass',
     ],
     [
-      'report_consistent below the supervisor threshold replans',
+      'report_consistent below the supervisor threshold is doubt, not a replan (0046)',
       base({ acceptance: [{ id: 'report_consistent', p: 0.3 }] }),
-      'C3:replan',
+      'C1:pass',
     ],
   ];
   it.each(rows)('%s', (_n, input, expected) => {
@@ -113,6 +138,20 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
       }),
     );
     expect(o).toMatchObject({ rule: 'C1', uncertain: ['ISSUE'] });
+  });
+
+  it('lists every doubted criterion and a doubted report for the reviewer (0046)', () => {
+    const o = decideItemCheck(
+      base({
+        acceptance: [
+          { id: 'be/AC1', p: 0.3 },
+          { id: 'ISSUE', p: 0.15 },
+          { id: 'report_consistent', p: 0.29 },
+        ],
+      }),
+    );
+    expect(o).toMatchObject({ rule: 'C1', uncertain: ['be/AC1', 'ISSUE', 'report_consistent'] });
+    expect(o.reason).toContain('Judged uncertain, for the reviewer: be/AC1, ISSUE, report_consistent.');
   });
 
   it('reopens each owner once and names the problems', () => {

@@ -1,7 +1,7 @@
-// Runs one benchmark task through the whole factory (docs/decisions/0043): the real orchestrator in-process, the
-// fake tracker, a bare git remote, and the real `claude` CLI (or the fake harness in tests). The bench plays the
-// person: it opens the issue, answers when the factory waits on a person and a reply is scripted, then judges.
-import { execFileSync } from 'node:child_process';
+// Runs one benchmark task through the whole factory (docs/decisions/0043): the real orchestrator in-process and the
+// real `claude` CLI (or the fake harness in tests), against the fake tracker and a bare git remote, or a real GitHub
+// repository (0047). The bench plays the person: it opens the issue, answers when the factory waits on a person and a
+// reply is scripted, then judges.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { events, and, asc, decisions, eq, plans, runs, tasks as taskRows, workItems } from '@factory/db';
@@ -9,10 +9,16 @@ import { ensureDatabase, resetDb } from '@factory/db/testing';
 import { type AppOverrides, createApp } from '@factory/orchestrator/app';
 import { loadEnv } from '@factory/orchestrator/env';
 import { createLogger } from '@factory/orchestrator/logger';
-import { FakeTracker } from '@factory/trackers';
 import { integrationBranch } from '@factory/workspace';
-import { bareRemote } from '@factory/workspace/testing';
 import { parseDocument } from 'yaml';
+import {
+  BENCH_LABEL,
+  type BenchHost,
+  type BenchIssue,
+  FakeHost,
+  GithubHost,
+  type GithubTarget,
+} from './host';
 import { type Outcome, type Score, score } from './score';
 import { type BenchTask, REPO_ROOT, runProjectChecks, runVerify } from './tasks';
 
@@ -45,6 +51,10 @@ export type RunOptions = {
   fakeHarnessDir?: string;
   overrides?: Pick<AppOverrides, 'judgments' | 'supervisor'>;
   configDir?: string;
+  /** Run on this GitHub repository instead of the fake tracker (docs/decisions/0047). */
+  github?: GithubTarget;
+  /** GitHub: leave the issue, sub-issues, pull request and branches open after judging (the trigger label still goes). */
+  keep?: boolean;
   /** Merged over the project config (tests turn the checker off, for example). */
   projectOverrides?: { policies?: Record<string, unknown> };
   log?: (line: string) => void;
@@ -104,10 +114,12 @@ export function scaledConfig(configDir: string, outDir: string, scale: number): 
   return dest;
 }
 
-export function projectConfig(task: BenchTask, remote: string, o: RunOptions) {
+export function projectConfig(task: BenchTask, host: BenchHost, o: RunOptions) {
   return {
     project: { slug: 'bench', name: `Bench ${task.id}`, timezone: 'UTC', default_branch: 'main' },
-    bindings: { github: { owner: 'bench', repo: task.id }, repo_url: remote },
+    bindings: host.bindings(),
+    // On GitHub the bench has its own label, so a real `factory` issue in the repository is never picked up (0047).
+    ...(host.kind === 'github' ? { triggers: { label: BENCH_LABEL } } : {}),
     checks: { test: task.checks.test },
     harnesses: {
       // Two agents at a time keeps a small host responsive; Codex stays off (docs/decisions/0042).
@@ -120,12 +132,15 @@ export function projectConfig(task: BenchTask, remote: string, o: RunOptions) {
       daily_usd: Math.max(100, (o.itemBudgetUsd ?? 20) * 5),
       task_wall_clock_minutes: 60,
     },
-    policies: { max_parallel_tasks: 2, ...o.projectOverrides?.policies },
+    // A person reviews every benchmark pull request: the bench never merges into a real repository.
+    policies: {
+      max_parallel_tasks: 2,
+      auto_merge: false,
+      ...o.projectOverrides?.policies,
+      ...(host.kind === 'github' ? { auto_merge: false } : {}),
+    },
   };
 }
-
-const git = (args: string[], cwd?: string) =>
-  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResult> {
   const log = o.log ?? (() => {});
@@ -139,7 +154,8 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
   await (await resetDb(databaseUrl)).close();
 
   const configDir = scaledConfig(o.configDir ?? join(REPO_ROOT, 'config'), o.outDir, o.agentBudgetScale ?? 3);
-  const remote = bareRemote(task.repoFiles);
+  const host: BenchHost = o.github ? new GithubHost(o.github) : new FakeHost(task.repoFiles, task.id);
+  const tracker = host.fakeTracker();
   const env = loadEnv({
     DATABASE_URL: databaseUrl,
     FACTORY_SECRET_KEY: Buffer.alloc(32, 7).toString('base64'),
@@ -151,14 +167,18 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
     ...(o.fakeHarnessDir ? { FACTORY_FAKE_HARNESS: o.fakeHarnessDir } : {}),
   });
   const logger = createLogger('info', { stdout: false, file: join(o.outDir, 'factory.log') });
-  const tracker = new FakeTracker();
-  tracker.writers.add('alice');
   const app = await createApp(env, {
     logger,
     configDir,
-    trackerFactory: async () => tracker,
+    ...(tracker ? { trackerFactory: async () => tracker } : {}),
     queuePollSeconds: 0.5,
-    loops: { outboxMs: 200, outboxIntervalMs: 200, tickMs: 1000, reconcileMs: 5000 },
+    // GitHub's API limit is per hour: poll it every 20 s; the bench asks for a reconcile after each of its own writes.
+    loops: {
+      outboxMs: 200,
+      outboxIntervalMs: 200,
+      tickMs: 1000,
+      reconcileMs: host.kind === 'github' ? 20_000 : 5000,
+    },
     ...o.overrides,
   });
   const request = async (method: string, url: string, body?: unknown) => {
@@ -175,27 +195,24 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
   let humanTouches = 0;
   let timedOut = false;
   let itemId: string | null = null;
+  let issue: BenchIssue | null = null;
   try {
     await app.start('all');
-    const project = (await request('POST', '/api/projects', { config: projectConfig(task, remote, o) })) as {
+    const project = (await request('POST', '/api/projects', { config: projectConfig(task, host, o) })) as {
       id: string;
     };
     const binding = (await request('POST', `/api/projects/${project.id}/bindings/github`, {
-      token: 'bench-token',
+      token: host.bindingToken(),
     })) as { id: string };
     await until(async () => {
       const list = (await request('GET', '/api/projects')) as Array<{ bindings: Array<{ status: string }> }>;
       return list[0]?.bindings[0]?.status === 'verified';
-    }, 60_000);
+    }, 120_000);
 
-    const issue = tracker.openIssue({
-      title: task.title,
-      body: task.body,
-      labels: ['factory'],
-      author: 'alice',
-    });
+    issue = await host.openIssue(task.title, task.body);
+    const opened = issue;
     await request('POST', `/api/bindings/${binding.id}/reconcile`);
-    log(`${task.id}: opened ${issue.externalKey}`);
+    log(`${task.id}: opened ${issue.externalKey}${host.kind === 'github' ? ` ${issue.url}` : ''}`);
 
     const deadline = started + (o.timeoutMinutes ?? task.timeout_minutes) * 60_000;
     const stallMs = (o.stallMinutes ?? 4) * 60_000;
@@ -227,7 +244,7 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
       if (state && FINAL.has(state)) {
         // The PR is opened through the outbox after the state change; give it a moment.
         if (state === 'awaiting_approval')
-          await until(async () => tracker.prs.size > 0, 30_000).catch(() => {});
+          await until(async () => (await host.prUrl(opened)) !== null, 60_000).catch(() => {});
         break;
       }
       if (state && WAITING_ON_PERSON.has(state)) {
@@ -235,7 +252,7 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
         if (reply && !replied.has(state)) {
           replied.add(state);
           humanTouches += 1;
-          tracker.comment(issue.externalId, reply, 'alice');
+          await host.comment(issue, reply);
           await request('POST', `/api/bindings/${binding.id}/reconcile`);
           log(`${task.id}: replied as the person in ${state}`);
           since = Date.now();
@@ -249,17 +266,15 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
 
     const outcome = await collectOutcome(app.ctx.db, task, {
       itemId,
-      tracker,
-      issueId: issue.externalId,
-      remote,
+      host,
+      issue,
       checkoutDir: join(o.outDir, 'checkout'),
       timedOut,
     });
     const metrics = await collectMetrics(
       app.ctx.db,
       itemId,
-      tracker,
-      issue.externalId,
+      outcome.botComments.length,
       humanTouches,
       started,
     );
@@ -284,7 +299,9 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
     if (existsSync(artifacts)) cpSync(artifacts, join(o.outDir, 'artifacts'), { recursive: true });
     // Worktrees and the clone are large and rebuilt next time; transcripts and reports are kept.
     rmSync(join(home, 'workspaces'), { recursive: true, force: true });
-    rmSync(join(remote, '..'), { recursive: true, force: true });
+    // After the factory stopped, so it does not react to its issue closing.
+    for (const line of await host.cleanup(issue, o.keep ?? false).catch((err) => [`cleanup failed: ${err}`]))
+      log(`${task.id}: ${line}`);
   }
 }
 
@@ -304,9 +321,8 @@ async function collectOutcome(
   task: BenchTask,
   p: {
     itemId: string | null;
-    tracker: FakeTracker;
-    issueId: string;
-    remote: string;
+    host: BenchHost;
+    issue: BenchIssue;
     checkoutDir: string;
     timedOut: boolean;
   },
@@ -339,10 +355,11 @@ async function collectOutcome(
     : 0;
 
   const branch = item ? integrationBranch(item.externalKey) : null;
-  const heads = git(['ls-remote', '--heads', p.remote]);
+  const git = (args: string[], cwd?: string) => p.host.git(args, cwd);
+  const heads = git(['ls-remote', '--heads', p.host.remote()]);
   const branchExists = Boolean(branch && heads.includes(`refs/heads/${branch}`));
   rmSync(p.checkoutDir, { recursive: true, force: true });
-  git(['clone', '-q', p.remote, p.checkoutDir]);
+  git(['clone', '-q', p.host.remote(), p.checkoutDir]);
   let srcChanged: string[] = [];
   if (branchExists && branch) {
     git(['checkout', '-q', branch], p.checkoutDir);
@@ -357,20 +374,16 @@ async function collectOutcome(
   // The project's own checks first, before the hidden tests are copied in next to them.
   const projectChecks = branchExists ? runProjectChecks(task, p.checkoutDir) : null;
   const verify = shouldVerify ? runVerify(task, p.checkoutDir) : null;
-  const pr = [...p.tracker.prs.values()][0] ?? null;
   return {
     finalState: item?.state ?? null,
     states,
     timedOut: p.timedOut,
-    prUrl: pr?.url ?? null,
+    prUrl: await p.host.prUrl(p.issue),
     branchExists,
     verify,
     projectChecks,
     srcChanged,
-    botComments: p.tracker
-      .commentsOn(p.issueId)
-      .filter((c) => c.author === p.tracker.botLogin)
-      .map((c) => c.body),
+    botComments: await p.host.factoryComments(p.issue),
     workerRunsBeforeAsk,
     escalations,
   };
@@ -379,8 +392,7 @@ async function collectOutcome(
 async function collectMetrics(
   db: Db,
   itemId: string | null,
-  tracker: FakeTracker,
-  issueId: string,
+  commentsPosted: number,
   humanTouches: number,
   started: number,
 ): Promise<RunMetrics> {
@@ -398,7 +410,7 @@ async function collectMetrics(
     maxCycle: 0,
     decisions: [],
     humanTouches,
-    commentsPosted: 0,
+    commentsPosted,
     triageKind: null,
     runErrors: [],
   };
@@ -428,7 +440,6 @@ async function collectMetrics(
     if (failed.has(r.status)) entry.failed += 1;
   }
   for (const e of Object.values(byRole)) e.costUsd = Math.round(e.costUsd * 10000) / 10000;
-  const bot = tracker.botLogin;
   return {
     ...empty,
     costUsd: Number(item?.spentUsd ?? 0),
@@ -443,7 +454,7 @@ async function collectMetrics(
     decisions: itemDecisions.map(
       (d) => `${d.ruleId ?? d.decidedBy} ${d.action}${d.taskId ? ` ${keyOf.get(d.taskId) ?? '?'}` : ''}`,
     ),
-    commentsPosted: tracker.commentsOn(issueId).filter((c) => c.author === bot).length,
+    commentsPosted,
     triageKind: item?.kind ?? null,
     runErrors: itemRuns
       .filter((r) => failed.has(r.status) && r.error)

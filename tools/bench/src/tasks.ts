@@ -75,6 +75,8 @@ export type BenchTask = z.infer<typeof TaskFile> & {
   dir: string;
   /** The starting repository with setup/ applied. */
   repoFiles: Record<string, string>;
+  /** Files setup/ adds or changes: a task with any cannot run on a real repository's default branch (0047). */
+  setupFiles: Record<string, string>;
   verifyFiles: Record<string, string>;
   solutionFiles: Record<string, string>;
 };
@@ -170,11 +172,13 @@ export function loadTask(id: string, o: LoadOptions = {}): BenchTask {
     if (!existsSync(repoDir)) throw new Error(`bench task ${id}: no repository ${t.repo}`);
   }
   const { '.done': _marker, ...start } = readTree(repoDir);
+  const setupFiles = readTree(join(dir, 'setup'));
   return {
     ...t,
     id,
     dir,
-    repoFiles: { ...start, ...readTree(join(dir, 'setup')) },
+    repoFiles: { ...start, ...setupFiles },
+    setupFiles,
     verifyFiles: readTree(join(dir, 'verify')),
     solutionFiles: readTree(join(dir, 'solution')),
   };

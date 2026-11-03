@@ -536,3 +536,13 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
   ($2.72, 31 minutes). A criterion is now unmet only when the checker says so, or it does not claim it and Jev does not
   find it met. A proven criterion with a low answer, and a doubted `report_consistent`, pass C1 and are listed in the
   pull request for the reviewer (no auto-merge).
+
+## The benchmark runs on GitHub (0047)
+
+- `pnpm bench --github 189-sketch/wildcode` runs the wildcode tasks through the real GitHub binding: real issues,
+  scripted replies posted as the token's login, sub-issues, pull requests and HTTPS pushes. The bench uses its own
+  trigger label (`factory-bench`) so the repository's real `factory` issues are left alone, refuses to start on
+  issues assigned to its login or on a moved default branch, never merges, and closes the issue, sub-issues and pull
+  request and deletes the factory's branches after judging (`--keep` leaves them). First run:
+  `wildcode-how-to-test` passed on GitHub #153 ($0.32, 5 minutes), and `wildcode-404-home` passed on #157: the plan
+  said `no_change` and the item was rejected in a minute for $0.10 (before 0045/0046: escalated after 31 minutes, $2.72).

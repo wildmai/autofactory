@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { BENCH_LABEL, FakeHost, GithubHost, githubSlug } from '../src/host';
 import { REPO_ROOT, projectConfig, scaledConfig } from '../src/runner';
 import { loadTask } from '../src/tasks';
 
@@ -27,7 +28,9 @@ describe('bench runner setup (docs/decisions/0043)', () => {
   });
 
   it('runs every role on the chosen Claude model, with Codex off and the bench budget', () => {
-    const c = projectConfig(loadTask('bug-paginate'), '/tmp/remote.git', {
+    const task = loadTask('bug-paginate');
+    const host = new FakeHost(task.repoFiles, task.id);
+    const c = projectConfig(task, host, {
       model: 'claude-haiku-4-5',
       outDir: '/tmp/x',
       itemBudgetUsd: 12,
@@ -36,7 +39,32 @@ describe('bench runner setup (docs/decisions/0043)', () => {
     expect(c.harnesses.claude_code).toMatchObject({ model: 'claude-haiku-4-5', slots: 2 });
     expect(c.harnesses.codex.slots).toBe(0);
     expect(c.budgets.per_work_item_usd).toBe(12);
-    expect(c.policies).toEqual({ max_parallel_tasks: 2, checker: false });
+    expect(c.policies).toEqual({ max_parallel_tasks: 2, auto_merge: false, checker: false });
     expect(c.checks.test).toBe("node --test 'tests/*.test.js'");
+    expect(c.bindings).toEqual({ github: { owner: 'bench', repo: task.id }, repo_url: host.remote() });
+    expect(c).not.toHaveProperty('triggers');
+    host.cleanup();
+  });
+
+  it('on GitHub binds the real repository with its own trigger label and never auto-merges (0047)', () => {
+    const host = new GithubHost({ owner: '189-sketch', repo: 'wildcode', token: 't' });
+    const c = projectConfig(loadTask('bug-paginate'), host, {
+      model: null,
+      outDir: '/tmp/x',
+      projectOverrides: { policies: { auto_merge: true } },
+    });
+    expect(c.bindings).toEqual({ github: { owner: '189-sketch', repo: 'wildcode' } });
+    expect(c.triggers).toEqual({ label: BENCH_LABEL });
+    expect(c.policies.auto_merge).toBe(false);
+    expect(BENCH_LABEL).not.toBe('factory');
+    expect(host.remote()).toBe('https://github.com/189-sketch/wildcode.git');
+    expect(host.bindingToken()).toBe('t');
+  });
+
+  it('reads owner/repo from a github.com clone URL', () => {
+    expect(githubSlug('https://github.com/189-sketch/wildcode')).toBe('189-sketch/wildcode');
+    expect(githubSlug('https://github.com/189-sketch/wildcode.git')).toBe('189-sketch/wildcode');
+    expect(githubSlug('https://gitlab.com/a/b')).toBeNull();
+    expect(githubSlug('/tmp/remote.git')).toBeNull();
   });
 });

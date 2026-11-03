@@ -3,9 +3,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { GithubHost, githubSlug } from './host';
 import { type Baseline, compare, renderMarkdown, summarize, toBaseline } from './report';
 import { DEFAULT_BENCH_MODEL, REPO_ROOT, type TaskResult, runTask } from './runner';
-import { dotenvValue, loadTasks, selectTasks, selfCheck, taskRepo } from './tasks';
+import { type BenchTask, dotenvValue, isRemote, loadTasks, selectTasks, selfCheck, taskRepo } from './tasks';
 
 const HELP = `usage: pnpm bench [options]
 
@@ -20,6 +21,9 @@ const HELP = `usage: pnpm bench [options]
   --baseline <file>      compare with a saved baseline (default tools/bench/baseline.json when present)
   --save-baseline <file> write this run as a baseline
   --strict               exit 1 on any regression against the baseline
+  --github <owner/repo>  run on that GitHub repository instead of the fake tracker: real issues, comments, pull
+                         requests and branches, with GH_TOKEN (environment or .env); only its tasks without setup/
+  --keep                 GitHub: leave each task's issue, pull request and branches open for inspection
   --check                validate the tasks without a model (hidden tests fail before, pass with the solution)
   --list                 list the tasks
 `;
@@ -39,6 +43,8 @@ async function main(): Promise<number> {
       'save-baseline': { type: 'string' },
       strict: { type: 'boolean' },
       check: { type: 'boolean' },
+      github: { type: 'string' },
+      keep: { type: 'boolean' },
       list: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
@@ -56,7 +62,7 @@ async function main(): Promise<number> {
     }
     return 0;
   }
-  const tasks = loadTasks(ids);
+  let tasks = loadTasks(ids);
   if (values.check) {
     let bad = 0;
     for (const t of tasks) {
@@ -68,6 +74,36 @@ async function main(): Promise<number> {
     return bad ? 1 : 0;
   }
 
+  let github: { host: GithubHost; target: { owner: string; repo: string; token: string } } | null = null;
+  if (values.github) {
+    const [owner, repo] = values.github.split('/');
+    const token = process.env.GH_TOKEN ?? dotenvValue('GH_TOKEN');
+    if (!owner || !repo || !token) {
+      process.stderr.write('bench: --github needs owner/repo and GH_TOKEN in the environment or .env\n');
+      return 2;
+    }
+    const target = { owner, repo, token };
+    const runnable = (t: BenchTask) =>
+      isRemote(t.repo) && githubSlug(t.repo.git) === values.github && !Object.keys(t.setupFiles).length;
+    for (const t of tasks.filter((t) => !runnable(t)))
+      process.stdout.write(
+        `skip ${t.id}: ${Object.keys(t.setupFiles).length ? 'it changes the repository first (setup/)' : `it runs on ${typeof t.repo === 'string' ? t.repo : t.repo.git}`}\n`,
+      );
+    tasks = tasks.filter(runnable);
+    const refs = [...new Set(tasks.map((t) => (isRemote(t.repo) ? t.repo.ref : '')))];
+    const host = new GithubHost(target);
+    const problems = [
+      ...(tasks.length ? [] : [`no task runs on ${values.github}`]),
+      ...(refs.length > 1 ? [`the tasks start from different commits: ${refs.join(', ')}`] : []),
+      ...host.preflight(refs[0] ?? null),
+    ];
+    if (problems.length) {
+      for (const p of problems) process.stderr.write(`bench: ${p}\n`);
+      return 2;
+    }
+    github = { host, target };
+  }
+
   const model = values.model === 'default' ? null : (values.model ?? DEFAULT_BENCH_MODEL);
   const repeat = Math.max(1, Number(values.repeat ?? 1));
   // Like a real installation: Jev when a key is configured, the supervisor fallback otherwise (section 10.4).
@@ -77,7 +113,7 @@ async function main(): Promise<number> {
   mkdirSync(out, { recursive: true });
   const log = (line: string) => process.stdout.write(`[${new Date().toISOString().slice(11, 19)}] ${line}\n`);
   log(
-    `bench: ${tasks.length} task(s) × ${repeat}, model ${model ?? 'CLI default'}, ${jevKey ? 'Jev' : 'no Jev'}, results in ${out}`,
+    `bench: ${tasks.length} task(s) × ${repeat}, model ${model ?? 'CLI default'}, ${jevKey ? 'Jev' : 'no Jev'}, ${github ? `on GitHub ${values.github}` : 'fake tracker'}, results in ${out}`,
   );
 
   // Ctrl-C ends the running task's wait; the factory then stops its agents and the report is still written.
@@ -101,6 +137,8 @@ async function main(): Promise<number> {
             agentBudgetScale: values['agent-budget-scale'] ? Number(values['agent-budget-scale']) : undefined,
             timeoutMinutes: values['timeout-minutes'] ? Number(values['timeout-minutes']) : undefined,
             jevKey,
+            github: github?.target,
+            keep: values.keep,
             signal: stop.signal,
             log,
           }),

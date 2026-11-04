@@ -622,3 +622,11 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
 - Agents: each role has a Model field (empty: the harness default), shown in the role list; switching harness clears
   it, since a model id belongs to one CLI. Settings: each harness has a default model for roles that name none.
   Both already existed in the role spec and `harnesses.<kind>.model`; the console could not edit them.
+
+## autofactory 0.3.0
+
+Decisions 0042-0056: every seed role on Claude Code, a reproduce task accepted with its failing test, `no_change`
+plans, the item check replanning on what the checker finds, project preferences, P1 replans for narrow paths, the
+factory following its pull request (merge, close, reviews, webhooks, PR comments) and earned autonomy, a red default
+branch opening a bug, the Feishu channel, the checker waiting out a usage limit, directory paths, and editing each
+agent's and harness's model in the console.

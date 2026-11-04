@@ -333,6 +333,8 @@ export class FactorySink implements EffectSink {
           rejected: `will not work on this: ${reason ?? 'out of scope'}.`,
           // Docs/decisions/0045: the evidence goes to the person, who can overrule it (docs/decisions/0036).
           no_change: `found nothing to change: ${reason ?? 'the code already does this'}\n\nIf it still happens, reply with \`/factory replan <what you see>\` and the factory plans it.`,
+          pr_closed:
+            'saw the pull request closed without merging, so this item is rejected. Reply with `/factory replan <what to change>` to plan it again.',
           ask_type: `is not sure what kind of work this is (${reason ?? 'low confidence'}). Reply with \`/factory type <feature|bug|refactor|docs|ops|idea|question>\`.`,
           done: 'is done with this item. Thanks!',
           paused: 'paused this item. Resume with `/factory resume`.',

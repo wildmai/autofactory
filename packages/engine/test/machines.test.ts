@@ -220,6 +220,14 @@ describe('work item transitions (section 6.1)', () => {
       'done',
     ],
     [
+      'awaiting_approval + pr.closed: a person said no to the PR (0050)',
+      w('awaiting_approval'),
+      { type: 'pr.closed' },
+      'rejected',
+      ['attention.clear', 'subissues.close', 'comment:pr_closed', 'status.sync'],
+    ],
+    ['in_progress + pr.closed is ignored', w('in_progress'), { type: 'pr.closed' }, null],
+    [
       'any open + budget.exceeded',
       w('in_progress'),
       { type: 'budget.exceeded', reason: 'r' },

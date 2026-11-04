@@ -95,6 +95,8 @@ export type WorkItemEvent =
   | { type: 'check.reopen'; reason: string }
   | { type: 'check.replan'; note: string }
   | { type: 'pr.merged'; hasWriteAccess: boolean }
+  /** Docs/decisions/0050: a person closed the factory's pull request without merging it. */
+  | { type: 'pr.closed' }
   | { type: 'budget.exceeded'; reason: string }
   /** Docs/decisions/0033: resumed again and again without progress; a person looks before more is spent. */
   | { type: 'stalled'; reason: string };
@@ -111,6 +113,7 @@ export type WorkItemEffect =
         | 'questions'
         | 'rejected'
         | 'no_change'
+        | 'pr_closed'
         | 'ask_type'
         | 'approval'
         | 'done'
@@ -447,6 +450,18 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
           effects: [
             { type: 'attention.clear' },
             { type: 'supervisor', mode: 'replan', note: event.note },
+            { type: 'status.sync' },
+          ],
+        };
+      }
+      // Docs/decisions/0050: closing the pull request unmerged says no to this change; `/factory replan` plans again.
+      if (event.type === 'pr.closed') {
+        return {
+          next: 'rejected',
+          effects: [
+            { type: 'attention.clear' },
+            { type: 'subissues.close' },
+            comment('pr_closed'),
             { type: 'status.sync' },
           ],
         };

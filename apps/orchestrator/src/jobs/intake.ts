@@ -33,6 +33,7 @@ import {
   renderEscalation,
   renderPickedUp,
 } from '@factory/trackers';
+import { pollPullRequests } from '../autonomy';
 import { botLoginOf, claimIssue, recordClaim } from '../claims';
 import {
   type AppContext,
@@ -434,6 +435,8 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
       if (c.createdAt > commentCursor) commentCursor = c.createdAt;
     }
   }
+  // Docs/decisions/0050: a person merged or closed the factory's pull request.
+  await pollPullRequests(ctx, tracker, open);
   await appendEvent(ctx.db, {
     projectId: binding.projectId,
     type: 'reconcile.cursor',

@@ -11,8 +11,9 @@ import {
   withTx,
   type workItems,
 } from '@factory/db';
-import { renderPrBody } from '@factory/trackers';
+import { marker, renderPrBody } from '@factory/trackers';
 import type { Provider } from '@factory/trackers';
+import { earnedAutonomy } from '../autonomy';
 import type { AppContext } from '../context';
 import { loadProject } from '../context';
 import { enqueueOutbox, linkRef, linkText } from '../outbox';
@@ -118,8 +119,29 @@ export async function markReady(
     uncertain,
   });
   const needsPerson = (plan?.body as { needs_human_approval?: boolean } | undefined)?.needs_human_approval;
-  const autoMerge = host && config.policies.auto_merge && !needsPerson && uncertain.length === 0;
+  const mayMerge = host && !needsPerson && uncertain.length === 0;
+  // Docs/decisions/0050: without the project-wide auto_merge, a kind of work merges once it earned it.
+  const earned = mayMerge && !config.policies.auto_merge ? await earnedAutonomy(ctx.db, item, config) : null;
+  const autoMerge = mayMerge && (config.policies.auto_merge || earned?.merge === true);
   await withTx(ctx.database.pool, async (tx) => {
+    if (earned)
+      await appendEvent(tx.db, {
+        projectId: project.id,
+        workItemId: item.id,
+        type: 'autonomy.checked',
+        data: { ...earned },
+      });
+    if (earned?.merge)
+      await enqueueOutbox(tx.db, {
+        projectId: project.id,
+        provider: item.provider as Provider,
+        op: {
+          op: 'comment.upsert',
+          issue: item.externalId,
+          body: `${marker('status', { item: item.externalKey, step: 'autonomy' })}\n**Factory** is merging this without a person: ${earned.reason} (\`policies.autonomy\`). Take \`${item.kind}\` out of \`policies.autonomy.kinds\` to review every one again.`,
+        },
+        idempotencyKey: `${item.id}:autonomy:${head}`,
+      });
     if (autoMerge)
       await enqueueOutbox(tx.db, {
         projectId: project.id,

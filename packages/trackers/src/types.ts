@@ -92,7 +92,16 @@ export interface TrackerClient {
   apply(op: OutboxOp): Promise<ApplyResult>;
   actorCanCommand(login: string): Promise<boolean>;
   verifyWebhook(headers: Headers, rawBody: Buffer): { ok: boolean; deliveryId: string; eventType: string };
+  /** Docs/decisions/0050: what happened to a pull request the factory opened. Trackers without PRs leave it out. */
+  getPullRequest?(number: string): Promise<PullRequestState>;
 }
+
+export type PullRequestState = {
+  state: 'open' | 'merged' | 'closed';
+  mergedBy: string | null;
+  /** Submitted reviews, oldest first (docs/decisions/0051 reads the ones that request changes). */
+  reviews: Array<{ id: string; author: string; state: string; body: string; submittedAt: string }>;
+};
 
 /** Thrown by clients for retryable errors; carries Retry-After when the provider sent one. */
 export class TrackerHttpError extends Error {

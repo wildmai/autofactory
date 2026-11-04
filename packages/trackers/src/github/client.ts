@@ -10,6 +10,7 @@ import {
   type NormalizedComment,
   type NormalizedIssue,
   type OutboxOp,
+  type PullRequestState,
   type TrackerClient,
   TrackerHttpError,
 } from '../types';
@@ -321,6 +322,32 @@ export class GithubClient implements TrackerClient {
         body: c.body,
         createdAt: c.created_at,
       }));
+  }
+
+  async getPullRequest(number: string): Promise<PullRequestState> {
+    const pr = await this.ghJson<{
+      state: string;
+      mergedBy: { login: string } | null;
+      reviews: Array<{
+        id: string;
+        author: { login: string } | null;
+        state: string;
+        body: string;
+        submittedAt: string;
+      }>;
+    }>(['pr', 'view', number, '-R', this.repo, '--json', 'state,mergedBy,reviews']);
+    const state = pr.state.toLowerCase();
+    return {
+      state: state === 'merged' ? 'merged' : state === 'closed' ? 'closed' : 'open',
+      mergedBy: pr.mergedBy?.login ?? null,
+      reviews: (pr.reviews ?? []).map((r) => ({
+        id: r.id,
+        author: r.author?.login ?? 'unknown',
+        state: r.state,
+        body: r.body ?? '',
+        submittedAt: r.submittedAt,
+      })),
+    };
   }
 
   async actorCanCommand(login: string): Promise<boolean> {

@@ -148,6 +148,19 @@ export const FactoryConfigSchema = z.object({
       allowed_paths_default: z.array(z.string()).default(['src/**', 'tests/**', 'docs/**']),
       forbidden_paths: z.array(z.string()).default(['.github/workflows/**', 'infra/prod/**', '**/.env*']),
       intake_paused: z.boolean().default(false),
+      /**
+       * Docs/decisions/0050: kinds of work whose pull requests merge without a person once people approved the last
+       * `earn_after` of them unchanged; only within `max_size`, without risk flags, and with the checker on.
+       */
+      autonomy: z
+        .object({
+          kinds: z
+            .array(z.enum(['feature', 'bug', 'refactor', 'docs', 'ops', 'idea', 'question']))
+            .default([]),
+          max_size: z.enum(['XS', 'S', 'M', 'L', 'XL']).default('S'),
+          earn_after: z.number().int().min(1).default(3),
+        })
+        .prefault({}),
       /** Docs/decisions/0048: replies and replan notes from people with write access become project preferences. */
       learn_preferences: z.boolean().default(true),
     })

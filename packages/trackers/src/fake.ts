@@ -9,6 +9,7 @@ import type {
   NormalizedIssue,
   OutboxOp,
   Provider,
+  PullRequestState,
   TrackerClient,
 } from './types';
 import { verifyGithubSignature, verifyLinearSignature } from './webhook';
@@ -23,6 +24,10 @@ export type FakePr = {
   draft: boolean;
   url: string;
   merged?: boolean;
+  /** Tests: who merged it, when a person did (docs/decisions/0050). */
+  mergedBy?: string;
+  closed?: boolean;
+  reviews?: PullRequestState['reviews'];
 };
 
 /**
@@ -170,6 +175,16 @@ export class FakeTracker implements TrackerClient {
 
   async listCommentsSince(ref: ExternalRef, cursor: string): Promise<NormalizedComment[]> {
     return this.commentsOn(ref).filter((c) => !cursor || c.createdAt > cursor);
+  }
+
+  async getPullRequest(number: string): Promise<PullRequestState> {
+    const pr = this.prs.get(number);
+    if (!pr) throw new Error(`no PR ${number}`);
+    return {
+      state: pr.merged ? 'merged' : pr.closed ? 'closed' : 'open',
+      mergedBy: pr.merged ? (pr.mergedBy ?? this.botLogin) : null,
+      reviews: pr.reviews ?? [],
+    };
   }
 
   async actorCanCommand(login: string): Promise<boolean> {

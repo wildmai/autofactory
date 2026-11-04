@@ -562,3 +562,11 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
   agent did it, `forbidden_paths` failed, and three reworks asked it to undo a needed change until R6 escalated
   ($0.57). Rule P1 replans instead, naming the files, when that is the only failed required check and policy allows
   every file; it uses the item's reopen budget.
+
+## The factory sees its pull request; earned autonomy (0050)
+
+- A person merging or closing the factory's PR on GitHub now moves the item (done, or rejected with how to replan);
+  before, the item waited in `awaiting_approval` forever. Checked read-only against real wildcode PRs (#145 merged,
+  #177 closed).
+- `policies.autonomy: { kinds, max_size, earn_after }`: a listed kind of small, unflagged work whose last N PRs people
+  approved unchanged merges without a person, with the reason on the issue. Off until a project lists a kind.

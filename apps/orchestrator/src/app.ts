@@ -363,7 +363,11 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       onSent: async (row, payload, result) => {
         // Docs/decisions/0024: the factory merged the PR itself, so the item is done.
         if (payload.op.op === 'pr.merge' && payload.link?.entityType === 'work_item') {
-          await ctx.engine.workItem(payload.link.entityId, { type: 'pr.merged', hasWriteAccess: true });
+          await ctx.engine.workItem(
+            payload.link.entityId,
+            { type: 'pr.merged', hasWriteAccess: true },
+            { data: { by: 'factory' } },
+          );
           ctx.notify();
           return;
         }

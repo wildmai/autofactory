@@ -98,10 +98,16 @@ describe('system and logs API', () => {
   it('reports version, paths and environment checks', async () => {
     const res = await app.request('GET', '/api/system');
     expect(res.status).toBe(200);
-    const body = res.json as { checks: Array<{ id: string }>; database: string; logs: { format: string } };
+    const body = res.json as {
+      checks: Array<{ id: string }>;
+      database: string;
+      logs: { format: string };
+      channels: { feishu: boolean };
+    };
     expect(body.checks.map((c) => c.id)).toEqual(['node', 'git', 'gh', 'claude', 'codex', 'docker']);
     expect(body.database).toContain(':***@');
     expect(body.logs.format).toBe('json');
+    expect(body.channels).toEqual({ feishu: false });
   });
 
   it('serves recent log lines filtered by level and text', async () => {

@@ -630,3 +630,14 @@ plans, the item check replanning on what the checker finds, project preferences,
 factory following its pull request (merge, close, reviews, webhooks, PR comments) and earned autonomy, a red default
 branch opening a bug, the Feishu channel, the checker waiting out a usage limit, directory paths, and editing each
 agent's and harness's model in the console.
+
+## Feishu and the newer policies in the console
+
+- Settings has a Feishu section for `channels.feishu`: on/off, group chat id, bot open id, the people who may act
+  (open id and name, added and removed in place), intake and what is forwarded, with the id formats checked as you
+  type. `GET /api/system` reports `channels.feishu` (whether FACTORY_FEISHU_CLI gave this factory a bot), and the
+  section says how to add one when it is missing.
+- Policies and budgets adds `learn_preferences` (0048), `watch_default_branch` (0051) and earned autonomy (0050:
+  kinds, largest size, approved pull requests needed), warning when the checker is off.
+- Fixed: Settings dropped unsaved edits whenever the project was refetched for anything else (a binding turning
+  verified, live events); the form now resets only when the saved settings change.

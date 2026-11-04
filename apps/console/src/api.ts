@@ -413,6 +413,7 @@ export type SystemInfo = {
   publicUrl: string | null;
   logs: { level: string; format: string; file: string | null };
   harnesses: Record<string, string>;
+  channels: { feishu: boolean };
   checks: EnvCheck[];
 };
 export type LogRecord = {

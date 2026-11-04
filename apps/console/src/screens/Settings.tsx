@@ -1,5 +1,5 @@
-// Settings (`/settings`): bindings with live verification, project management sync, harnesses, Jev thresholds
-// and policies. Edits change a local copy of the project's settings document; Save writes it with PUT.
+// Settings (`/settings`): bindings with live verification, project management sync, the Feishu channel
+// (docs/decisions/0054), harnesses, Jev thresholds and policies. Edits change a local copy of the project's settings document; Save writes it with PUT.
 import { useEffect, useMemo, useState } from 'react';
 import {
   type Binding,
@@ -10,6 +10,7 @@ import {
   queryClient,
   useCatalog,
   useHarnesses,
+  useSystem,
 } from '../api';
 import { useProject } from '../components/Layout';
 import { act } from '../components/Toast';
@@ -18,6 +19,7 @@ import { label } from '../components/ui';
 const SECTIONS = [
   ['bindings', 'Project and bindings'],
   ['pm-sync', 'Project management sync'],
+  ['feishu', 'Feishu'],
   ['harnesses', 'Harnesses'],
   ['sandbox', 'Sandbox'],
   ['jev', 'Jev judgments'],
@@ -85,6 +87,13 @@ const LABELS = [
   'factory:internal',
   'factory:scheduled',
 ];
+
+const WORK_KINDS = ['feature', 'bug', 'refactor', 'docs', 'ops', 'idea', 'question'] as const;
+const SIZES = ['XS', 'S', 'M', 'L', 'XL'] as const;
+
+/** The id patterns of the config schema (packages/registry/src/config.ts, channels.feishu). */
+const CHAT_ID = /^oc_[A-Za-z0-9]+$/;
+const OPEN_ID = /^ou_[A-Za-z0-9]+$/;
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 /** Returns a copy of `obj` with the value at `path` replaced. */
@@ -301,11 +310,188 @@ function NumberField({
   );
 }
 
+type FeishuPerson = { id: string; name?: string };
+
+/** Docs/decisions/0054: the project's Feishu group, who may act there, and what is forwarded. */
+function FeishuSection({ c, set }: { c: Config; set: (path: string, value: unknown) => void }) {
+  const system = useSystem();
+  const f = c.channels?.feishu ?? {};
+  const enabled = f.enabled ?? false;
+  const chatId: string = f.chat_id ?? '';
+  const botId: string = f.bot_open_id ?? '';
+  const allowed: FeishuPerson[] = f.allowed ?? [];
+  const hasBot = system.data?.channels?.feishu;
+  const setAllowed = (next: FeishuPerson[]) => set('channels.feishu.allowed', next);
+  const badChat = chatId !== '' && !CHAT_ID.test(chatId);
+  const badBot = botId !== '' && !OPEN_ID.test(botId);
+  return (
+    <section id="feishu" aria-labelledby="fs-h" className="card" style={{ gap: 14 }}>
+      <div className="spread" style={{ alignItems: 'center' }}>
+        <h2 id="fs-h">Feishu</h2>
+        {system.data && (
+          <span className={`tag ${hasBot ? 'tone-ok' : 'tone-warn'}`} data-testid="feishu-bot">
+            {hasBot ? 'Bot connected' : 'No bot on this factory'}
+          </span>
+        )}
+      </div>
+      <p className="ink-2">
+        What the factory asks or reports on an issue also goes to a Feishu group, one thread per work item.
+        Replies there from the people below answer, approve and run /factory commands as on the issue, and are
+        mirrored onto it.
+      </p>
+      {system.data && !hasBot && (
+        <div className="card inner tone-warn" style={{ gap: 4 }}>
+          <span className="s13">
+            Set FACTORY_FEISHU_CLI in factory.env to the bot's lark-cli wrapper and restart the factory. Until
+            then nothing is sent or received. Setup steps: docs/decisions/0054-feishu-channel.md.
+          </span>
+        </div>
+      )}
+      <Toggle
+        id="fs-enabled"
+        checked={enabled}
+        onChange={(v) => set('channels.feishu.enabled', v)}
+        title="Use Feishu for this project"
+      />
+      <div className="row-16">
+        <label className="field" style={{ flex: '1 1 240px' }}>
+          Group chat id
+          <input
+            className="input mono"
+            data-testid="feishu-chat"
+            placeholder="oc_…"
+            value={chatId}
+            onChange={(e) => set('channels.feishu.chat_id', e.target.value.trim())}
+          />
+          {badChat && <span className="small tone-fail">Starts with oc_, letters and digits only.</span>}
+          {enabled && !chatId && <span className="small tone-warn">Needed to post anything.</span>}
+        </label>
+        <label className="field" style={{ flex: '1 1 240px' }}>
+          Bot open id (optional)
+          <input
+            className="input mono"
+            placeholder="ou_…"
+            value={botId}
+            onChange={(e) => set('channels.feishu.bot_open_id', e.target.value.trim())}
+          />
+          {badBot && <span className="small tone-fail">Starts with ou_, letters and digits only.</span>}
+          <span className="small muted" style={{ fontWeight: 400 }}>
+            When set, only a mention of this bot counts as a request.
+          </span>
+        </label>
+      </div>
+      <span className="small muted">
+        To find the ids, mention the bot once in the group: the log line “feishu message” shows its chat and
+        sender.
+      </span>
+
+      <div className="stack-8 divider">
+        <span className="strong">People who may act in Feishu</span>
+        <span className="s13 ink-2">
+          They play the part of write access on the tracker: answers, approvals, commands and requests from
+          anyone else are recorded and ignored.
+        </span>
+        {allowed.map((p, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: rows hold only controlled inputs, and ids may repeat while typed
+          <div key={i} className="row" style={{ alignItems: 'flex-start' }} data-testid="feishu-person">
+            <label className="field" style={{ flex: '1 1 220px' }}>
+              Open id
+              <input
+                className="input mono"
+                placeholder="ou_…"
+                value={p.id}
+                onChange={(e) =>
+                  setAllowed(allowed.map((x, j) => (j === i ? { ...x, id: e.target.value.trim() } : x)))
+                }
+              />
+              {!OPEN_ID.test(p.id) && (
+                <span className="small tone-fail">Starts with ou_, letters and digits only.</span>
+              )}
+            </label>
+            <label className="field" style={{ flex: '1 1 180px' }}>
+              Name
+              <input
+                className="input"
+                value={p.name ?? ''}
+                onChange={(e) =>
+                  setAllowed(
+                    allowed.map((x, j) => {
+                      if (j !== i) return x;
+                      const { name: _, ...rest } = x;
+                      return e.target.value ? { ...rest, name: e.target.value } : rest;
+                    }),
+                  )
+                }
+              />
+            </label>
+            <button
+              type="button"
+              className="btn small"
+              style={{ alignSelf: 'flex-end' }}
+              aria-label={`Remove ${p.name || p.id || 'person'}`}
+              onClick={() => setAllowed(allowed.filter((_, j) => j !== i))}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+        {enabled && !allowed.length && (
+          <span className="small tone-warn">Nobody is listed, so every reply in Feishu is ignored.</span>
+        )}
+        <div className="row">
+          <button type="button" className="btn" onClick={() => setAllowed([...allowed, { id: '' }])}>
+            Add person
+          </button>
+        </div>
+      </div>
+
+      <div className="stack-8 divider">
+        <Toggle
+          id="fs-intake"
+          checked={f.intake ?? true}
+          onChange={(v) => set('channels.feishu.intake', v)}
+          title="A message to the bot opens an issue"
+          desc="A mention in the group or a direct message from a listed person becomes an issue the factory picks up, answered in that message's thread."
+        />
+        <fieldset style={{ margin: 0, padding: 0, border: 0 }}>
+          <legend className="s13 strong" style={{ marginBottom: 8 }}>
+            What goes to the group
+          </legend>
+          <div className="row">
+            {(
+              [
+                ['attention', 'What needs a person, and how items end'],
+                ['all', 'That, and every plan'],
+              ] as const
+            ).map(([v, text]) => (
+              <label key={v} className="radio">
+                <input
+                  type="radio"
+                  name="feishu-forward"
+                  checked={(f.forward ?? 'attention') === v}
+                  onChange={() => set('channels.feishu.forward', v)}
+                />
+                {text}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <span className="small muted">
+          Progress such as picked up, triage, labels and phase comments stays on the issue.
+        </span>
+      </div>
+    </section>
+  );
+}
+
 export function Settings() {
   const { project } = useProject();
   const harnesses = useHarnesses(project?.id);
   const catalog = useCatalog(project?.id);
-  const saved = useMemo(() => (project ? clone(project.config) : null), [project]);
+  // Keyed on the config's content: a refetch for anything else (a binding turning verified, live events) must not
+  // throw away unsaved edits.
+  const savedJson = project ? JSON.stringify(project.config) : null;
+  const saved = useMemo(() => (savedJson ? (JSON.parse(savedJson) as Config) : null), [savedJson]);
   const [c, setC] = useState<Config | null>(saved);
   useEffect(() => setC(saved), [saved]);
   if (!project || !c || !saved) return <p className="muted">Loading…</p>;
@@ -478,6 +664,8 @@ export function Settings() {
               </span>
             </div>
           </section>
+
+          <FeishuSection c={c} set={set} />
 
           <section id="harnesses" aria-labelledby="h-h" className="card" style={{ gap: 14 }}>
             <div className="spread" style={{ alignItems: 'center' }}>
@@ -841,6 +1029,83 @@ export function Settings() {
                 onChange={() => {}}
                 title="Production deploys need human approval (locked)"
               />
+            </div>
+
+            <div className="stack-8 divider">
+              <span className="strong">Learning and watching</span>
+              <Toggle
+                id="p-learn"
+                checked={c.policies?.learn_preferences ?? true}
+                onChange={(v) => set('policies.learn_preferences', v)}
+                title="Remember what people decide for later work"
+                desc="A reply or replan note from someone with write access may become a project preference (P-n) that every later plan and briefing follows. /factory forget P-n retires one."
+              />
+              <Toggle
+                id="p-watch"
+                checked={c.policies?.watch_default_branch ?? false}
+                onChange={(v) => set('policies.watch_default_branch', v)}
+                title="Watch the default branch"
+                desc="Runs the required checks on each new head and, when one fails, opens a bug issue for the factory with the failing output."
+              />
+            </div>
+
+            <div className="stack-8 divider">
+              <span className="strong">Earned autonomy</span>
+              <span className="s13 ink-2">
+                Small, unflagged work of a listed kind merges without a person once people approved the last
+                pull requests of that kind unchanged. The reason is posted on the issue.
+              </span>
+              <fieldset style={{ margin: 0, padding: 0, border: 0 }}>
+                <legend className="s13 strong" style={{ marginBottom: 8 }}>
+                  Kinds that may earn it
+                </legend>
+                <div className="row">
+                  {WORK_KINDS.map((k) => {
+                    const kinds: string[] = c.policies?.autonomy?.kinds ?? [];
+                    return (
+                      <label key={k} className="radio">
+                        <input
+                          type="checkbox"
+                          data-testid={`autonomy-${k}`}
+                          checked={kinds.includes(k)}
+                          onChange={(e) =>
+                            set(
+                              'policies.autonomy.kinds',
+                              WORK_KINDS.filter((x) => (x === k ? e.target.checked : kinds.includes(x))),
+                            )
+                          }
+                        />
+                        {label(k)}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+              <div className="row-16">
+                <label className="field" style={{ flex: '1 1 180px' }}>
+                  Largest size
+                  <select
+                    className="select"
+                    value={c.policies?.autonomy?.max_size ?? 'S'}
+                    onChange={(e) => set('policies.autonomy.max_size', e.target.value)}
+                  >
+                    {SIZES.map((z) => (
+                      <option key={z}>{z}</option>
+                    ))}
+                  </select>
+                </label>
+                <NumberField
+                  text="Approved pull requests needed"
+                  min={1}
+                  value={c.policies?.autonomy?.earn_after ?? 3}
+                  onChange={(v) => set('policies.autonomy.earn_after', v)}
+                />
+              </div>
+              {(c.policies?.autonomy?.kinds ?? []).length > 0 && c.policies?.checker === false && (
+                <span className="small tone-warn">
+                  The checker is off for this project, so nothing merges on earned autonomy.
+                </span>
+              )}
             </div>
 
             <div className="stack-8 divider">

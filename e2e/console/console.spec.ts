@@ -131,3 +131,63 @@ test('changes a Jev threshold and saves the settings', async () => {
   await page.getByTestId('binding-github').getByRole('button', { name: 'Re-verify' }).click();
   await expect(page.getByTestId('binding-github')).toContainText('Verified');
 });
+
+test('sets up the Feishu channel and the learning, watching and autonomy policies', async () => {
+  await nav('Settings');
+  // The fake stack has no FACTORY_FEISHU_CLI, so Settings says the bot is missing.
+  await expect(page.getByTestId('feishu-bot')).toHaveText('No bot on this factory');
+
+  await page.getByLabel('Use Feishu for this project').check();
+  await expect(page.getByText('Needed to post anything.')).toBeVisible();
+  await page.getByTestId('feishu-chat').fill('oc_bad-id');
+  await expect(page.getByText('Starts with oc_, letters and digits only.')).toBeVisible();
+  await page.getByTestId('feishu-chat').fill('oc_a1b2c3');
+  await page.getByRole('button', { name: 'Add person' }).click();
+  const person = page.getByTestId('feishu-person');
+  await person.getByLabel('Open id').fill('ou_alice1');
+  await person.getByLabel('Name').fill('Alice');
+  await page.getByLabel('That, and every plan').check();
+  await page.getByLabel('A message to the bot opens an issue').uncheck();
+
+  await page.getByLabel('Remember what people decide for later work').uncheck();
+  await page.getByLabel('Watch the default branch').check();
+  await page.getByTestId('autonomy-docs').check();
+  await page.getByTestId('autonomy-bug').check();
+  await page.getByLabel('Largest size').selectOption('M');
+  await page.getByLabel('Approved pull requests needed').fill('5');
+
+  await page.getByTestId('settings-save').click();
+  await expect(page.getByText('Settings saved; new runs use them')).toBeVisible();
+  await expect(page.getByTestId('settings-save')).toBeDisabled();
+
+  type Saved = {
+    config: {
+      channels: { feishu: Record<string, unknown> };
+      policies: {
+        learn_preferences: boolean;
+        watch_default_branch: boolean;
+        autonomy: { kinds: string[]; max_size: string; earn_after: number };
+      };
+    };
+  };
+  const projects = (await page.evaluate(async () => (await fetch('/api/projects')).json())) as Saved[];
+  const config = projects[0]!.config;
+  expect(config.channels.feishu).toEqual({
+    enabled: true,
+    chat_id: 'oc_a1b2c3',
+    bot_open_id: '',
+    allowed: [{ id: 'ou_alice1', name: 'Alice' }],
+    intake: false,
+    forward: 'all',
+  });
+  expect(config.policies.learn_preferences).toBe(false);
+  expect(config.policies.watch_default_branch).toBe(true);
+  // In the order of the list, whatever order they were ticked in.
+  expect(config.policies.autonomy).toEqual({ kinds: ['bug', 'docs'], max_size: 'M', earn_after: 5 });
+
+  // The saved values survive a reload.
+  await page.reload();
+  await nav('Settings');
+  await expect(page.getByTestId('feishu-chat')).toHaveValue('oc_a1b2c3');
+  await expect(page.getByTestId('autonomy-docs')).toBeChecked();
+});

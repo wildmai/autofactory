@@ -35,6 +35,8 @@ export function registerSystemApi(app: FastifyInstance, ctx: AppContext, version
         file: ctx.env.FACTORY_LOG_FILE ?? null,
       },
       harnesses: ctx.harnessVersions,
+      /** Docs/decisions/0054: whether this factory has a Feishu bot (FACTORY_FEISHU_CLI); Settings shows it. */
+      channels: { feishu: ctx.lark !== null },
       checks: cached.checks,
     };
   });

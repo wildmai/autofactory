@@ -79,7 +79,7 @@ const TaskFile = z
     after_pr: z
       .object({
         comment: z.string().min(1).optional(),
-        then: z.enum(['merge', 'close', 'leave']).default('leave'),
+        finish: z.enum(['merge', 'close', 'leave']).default('leave'),
       })
       .strict()
       .optional(),

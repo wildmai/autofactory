@@ -16,7 +16,7 @@ bench must never do to a real project such as wildcode.
 - **`trigger: red_branch`**: the bench starts the project with `watch_default_branch` on, pushes `setup/` as a commit
   that breaks the checks (the task must be `starts_red`), runs the main-health job, and follows the issue the factory
   opens for itself.
-- **`after_pr: { comment, then }`**: when the PR is ready, the bench comments in its conversation as the person, waits
+- **`after_pr: { comment, finish }`**: when the PR is ready, the bench comments in its conversation as the person, waits
   until the item leaves awaiting approval and comes back, then merges or closes it and waits for the factory to see
   that (done, or rejected).
 - `sandbox-red-main` does all three on `tools/bench/repos/sandbox`; its hidden tests need both the fix and the

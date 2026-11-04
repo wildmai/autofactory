@@ -15,4 +15,4 @@ body: |
   (The factory writes this issue itself when the default branch goes red.)
 after_pr:
   comment: "/factory replan Also export max(...xs) from src/math.js: the largest number, or -Infinity for none."
-  then: merge
+  finish: merge

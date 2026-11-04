@@ -274,7 +274,7 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
     // since the last one (so the bench never merges before the factory acted on its comment).
     const prSteps = [
       ...(task.after_pr?.comment ? [{ kind: 'comment' as const, body: task.after_pr.comment }] : []),
-      ...(task.after_pr && task.after_pr.then !== 'leave' ? [{ kind: task.after_pr.then }] : []),
+      ...(task.after_pr && task.after_pr.finish !== 'leave' ? [{ kind: task.after_pr.finish }] : []),
     ];
     let leftSinceStep = true;
 
@@ -325,7 +325,7 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
         await new Promise((r) => setTimeout(r, o.pollMs ?? 2000));
         continue;
       }
-      if (state === 'awaiting_approval' && task.after_pr && task.after_pr.then !== 'leave') {
+      if (state === 'awaiting_approval' && task.after_pr && task.after_pr.finish !== 'leave') {
         // The merge or close is done; wait for the factory to see it (done or rejected).
         if (Date.now() - since > stallMs) {
           log(

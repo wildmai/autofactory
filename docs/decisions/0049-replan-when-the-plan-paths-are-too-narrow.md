@@ -24,3 +24,15 @@ cannot loop. A file forbidden by policy is never widened this way: those runs go
 - The supervisor's replan sees the reason in "Decisions so far", with the files.
 - A task that strays outside its paths for no good reason costs one replan instead of reworks; the replan can still
   keep the paths and tell the task to stay inside them.
+
+## Addendum: the replan keeps the files with the task
+
+The first GitHub run with P1 (wildcode#186) replanned as intended, but the supervisor kept the card in
+`T1-frontend-add-card` and gave the allowlist to a later tester task. T1's own required test still needed the
+allowlist, so P1 fired again on the next plan, and again. Splitting the work cannot help when a task's own checks need
+the files.
+
+So P1 records the files in its `decision.created` event (`task_key`, `paths`), its reason says they belong in the same
+task, and code makes it so: when a replan keeps a task under the same key, the files P1 found it needed (and policy
+allows) are added to that task's `allowed_paths` before the plan is validated, with an assumption in the plan saying
+so (`widenNeededPaths`). The planner still decides the split; a task under a new key gets nothing added.

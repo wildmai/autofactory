@@ -18,7 +18,7 @@ import {
   withTx,
   workItems,
 } from '@factory/db';
-import { TERMINAL_WORK_STATES, capBriefing, validatePlan } from '@factory/engine';
+import { TERMINAL_WORK_STATES, capBriefing, validatePlan, widenNeededPaths } from '@factory/engine';
 import { parseRoleSpec } from '@factory/registry';
 import {
   GithubClient,
@@ -605,12 +605,23 @@ export async function supervisorJob(
 
   const errorsOf = async (o: Awaited<ReturnType<typeof ctx.supervisor.plan>>) =>
     o.ok ? planErrors(ctx, o.plan, config, item) : o.errors;
-  let outcome = await ctx.supervisor.plan(project, item, data.mode, data.note, data.attempt);
+  // Docs/decisions/0049: files P1 found a task needed join that task when the replan keeps its key.
+  const needed = data.mode === 'replan' ? await neededPaths(ctx, item.id) : new Map<string, string[]>();
+  const widen = (o: Awaited<ReturnType<typeof ctx.supervisor.plan>>) => {
+    if (!o.ok || !needed.size) return o;
+    const w = widenNeededPaths(o.plan.tasks, needed, config.policies.forbidden_paths);
+    if (!w.widened.length) return o;
+    const notes = w.widened.map(
+      (x) => `${x.key} may also change ${x.paths.join(', ')}: its last run needed them (P1).`,
+    );
+    return { ...o, plan: { ...o.plan, tasks: w.tasks, assumptions: [...o.plan.assumptions, ...notes] } };
+  };
+  let outcome = widen(await ctx.supervisor.plan(project, item, data.mode, data.note, data.attempt));
   let finalErrors = await errorsOf(outcome);
   if (finalErrors.length && data.attempt === 1) {
     // One repair turn with the errors fed back (section 11.1).
     const note = `${data.note ? `${data.note}\n\n` : ''}Your last plan was rejected:\n${finalErrors.join('\n')}`;
-    outcome = await ctx.supervisor.plan(project, item, data.mode, note, 2);
+    outcome = widen(await ctx.supervisor.plan(project, item, data.mode, note, 2));
     finalErrors = await errorsOf(outcome);
   }
   if (!outcome.ok || finalErrors.length) {
@@ -644,6 +655,21 @@ export async function supervisorJob(
     noChange !== null ? { type: 'plan.no_change', reason: noChange.trim() } : { type: 'plan.valid' },
   );
   ctx.notify();
+}
+
+/** P1 decisions on this item: the files each task key needed outside its paths (docs/decisions/0049). */
+async function neededPaths(ctx: AppContext, workItemId: string): Promise<Map<string, string[]>> {
+  const rows = await ctx.db
+    .select({ data: events.data })
+    .from(events)
+    .where(and(eq(events.workItemId, workItemId), eq(events.type, 'decision.created')));
+  const out = new Map<string, string[]>();
+  for (const r of rows) {
+    const d = r.data as { rule?: string; task_key?: string; paths?: string[] };
+    if (d.rule !== 'P1' || !d.task_key || !d.paths) continue;
+    out.set(d.task_key, [...new Set([...(out.get(d.task_key) ?? []), ...d.paths])]);
+  }
+  return out;
 }
 
 async function planErrors(

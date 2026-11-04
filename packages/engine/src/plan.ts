@@ -1,6 +1,7 @@
 // Section 11.1 plan validation (code) and section 7.4 due dates.
 import type { Plan } from '@factory/contracts';
 import type { Playbook } from '@factory/registry';
+import picomatch from 'picomatch';
 
 export type PlanTask = Plan['tasks'][number];
 
@@ -270,4 +271,28 @@ export function dueDate(
   const d = new Date(cursor);
   ({ y, m, day } = { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, day: d.getUTCDate() });
   return `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/**
+ * Docs/decisions/0049: P1 found that a task needed files outside its allowed paths. A replan that keeps the task under
+ * the same key gets those files added to its allowed paths, except any that policy forbids: the planner keeps the
+ * split, code keeps the scope the checks proved necessary.
+ */
+export function widenNeededPaths<T extends { key: string; allowed_paths: string[] }>(
+  tasks: T[],
+  needed: Map<string, string[]>,
+  forbidden: string[],
+): { tasks: T[]; widened: Array<{ key: string; paths: string[] }> } {
+  const isForbidden = forbidden.length ? picomatch(forbidden, { dot: true }) : () => false;
+  const widened: Array<{ key: string; paths: string[] }> = [];
+  const out = tasks.map((t) => {
+    const want = needed.get(t.key) ?? [];
+    if (!want.length || !t.allowed_paths.length) return t;
+    const allowed = picomatch(t.allowed_paths, { dot: true });
+    const add = [...new Set(want)].filter((f) => !allowed(f) && !isForbidden(f));
+    if (!add.length) return t;
+    widened.push({ key: t.key, paths: add });
+    return { ...t, allowed_paths: [...t.allowed_paths, ...add] };
+  });
+  return { tasks: out, widened };
 }

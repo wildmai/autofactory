@@ -9,6 +9,7 @@ import {
   globsOverlap,
   reproduceTaskKeys,
   validatePlan,
+  widenNeededPaths,
 } from '../src/plan';
 
 const playbooks = loadPlaybooks(join(__dirname, '../../../config'));
@@ -207,5 +208,27 @@ describe('a plan that changes nothing (docs/decisions/0045)', () => {
 
   it('still needs tasks when no_change is null', () => {
     expect(validatePlan(none(null), bug)).toContain('The plan has no tasks.');
+  });
+});
+
+describe('widenNeededPaths (docs/decisions/0049)', () => {
+  const tasks = [
+    task('T1', 'frontend', { allowed_paths: ['site/projects.html'] }),
+    task('T2', 'tester', { depends_on: ['T1'], allowed_paths: ['tests/**'] }),
+    task('RV', 'reviewer', { depends_on: ['T2'], allowed_paths: [] }),
+  ];
+
+  it('adds what a kept task needed, and nothing a policy forbids or it already has', () => {
+    const needed = new Map([
+      ['T1', ['tests/public-repo-links.test.mjs', '.github/workflows/ci.yml', 'site/projects.html']],
+      ['T2', ['tests/x.test.mjs']],
+      ['GONE', ['a.txt']],
+    ]);
+    const w = widenNeededPaths(tasks, needed, ['.github/workflows/**']);
+    expect(w.widened).toEqual([{ key: 'T1', paths: ['tests/public-repo-links.test.mjs'] }]);
+    expect(w.tasks[0]!.allowed_paths).toEqual(['site/projects.html', 'tests/public-repo-links.test.mjs']);
+    expect(w.tasks[1]).toBe(tasks[1]);
+    // A read-only task stays read-only.
+    expect(widenNeededPaths(tasks, new Map([['RV', ['a']]]), []).widened).toEqual([]);
   });
 });

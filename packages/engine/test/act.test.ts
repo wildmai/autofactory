@@ -387,6 +387,8 @@ describe('P1 (docs/decisions/0049)', () => {
     const o = decideAct(outside());
     expect(o).toMatchObject({ kind: 'decision', action: 'replan', ruleId: 'P1' });
     expect(o.kind === 'decision' && o.reason).toMatch(/tests\/public-repo-links\.test\.mjs/);
+    expect(o.kind === 'decision' && o.paths).toEqual(['tests/public-repo-links.test.mjs']);
+    expect(o.kind === 'decision' && o.reason).toMatch(/belong in the same task/);
   });
 
   it('does not apply when another required check failed, a file is forbidden by policy, or the work is not done', () => {

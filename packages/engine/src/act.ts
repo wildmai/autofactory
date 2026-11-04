@@ -55,6 +55,8 @@ export type ActOutcome =
       reworkNote?: string | null;
       /** recheck (F1): the keys of the tasks to reopen. */
       owners?: string[];
+      /** P1 (docs/decisions/0049): the files the task needed outside its allowed paths. */
+      paths?: string[];
     }
   | { kind: 'need'; need: 'failure_class' | 'supervisor' };
 
@@ -173,7 +175,8 @@ export function decideAct(i: ActInput): ActOutcome {
     return decide(
       'replan',
       'P1',
-      `The work needed ${files} outside the task's allowed paths, and every other required check passed: the plan's paths are too narrow. Replan so a task may change ${files}, or say in the plan why it must not.`,
+      `The work needed ${files} outside the task's allowed paths, and every other required check passed: the plan's paths are too narrow. The task's own required checks need these files changed together with its work, so they belong in the same task, not a later one; a task kept under the same key gets them added to its allowed paths.`,
+      { paths: i.outsidePlan },
     );
   }
   // R5 accept

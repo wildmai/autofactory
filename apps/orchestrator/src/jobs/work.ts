@@ -746,7 +746,12 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     workItemId: item.id,
     taskId: task.id,
     type: 'decision.created',
-    data: { action: outcome.action, rule: outcome.ruleId, reason },
+    data: {
+      action: outcome.action,
+      rule: outcome.ruleId,
+      reason,
+      ...(outcome.paths ? { task_key: task.key, paths: outcome.paths } : {}),
+    },
   });
   await ctx.engine.task(task.id, { type: 'act', action: outcome.action, reason });
   if (outcome.action === 'accept') await markFixed(ctx.db, task.id);

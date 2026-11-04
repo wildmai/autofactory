@@ -562,6 +562,8 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
   agent did it, `forbidden_paths` failed, and three reworks asked it to undo a needed change until R6 escalated
   ($0.57). Rule P1 replans instead, naming the files, when that is the only failed required check and policy allows
   every file; it uses the item's reopen budget.
+  On GitHub (#186) the supervisor still split the allowlist into a later task and P1 fired again; now a replan that
+  keeps the task's key gets the needed files added to that task's paths by code.
 
 ## The factory sees its pull request; earned autonomy (0050)
 

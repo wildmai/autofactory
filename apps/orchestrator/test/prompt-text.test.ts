@@ -29,8 +29,16 @@ describe('agent-facing text', () => {
   it('never points agents at the factory’s own decision records', () => {
     const code = files(join(root, 'apps', 'orchestrator', 'src'), /\.ts$/);
     const prompts = files(join(root, 'config', 'roles'), /\.md$/);
+    // A role's description is listed in the supervisor's plan briefing; comments in role.yaml may cite decisions.
+    const descriptions = files(join(root, 'config', 'roles'), /^role\.yaml$/).flatMap((p) =>
+      readFileSync(p, 'utf8')
+        .split('\n')
+        .filter((l) => l.startsWith('description:') && l.includes('decisions/'))
+        .map((l) => `${p}: ${l}`),
+    );
     const found = [
       ...code.flatMap(leaks),
+      ...descriptions,
       ...prompts.flatMap((p) => (/decisions\//.test(readFileSync(p, 'utf8')) ? [p] : [])),
     ];
     expect(found).toEqual([]);

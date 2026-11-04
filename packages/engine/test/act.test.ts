@@ -319,7 +319,7 @@ describe('recovering from an escalation (docs/decisions/0022)', () => {
   it('applies the recovery as R14, with rework instructions in the reason the agent reads', () => {
     const o = applyRecovery(dec({ rework_instructions: 'Trim the name.' }), base(), escalation('R4', ['q']));
     expect(o).toMatchObject({ action: 'rework', ruleId: 'R14', decidedBy: 'supervisor' });
-    expect(o.reason).toContain('Recovered from R4');
+    expect(o.reason).toContain('Recovered from an escalation (');
     expect(o.reason).toContain('Instructions: Trim the name.');
     expect(
       applyRecovery(dec({ action: 'replan', reason: 'Give T6 the evidence.' }), base(), escalation('R13')),

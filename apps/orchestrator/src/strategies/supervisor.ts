@@ -241,7 +241,8 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       });
       sections.push({
         name: 'decisions',
-        full: `## Decisions so far\n\n${decs.map((d) => `- ${d.ruleId ?? d.decidedBy}: ${d.action} — ${d.reason}`).join('\n') || '(none)'}`,
+        // Who decided, not the rule id: rule ids mean nothing to an agent and read like task keys (R1, F1).
+        full: `## Decisions so far\n\n${decs.map((d) => `- ${d.action} (by ${d.decidedBy}) — ${d.reason}`).join('\n') || '(none)'}`,
       });
     }
     if (note) sections.push({ name: 'note', full: `## Note\n\n${note}` });

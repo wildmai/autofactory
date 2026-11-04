@@ -660,7 +660,7 @@ export async function supervisorJob(
     const w = widenNeededPaths(o.plan.tasks, needed, config.policies.forbidden_paths);
     if (!w.widened.length) return o;
     const notes = w.widened.map(
-      (x) => `${x.key} may also change ${x.paths.join(', ')}: its last run needed them (P1).`,
+      (x) => `${x.key} may also change ${x.paths.join(', ')}: its last run needed them.`,
     );
     return { ...o, plan: { ...o.plan, tasks: w.tasks, assumptions: [...o.plan.assumptions, ...notes] } };
   };

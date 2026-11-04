@@ -1,7 +1,8 @@
 id: checker
 name: Checker
 group: worker
-description: Checks the merged work against the issue, end to end, in the work item's Check phase (docs/decisions/0029).
+# Docs/decisions/0029. The description is shown to the supervisor when it plans: no factory references in it.
+description: Checks the merged work against the issue, end to end, in the work item's Check phase.
 harness: claude_code
 model: null
 prompt_file: prompt.md

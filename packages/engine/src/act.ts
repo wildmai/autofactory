@@ -311,7 +311,8 @@ export function waitsForPerson(o: ActDecision): boolean {
  */
 export function applyRecovery(d: Decision, i: ActInput, escalation: ActDecision): ActDecision {
   const base = { decidedBy: 'supervisor' as const, reworkNote: d.rework_instructions };
-  const from = `Recovered from ${escalation.ruleId} (${escalation.reason})`;
+  // The escalation's rule id is on its own decision row; agents read this reason and must not see rule ids.
+  const from = `Recovered from an escalation (${escalation.reason})`;
   const checksOk = i.checks.every((c) => c.ok || !c.required);
   switch (d.action) {
     case 'accept':

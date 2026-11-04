@@ -668,7 +668,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
         project,
         item,
         task,
-        `Escalation: ${outcome.ruleId}: ${outcome.reason}${outcome.questions?.length ? ` Questions: ${outcome.questions.join(' ')}` : ''}\n${briefing()}`,
+        `Escalation: ${outcome.reason}${outcome.questions?.length ? ` Questions: ${outcome.questions.join(' ')}` : ''}\n${briefing()}`,
         'recover',
       );
       decisionRunId = d.runId ?? decisionRunId;

@@ -570,3 +570,11 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
   #177 closed).
 - `policies.autonomy: { kinds, max_size, earn_after }`: a listed kind of small, unflagged work whose last N PRs people
   approved unchanged merges without a person, with the reason on the issue. Off until a project lists a kind.
+
+## Events start work (0051)
+
+- `policies.watch_default_branch`: a built-in schedule runs the required checks on each new head of the default
+  branch and, when one fails, opens a bug issue for the factory with the failing output (one at a time). Works
+  without CI (wildcode has none).
+- A pull request review that requests changes becomes a replan with the review and its line comments as the note,
+  once per review, from people with write access.

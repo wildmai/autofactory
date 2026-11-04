@@ -2,8 +2,19 @@ import { type Database, appendEvent, newId, outbox, projects, trackerLinks, work
 import { resetTestDb, truncateAll } from '@factory/db/testing';
 import { parseFactoryConfig } from '@factory/registry';
 import { FakeTracker } from '@factory/trackers';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { approvalRecord, earnedAutonomy, pollPullRequests } from '../src/autonomy';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../src/commands', () => ({
+  applyCommand: vi.fn(async () => ({ id: 'c', accepted: true, reason: null, duplicate: false })),
+}));
+import {
+  approvalRecord,
+  earnedAutonomy,
+  pollPullRequests,
+  replanOnChangeRequests,
+  reviewNote,
+} from '../src/autonomy';
+import { applyCommand } from '../src/commands';
 import type { AppContext } from '../src/context';
 
 let database: Database;
@@ -180,11 +191,50 @@ describe('the factory sees what happens to its pull request (docs/decisions/0050
       payload: { op: { op: 'pr.merge' } },
       idempotencyKey: `${own}:pr:merge:abc`,
     });
-    const items = (await database.db.select().from(workItems)).map((w) => ({ id: w.id, state: w.state }));
+    const items = await database.db.select().from(workItems);
     expect(await pollPullRequests(ctx, tracker, items)).toBe(2);
     expect(calls).toEqual([
       [merged, 'pr.merged', { by: 'person', actor: 'alice' }],
       [closed, 'pr.closed', { by: 'person' }],
     ]);
+  });
+});
+
+describe('a review that requests changes replans (docs/decisions/0051)', () => {
+  const review = {
+    id: 'PRR_1',
+    author: 'alice',
+    state: 'CHANGES_REQUESTED',
+    body: 'Use the Chinese label.',
+    submittedAt: '',
+    comments: [{ path: 'site/index.html', line: 131, body: 'Say  "邮箱"\nhere' }],
+  };
+
+  it('writes the review and its line comments into the replan note', () => {
+    expect(reviewNote(review)).toBe(
+      'Review by @alice requested changes on the pull request.\nUse the Chinese label.\n- site/index.html:131: Say "邮箱" here',
+    );
+  });
+
+  it('replans once per review, as the reviewer, with their write access', async () => {
+    const tracker = new FakeTracker();
+    tracker.writers.add('alice');
+    const item = { id: 'w1' } as Parameters<typeof replanOnChangeRequests>[2];
+    const ctx = {} as AppContext;
+    const pr = {
+      state: 'open' as const,
+      mergedBy: null,
+      reviews: [{ ...review, state: 'COMMENTED', id: 'PRR_0' }, review],
+    };
+    expect(await replanOnChangeRequests(ctx, tracker, item, pr)).toBe(true);
+    expect(vi.mocked(applyCommand)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(applyCommand).mock.calls[0]![1]).toMatchObject({
+      item,
+      actor: 'alice',
+      sourceId: 'review:PRR_1',
+      parsed: { ok: true, command: 'replan', args: [reviewNote(review)] },
+      hasWriteAccess: true,
+      reply: true,
+    });
   });
 });

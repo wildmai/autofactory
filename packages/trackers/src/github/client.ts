@@ -337,15 +337,38 @@ export class GithubClient implements TrackerClient {
       }>;
     }>(['pr', 'view', number, '-R', this.repo, '--json', 'state,mergedBy,reviews']);
     const state = pr.state.toLowerCase();
+    const reviews = pr.reviews ?? [];
+    // Line comments only matter on a review that requests changes (docs/decisions/0051): fetched only then.
+    const lineComments = reviews.some((r) => r.state === 'CHANGES_REQUESTED')
+      ? await this.ghJson<
+          Array<{
+            pull_request_review_id: number;
+            node_id?: string;
+            path: string;
+            line: number | null;
+            body: string;
+          }>
+        >(['api', `repos/${this.repo}/pulls/${number}/comments?per_page=100`])
+      : [];
+    const reviewIds = await (lineComments.length
+      ? this.ghJson<Array<{ id: number; node_id: string }>>([
+          'api',
+          `repos/${this.repo}/pulls/${number}/reviews?per_page=100`,
+        ])
+      : Promise.resolve([]));
+    const nodeOf = new Map(reviewIds.map((r) => [r.id, r.node_id]));
     return {
       state: state === 'merged' ? 'merged' : state === 'closed' ? 'closed' : 'open',
       mergedBy: pr.mergedBy?.login ?? null,
-      reviews: (pr.reviews ?? []).map((r) => ({
+      reviews: reviews.map((r) => ({
         id: r.id,
         author: r.author?.login ?? 'unknown',
         state: r.state,
         body: r.body ?? '',
         submittedAt: r.submittedAt,
+        comments: lineComments
+          .filter((c) => nodeOf.get(c.pull_request_review_id) === r.id)
+          .map((c) => ({ path: c.path, line: c.line, body: c.body })),
       })),
     };
   }

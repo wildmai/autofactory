@@ -29,6 +29,7 @@ import {
 } from '@factory/registry';
 import { type AppContext, type ProjectRow, configOf, loadProject } from './context';
 import { agentEnv } from './jobs/work';
+import { mainHealth } from './main-health';
 import { type MaintenanceJob, openInternalIssue } from './schedules';
 import { jevClientFor } from './strategies/jev';
 
@@ -48,6 +49,7 @@ export async function maintenanceJob(
     if (data.job === 'harness-health') await harnessHealth(ctx, project);
     else if (data.job === 'cleanup') await cleanup(ctx, project, now);
     else if (data.job === 'calibration') await calibration(ctx, project, now);
+    else if (data.job === 'main-health') await mainHealth(ctx, project);
     else await retro(ctx, project, now);
   } catch (err) {
     ctx.logger.error({ err, job: data.job, project: project.slug }, 'maintenance job failed');

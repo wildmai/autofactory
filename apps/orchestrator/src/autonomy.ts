@@ -4,7 +4,8 @@
 import { type Db, and, eq, like, outbox, sql, trackerLinks } from '@factory/db';
 import type { WorkItemRow } from '@factory/engine';
 import type { FactoryConfig } from '@factory/registry';
-import type { TrackerClient } from '@factory/trackers';
+import type { PullRequestState, TrackerClient } from '@factory/trackers';
+import { applyCommand } from './commands';
 import type { AppContext } from './context';
 
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'] as const;
@@ -13,7 +14,7 @@ const SIZES = ['XS', 'S', 'M', 'L', 'XL'] as const;
 export async function pollPullRequests(
   ctx: AppContext,
   tracker: TrackerClient,
-  items: Array<Pick<WorkItemRow, 'id' | 'state'>>,
+  items: WorkItemRow[],
 ): Promise<number> {
   if (!tracker.getPullRequest) return 0;
   let moved = 0;
@@ -24,7 +25,11 @@ export async function pollPullRequests(
       .where(and(eq(trackerLinks.entityType, 'pr'), eq(trackerLinks.entityId, w.id)));
     if (!link?.externalNumber) continue;
     const pr = await tracker.getPullRequest(link.externalNumber).catch(() => null);
-    if (!pr || pr.state === 'open') continue;
+    if (!pr) continue;
+    if (pr.state === 'open') {
+      if (await replanOnChangeRequests(ctx, tracker, w, pr)) moved += 1;
+      continue;
+    }
     // A merge the factory queued itself (auto-merge, earned autonomy) moves the item when it is sent; any other merge
     // seen while the item awaits approval is a person's.
     const own = await ctx.db
@@ -100,4 +105,39 @@ export async function approvalRecord(
   return rows.rows.map((r) =>
     r.to === 'done' ? 'approved' : r.event === 'pr.closed' || r.to === 'rejected' ? 'closed' : 'changed',
   );
+}
+
+/**
+ * Docs/decisions/0051: a review that requests changes is a replan with the review as its note, from a person who may
+ * command the factory, once per review (the review id is the command's source, so a later poll does not repeat it).
+ * Returns whether one moved the item.
+ */
+export async function replanOnChangeRequests(
+  ctx: AppContext,
+  tracker: TrackerClient,
+  item: WorkItemRow,
+  pr: PullRequestState,
+): Promise<boolean> {
+  for (const r of pr.reviews.filter((x) => x.state === 'CHANGES_REQUESTED')) {
+    const canCommand = await tracker.actorCanCommand(r.author).catch(() => false);
+    const res = await applyCommand(ctx, {
+      item,
+      actor: r.author,
+      sourceId: `review:${r.id}`,
+      parsed: { ok: true, command: 'replan', args: [reviewNote(r)] },
+      hasWriteAccess: canCommand,
+      reply: true,
+    });
+    if (res.accepted) return true;
+  }
+  return false;
+}
+
+export function reviewNote(r: PullRequestState['reviews'][number]): string {
+  const lines = (r.comments ?? []).map(
+    (c) => `- ${c.path}${c.line === null ? '' : `:${c.line}`}: ${c.body.replace(/\s+/g, ' ').trim()}`,
+  );
+  return [`Review by @${r.author} requested changes on the pull request.`, r.body.trim(), ...lines]
+    .filter(Boolean)
+    .join('\n');
 }

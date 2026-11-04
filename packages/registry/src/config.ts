@@ -161,6 +161,11 @@ export const FactoryConfigSchema = z.object({
           earn_after: z.number().int().min(1).default(3),
         })
         .prefault({}),
+      /**
+       * Docs/decisions/0051: run the required check commands on each new head of the default branch, and open a bug
+       * issue for the factory when one fails.
+       */
+      watch_default_branch: z.boolean().default(false),
       /** Docs/decisions/0048: replies and replan notes from people with write access become project preferences. */
       learn_preferences: z.boolean().default(true),
     })

@@ -100,7 +100,15 @@ export type PullRequestState = {
   state: 'open' | 'merged' | 'closed';
   mergedBy: string | null;
   /** Submitted reviews, oldest first (docs/decisions/0051 reads the ones that request changes). */
-  reviews: Array<{ id: string; author: string; state: string; body: string; submittedAt: string }>;
+  reviews: Array<{
+    id: string;
+    author: string;
+    state: string;
+    body: string;
+    submittedAt: string;
+    /** Line comments of the review (docs/decisions/0051). */
+    comments?: Array<{ path: string; line: number | null; body: string }>;
+  }>;
 };
 
 /** Thrown by clients for retryable errors; carries Retry-After when the provider sent one. */

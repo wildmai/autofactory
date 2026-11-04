@@ -641,3 +641,11 @@ agent's and harness's model in the console.
   kinds, largest size, approved pull requests needed), warning when the checker is off.
 - Fixed: Settings dropped unsaved edits whenever the project was refetched for anything else (a binding turning
   verified, live events); the form now resets only when the saved settings change.
+
+## Run limits in the log
+
+- Asked after a supervisor triage stopped on `error_max_budget_usd` at $1.71 although the operator expected a $100
+  cap: the published seed role caps at $1, and nothing showed which limit a run got. Every `run started` (role runs:
+  triage, plan, clarify; task runs) and `checker started` line now carries the role version, model, max turns and
+  minutes, the `max_budget_usd` passed to the CLI, `limited_by` (`role`, `work_item` or `daily`) and the numbers it
+  came from (role cap, item budget and spent, daily cap and spent today). `runCostCap` returns that breakdown.

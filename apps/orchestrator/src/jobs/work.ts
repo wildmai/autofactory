@@ -63,7 +63,7 @@ import {
 import { latestRun } from '../effects';
 import { activePreferences } from '../preferences';
 import { projectMap } from '../project-map';
-import { refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
+import { costCapFields, refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
 import {
   findingsFor,
   markFixed,
@@ -229,19 +229,20 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   const current = await currentRoleVersion(ctx.db, task.roleId);
   const currentSpec = current ? parseRoleSpec(current.spec) : null;
   const limits = currentSpec?.budget ?? pinned.budget;
+  const cost = await runCostCap(ctx.db, {
+    roleCapUsd: limits.max_cost_usd,
+    workItemId: item.id,
+    projectId: project.id,
+    timeZone: config.project.timezone,
+    dailyUsd: config.budgets.daily_usd,
+  });
   const role = {
     ...pinned,
     tools: currentSpec?.tools ?? pinned.tools,
     budget: {
       ...limits,
       max_cycles: pinned.budget.max_cycles,
-      max_cost_usd: await runCostCap(ctx.db, {
-        roleCapUsd: limits.max_cost_usd,
-        workItemId: item.id,
-        projectId: project.id,
-        timeZone: config.project.timezone,
-        dailyUsd: config.budgets.daily_usd,
-      }),
+      max_cost_usd: cost.capUsd,
     },
   };
 
@@ -330,7 +331,18 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   ctx.notify();
 
   log.info(
-    { run: runId, key: task.key, role: task.roleId, harness: task.harness, cycle: task.cycle },
+    {
+      run: runId,
+      key: task.key,
+      role: task.roleId,
+      role_version: current?.version ?? null,
+      harness: task.harness,
+      model: role.model ?? null,
+      cycle: task.cycle,
+      max_turns: role.budget.max_turns,
+      max_minutes: role.budget.max_minutes,
+      ...costCapFields(cost),
+    },
     'run started',
   );
   const controller = ctx.runs.register(runId, item.id, task.id);

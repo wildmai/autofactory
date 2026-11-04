@@ -50,10 +50,52 @@ export async function sessionCostBefore(db: DbOrTx, sessionId: string | null): P
 export async function runCostCap(
   db: DbOrTx,
   a: { roleCapUsd: number; workItemId: string; projectId: string; timeZone: string; dailyUsd: number },
-): Promise<number> {
+): Promise<CostCap> {
   const { spent, budget } = await refreshSpent(db, a.workItemId);
   const today = await spendToday(db, a.projectId, a.timeZone);
-  const left = Math.min(budget - spent, a.dailyUsd - today);
-  const cap = a.roleCapUsd > 0 ? Math.min(a.roleCapUsd, left) : left;
-  return Math.max(0.01, Math.floor(cap * 100) / 100);
+  const itemLeft = budget - spent;
+  const dayLeft = a.dailyUsd - today;
+  const limitedBy: CostCap['limitedBy'] =
+    a.roleCapUsd > 0 && a.roleCapUsd <= Math.min(itemLeft, dayLeft)
+      ? 'role'
+      : itemLeft <= dayLeft
+        ? 'work_item'
+        : 'daily';
+  const cap = Math.min(a.roleCapUsd > 0 ? a.roleCapUsd : Number.POSITIVE_INFINITY, itemLeft, dayLeft);
+  const cents = (n: number) => Math.round(n * 100) / 100;
+  return {
+    capUsd: Math.max(0.01, Math.floor(cap * 100) / 100),
+    limitedBy,
+    roleCapUsd: a.roleCapUsd,
+    workItemBudgetUsd: cents(budget),
+    workItemSpentUsd: cents(spent),
+    dailyCapUsd: a.dailyUsd,
+    spentTodayUsd: cents(today),
+  };
+}
+
+/** What a run may spend, and the numbers it came from, for the run's log line. */
+export type CostCap = {
+  /** The --max-budget-usd the run gets: never below $0.01, which the CLI needs to start. */
+  capUsd: number;
+  /** Which limit set it: the role's max_cost_usd, the work item's budget left, or the day's. */
+  limitedBy: 'role' | 'work_item' | 'daily';
+  roleCapUsd: number;
+  workItemBudgetUsd: number;
+  workItemSpentUsd: number;
+  dailyCapUsd: number;
+  spentTodayUsd: number;
+};
+
+/** The cap and its sources as log fields (snake_case like the rest of the log). */
+export function costCapFields(c: CostCap): Record<string, unknown> {
+  return {
+    max_budget_usd: c.capUsd,
+    limited_by: c.limitedBy,
+    role_cap_usd: c.roleCapUsd,
+    item_budget_usd: c.workItemBudgetUsd,
+    item_spent_usd: c.workItemSpentUsd,
+    daily_cap_usd: c.dailyCapUsd,
+    spent_today_usd: c.spentTodayUsd,
+  };
 }

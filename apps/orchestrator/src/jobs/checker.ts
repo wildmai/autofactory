@@ -45,7 +45,7 @@ import {
 } from '../context';
 import { latestRun } from '../effects';
 import { activePreferences } from '../preferences';
-import { refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
+import { costCapFields, refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
 import { bisectCheck } from './bisect';
 import {
   type ItemFinding,
@@ -216,14 +216,14 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     defaultModel: (h) => config.harnesses[h].model,
   });
   // Docs/decisions/0030: no more than the work item and the day have left.
-  const maxCost = await runCostCap(ctx.db, {
+  const cost = await runCostCap(ctx.db, {
     roleCapUsd: resolved.budget.max_cost_usd,
     workItemId: item.id,
     projectId: project.id,
     timeZone: config.project.timezone,
     dailyUsd: config.budgets.daily_usd,
   });
-  const role = { ...resolved, budget: { ...resolved.budget, max_cost_usd: maxCost } };
+  const role = { ...resolved, budget: { ...resolved.budget, max_cost_usd: cost.capUsd } };
   // Docs/decisions/0055: while the harness's account is out of usage, the checker waits for the reset (as tasks do).
   const until = ctx.usageLimitedUntil[role.harness];
   if (until && until.getTime() > Date.now()) {
@@ -303,7 +303,20 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     data: { key: 'checker', cycle: round, harness: role.harness, role: role.id },
   });
   ctx.notify();
-  log.info({ run: runId, role: role.id, harness: role.harness, round }, 'checker started');
+  log.info(
+    {
+      run: runId,
+      role: role.id,
+      role_version: role.version,
+      harness: role.harness,
+      model: role.model ?? null,
+      round,
+      max_turns: role.budget.max_turns,
+      max_minutes: role.budget.max_minutes,
+      ...costCapFields(cost),
+    },
+    'checker started',
+  );
   const controller = ctx.runs.register(runId, item.id, null);
   const publish = logAgentEvents(
     log,

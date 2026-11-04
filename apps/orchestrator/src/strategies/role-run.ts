@@ -11,7 +11,7 @@ import {
   storeRunLog,
 } from '../context';
 import { agentEnv } from '../jobs/work';
-import { refreshSpent, runCostCap } from '../spend';
+import { costCapFields, refreshSpent, runCostCap } from '../spend';
 
 export type RoleRunResult = {
   output: unknown | null;
@@ -56,16 +56,14 @@ export async function runRole(
   };
   if (!a.item) throw new Error('role runs need a work item');
   // Docs/decisions/0030: no more than the work item and the day have left.
-  readOnly.budget = {
-    ...role.budget,
-    max_cost_usd: await runCostCap(ctx.db, {
-      roleCapUsd: role.budget.max_cost_usd,
-      workItemId: a.item.id,
-      projectId: a.project.id,
-      timeZone: config.project.timezone,
-      dailyUsd: config.budgets.daily_usd,
-    }),
-  };
+  const cost = await runCostCap(ctx.db, {
+    roleCapUsd: role.budget.max_cost_usd,
+    workItemId: a.item.id,
+    projectId: a.project.id,
+    timeZone: config.project.timezone,
+    dailyUsd: config.budgets.daily_usd,
+  });
+  readOnly.budget = { ...role.budget, max_cost_usd: cost.capUsd };
   const runId = newId();
   await ctx.db.insert(runs).values({
     id: runId,
@@ -88,7 +86,20 @@ export async function runRole(
   });
   // Docs/decisions/0032: say which CLI a run waits on, so a run that hangs shows in the log.
   const log = ctx.logger.child({ project: a.project.slug, work_item: a.item.id, job: a.kind });
-  log.info({ run: runId, role: role.id, harness: role.harness, label: a.label }, 'run started');
+  log.info(
+    {
+      run: runId,
+      role: role.id,
+      role_version: role.version,
+      harness: role.harness,
+      model: role.model ?? null,
+      label: a.label,
+      max_turns: role.budget.max_turns,
+      max_minutes: role.budget.max_minutes,
+      ...costCapFields(cost),
+    },
+    'run started',
+  );
   const controller = ctx.runs.register(runId, a.item.id, null);
   const publish = logAgentEvents(
     log,

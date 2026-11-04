@@ -616,3 +616,9 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
   routing. A forbidden `secrets/` used to forbid nothing.
 - With 0049 and 0055, `wildcode-add-project` passed on GitHub (gh-6, $1.48, one P1 replan that kept the needed test
   file with its task). gh-7 reran the other wildcode tasks with the latest code.
+
+## Models in the console
+
+- Agents: each role has a Model field (empty: the harness default), shown in the role list; switching harness clears
+  it, since a model id belongs to one CLI. Settings: each harness has a default model for roles that name none.
+  Both already existed in the role spec and `harnesses.<kind>.model`; the console could not edit them.

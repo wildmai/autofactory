@@ -68,6 +68,7 @@ test('edits a role, tests it on the sample task and publishes it', async () => {
   await prompt.fill(`${await prompt.inputValue()}\nKeep every README change under five lines.`);
   await page.getByLabel('Change note').fill('Shorter README edits');
   await page.getByLabel('Max minutes per cycle').fill('12');
+  await page.getByTestId('role-model').fill('claude-sonnet-5-5');
   await expect(page.getByTestId('role-status')).toHaveText('Unsaved changes');
 
   await page.getByRole('button', { name: 'Save draft' }).click();
@@ -82,13 +83,19 @@ test('edits a role, tests it on the sample task and publishes it', async () => {
   await expect(page.getByTestId('role-status')).toHaveText('Published v2');
   await expect(page.getByTestId('version-2')).toContainText('current');
   await expect(page.getByTestId('role-frontend')).toContainText('v2');
+  await expect(page.getByTestId('role-frontend')).toContainText('claude-sonnet-5-5');
   // The published version is what the API now serves.
   const roles = await page.evaluate(async () => (await fetch('/api/roles')).json());
-  const role = (roles as Array<{ id: string; currentVersion: number; current: { prompt: string } }>).find(
-    (r) => r.id === 'frontend',
-  )!;
+  const role = (
+    roles as Array<{
+      id: string;
+      currentVersion: number;
+      current: { prompt: string; spec: { model: string | null } };
+    }>
+  ).find((r) => r.id === 'frontend')!;
   expect(role.currentVersion).toBe(2);
   expect(role.current.prompt).toContain('under five lines');
+  expect(role.current.spec.model).toBe('claude-sonnet-5-5');
 });
 
 test('changes a Jev threshold and saves the settings', async () => {
@@ -101,16 +108,24 @@ test('changes a Jev threshold and saves the settings', async () => {
   await expect(page.getByTestId('auto-value')).toHaveText('0.90');
   await expect(page.getByText('At or above 0.90 the orchestrator routes on its own.')).toBeVisible();
   await page.getByLabel('Daily spend cap (USD)').fill('75');
+  await page.getByTestId('harness-model-claude_code').fill('claude-haiku-5-5');
   await page.getByTestId('settings-save').click();
   await expect(page.getByText('Settings saved; new runs use them')).toBeVisible();
   await expect(page.getByTestId('settings-save')).toBeDisabled();
 
   const projects = await page.evaluate(async () => (await fetch('/api/projects')).json());
   const config = (
-    projects as Array<{ config: { jev: { thresholds: { auto: number } }; budgets: { daily_usd: number } } }>
+    projects as Array<{
+      config: {
+        jev: { thresholds: { auto: number } };
+        budgets: { daily_usd: number };
+        harnesses: { claude_code: { model: string | null } };
+      };
+    }>
   )[0]!.config;
   expect(config.jev.thresholds.auto).toBe(0.9);
   expect(config.budgets.daily_usd).toBe(75);
+  expect(config.harnesses.claude_code.model).toBe('claude-haiku-5-5');
 
   // Re-verify goes through the verify job and comes back verified.
   await page.getByTestId('binding-github').getByRole('button', { name: 'Re-verify' }).click();

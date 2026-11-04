@@ -28,7 +28,7 @@ const PERMISSIONS = {
 };
 
 function RoleButton({ r, selected, onPick }: { r: Role; selected: boolean; onPick: () => void }) {
-  const harness = (r.draft ?? r.current).spec.harness;
+  const { harness, model } = (r.draft ?? r.current).spec;
   return (
     <button
       type="button"
@@ -41,7 +41,10 @@ function RoleButton({ r, selected, onPick }: { r: Role; selected: boolean; onPic
         <span className="strong">{r.current.spec.name}</span>
         <span className="key">{r.draft ? `draft v${r.draft.version}` : `v${r.currentVersion}`}</span>
       </span>
-      <span className="small ink-2">{HARNESS_NAME[harness]}</span>
+      <span className="small ink-2">
+        {HARNESS_NAME[harness]}
+        {model ? ` · ${model}` : ''}
+      </span>
     </button>
   );
 }
@@ -123,6 +126,7 @@ function Editor({ role }: { role: Role }) {
   };
   const nextVersion = role.draft?.version ?? (versions.data?.[0]?.version ?? role.currentVersion) + 1;
   const harness = d.spec.harness;
+  const defaultModel: string | null = project?.config?.harnesses?.[harness]?.model ?? null;
   const permission =
     harness === 'claude_code' ? d.spec.permissions.claude.permission_mode : d.spec.permissions.codex.sandbox;
 
@@ -218,7 +222,8 @@ function Editor({ role }: { role: Role }) {
                     type="radio"
                     name="harness"
                     checked={harness === h}
-                    onChange={() => set({ harness: h })}
+                    // A model id belongs to one CLI: switching harness goes back to its default.
+                    onChange={() => set({ harness: h, model: null })}
                   />
                   {h === 'codex' ? 'Codex CLI' : 'Claude Code'}
                 </label>
@@ -260,6 +265,20 @@ function Editor({ role }: { role: Role }) {
               <option value="readonly_checkout">Read-only checkout</option>
               <option value="container">Container</option>
             </select>
+          </label>
+          <label className="field" style={{ flex: '1 1 220px' }}>
+            Model
+            <input
+              className="input mono"
+              data-testid="role-model"
+              placeholder={defaultModel ? `${defaultModel} (harness default)` : 'CLI default'}
+              value={d.spec.model ?? ''}
+              onChange={(e) => set({ model: e.target.value.trim() || null })}
+            />
+            <span className="small muted" style={{ fontWeight: 400 }}>
+              {harness === 'claude_code' ? 'Passed as claude --model' : 'Passed as codex --model'}. Empty uses
+              the harness default in Settings.
+            </span>
           </label>
         </div>
       </div>

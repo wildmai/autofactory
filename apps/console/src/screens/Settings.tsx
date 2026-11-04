@@ -519,6 +519,19 @@ export function Settings() {
                         onChange={(e) => set(`harnesses.${h}.pinned_version`, e.target.value || null)}
                       />
                     </label>
+                    <label className="field">
+                      Default model
+                      <input
+                        className="input mono"
+                        data-testid={`harness-model-${h}`}
+                        placeholder="CLI default"
+                        value={c.harnesses?.[h]?.model ?? ''}
+                        onChange={(e) => set(`harnesses.${h}.model`, e.target.value.trim() || null)}
+                      />
+                      <span className="small muted" style={{ fontWeight: 400 }}>
+                        For every agent on this harness whose role names no model (Agents).
+                      </span>
+                    </label>
                     <NumberField
                       text="Concurrent slots"
                       value={c.harnesses?.[h]?.slots ?? 4}

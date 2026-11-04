@@ -327,6 +327,37 @@ describe('the work item Check phase (0029)', () => {
     expect(d.runs.filter((r) => r.kind === 'checker')).toHaveLength(0);
   });
 
+  it('a checker out of usage waits for the reset, twice, without spending its retry or escalating (0055)', async () => {
+    const resetsAt = () => Math.floor(Date.now() / 1000) + 3;
+    stack = await startStack(
+      scratch,
+      [],
+      {
+        turns: [
+          turns.plan(featurePlan()),
+          turns.task('be', greetFiles),
+          turns.task('qa', edgeTest),
+          turns.review('rv'),
+          { when: { prompt_includes: '# Check ' }, usage_limit: { resets_at: resetsAt() } },
+          { when: { prompt_includes: '# Check ' }, usage_limit: { resets_at: resetsAt() + 2 } },
+          checkTurn(),
+        ],
+      },
+      { ...checkerOn, policies: { checker: true, auto_recoveries: 0 } },
+    );
+    const s = stack;
+    const issue = await s.openIssue();
+    await reach(s, issue.externalKey, 'awaiting_approval');
+    const d = await full(s, issue.externalKey);
+    expect(itemRules(d)).toEqual(['C0L', 'C0L', 'C1']);
+    expect(
+      d.runs
+        .filter((r) => r.kind === 'checker')
+        .map((r) => r.status)
+        .sort(),
+    ).toEqual(['failed', 'failed', 'succeeded']);
+  });
+
   it('a reviewer finding in a file no task owns replans (F2) instead of reworking the reviewer', async () => {
     const v2 = plan([
       ...featurePlan().tasks.slice(0, 2),

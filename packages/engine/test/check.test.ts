@@ -41,6 +41,21 @@ const rule = (i: ItemCheckInput) => {
   return `${o.rule}:${o.action}`;
 };
 
+it('C0L names when the usage limit resets', () => {
+  const o = decideItemCheck(
+    base({
+      checker: {
+        status: 'failed',
+        error: "usage_limit: the agent's usage limit is reached; it resets at 2026-11-04T05:30:00.000Z",
+        retried: false,
+      },
+    }),
+  );
+  expect(o.reason).toBe(
+    "The agent's usage limit is reached; the checker runs again when it resets (2026-11-04T05:30:00.000Z).",
+  );
+});
+
 describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
   const rows: Array<[string, ItemCheckInput, string]> = [
     ['C1 everything passed', base(), 'C1:pass'],
@@ -53,6 +68,17 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
       'C4 the checker crashed again',
       base({ checker: { status: 'invalid_output', error: null, retried: true } }),
       'C4:escalate',
+    ],
+    [
+      'C0L the agent is out of usage, even after a retry (docs/decisions/0055)',
+      base({
+        checker: {
+          status: 'failed',
+          error: "usage_limit: the agent's usage limit is reached; it resets at 2026-11-04T05:30:00.000Z",
+          retried: true,
+        },
+      }),
+      'C0L:retry',
     ],
     ['C4 a broken default branch', failedChecks({ brokenBase: ['test'] }), 'C4:escalate'],
     [

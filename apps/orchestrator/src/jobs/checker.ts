@@ -223,6 +223,16 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     dailyUsd: config.budgets.daily_usd,
   });
   const role = { ...resolved, budget: { ...resolved.budget, max_cost_usd: maxCost } };
+  // Docs/decisions/0055: while the harness's account is out of usage, the checker waits for the reset (as tasks do).
+  const until = ctx.usageLimitedUntil[role.harness];
+  if (until && until.getTime() > Date.now()) {
+    await ctx.queue.send('checker', data, {
+      singletonKey: `checker:${item.id}:wait:${until.getTime()}`,
+      startAfter: until,
+    });
+    log.info({ until: until.toISOString() }, 'checker waits for the usage limit to reset');
+    return;
+  }
   const goals = new Map(
     ((plan?.body as { tasks?: Array<{ key: string; goal: string }> } | undefined)?.tasks ?? []).map((t) => [
       t.key,

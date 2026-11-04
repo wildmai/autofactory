@@ -28,7 +28,7 @@ export type ItemCheckInput = {
 };
 
 export type ItemCheckOutcome = {
-  rule: 'C0' | 'C1' | 'C2' | 'C3' | 'C4';
+  rule: 'C0' | 'C0L' | 'C1' | 'C2' | 'C3' | 'C4';
   action: 'retry' | 'pass' | 'reopen' | 'replan' | 'escalate';
   reason: string;
   /** reopen: the keys of the tasks to reopen. */
@@ -69,6 +69,16 @@ export function decideItemCheck(i: ItemCheckInput): ItemCheckOutcome {
   const { auto, supervisor } = i.thresholds;
   const run = i.checker;
   // C0 / C4: a checker run that crashed or returned an invalid report is retried once.
+  // C0L (docs/decisions/0055, like R2L): the account's usage limit is not a crash, so it does not spend C0's retry;
+  // the checker runs again once the limit resets.
+  if (run?.status === 'failed' && run.error?.startsWith('usage_limit')) {
+    const at = run.error.match(/resets at (\S+)$/)?.[1];
+    return {
+      rule: 'C0L',
+      action: 'retry',
+      reason: `The agent's usage limit is reached; the checker runs again when it resets${at ? ` (${at})` : ''}.`,
+    };
+  }
   if (run && run.status !== 'succeeded') {
     const what = `${run.status}${run.error ? ` (${run.error})` : ''}`;
     return run.retried

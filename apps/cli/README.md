@@ -86,6 +86,7 @@ current folder or a `DATABASE_URL` meant for another app.
 | `JEV_API_KEY` | unset: the supervisor agent makes the triage and acceptance judgments |
 | `LOG_LEVEL`, `FACTORY_LOG_FORMAT`, `FACTORY_LOG_FILE` | `info`, by terminal, `~/.factory/logs/factory.log` |
 | `FACTORY_NOTIFY_WEBHOOK`, `FACTORY_SMTP_URL`, `FACTORY_NOTIFY_EMAIL` | notifications on escalation and approval |
+| `FACTORY_FEISHU_CLI` | unset. A bot-only `lark-cli` wrapper: questions, escalations and approvals go to a Feishu group, and replies there answer them (docs/decisions/0054) |
 
 `FACTORY_SECRET_KEY` in `factory.env` encrypts the tokens stored in the database. Back the file up, and never
 change the key.

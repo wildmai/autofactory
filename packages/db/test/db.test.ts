@@ -36,6 +36,9 @@ describe('migrations', () => {
     expect(await tableNames()).toEqual(
       [
         'bindings',
+        // docs/decisions/0054
+        'channel_messages',
+        'channel_threads',
         'checks',
         'commands',
         'decisions',
@@ -65,7 +68,7 @@ describe('migrations', () => {
     await migrateDown(database.db);
     expect(await tableNames()).toEqual([]);
     await migrateUp(database.db);
-    expect((await tableNames()).length).toBe(20);
+    expect((await tableNames()).length).toBe(22);
   });
 });
 

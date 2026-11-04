@@ -210,6 +210,42 @@ export const FactoryConfigSchema = z.object({
       notify_on_approval_waiting: z.boolean().default(true),
     })
     .prefault({}),
+  /**
+   * Docs/decisions/0054: chat channels. Feishu: what the factory asks or reports on an issue also goes to this chat, one
+   * thread per work item; replies there from the allowed people answer, approve and command as on the issue, and
+   * `@bot <request>` opens an issue. The bot's lark-cli is FACTORY_FEISHU_CLI.
+   */
+  channels: z
+    .object({
+      feishu: z
+        .object({
+          enabled: z.boolean().default(false),
+          chat_id: z
+            .string()
+            .regex(/^(oc_[A-Za-z0-9]+)?$/)
+            .default(''),
+          /** Feishu users (open_id) who may answer, approve, command and request work, as people with write access. */
+          allowed: z
+            .array(
+              z.object({ id: z.string().regex(/^ou_[A-Za-z0-9]+$/), name: z.string().optional() }).strict(),
+            )
+            .default([]),
+          /**
+           * The bot's own open_id. When set, only a mention of the bot is a request; when empty, any mention is (fine
+           * while the bot receives only messages that mention it, the default Feishu permission).
+           */
+          bot_open_id: z
+            .string()
+            .regex(/^(ou_[A-Za-z0-9]+)?$/)
+            .default(''),
+          /** A top-level message to the bot (a mention in the chat, or a direct message) opens an issue. */
+          intake: z.boolean().default(true),
+          /** `attention`: what needs a person and how items end; `all`: plans too. */
+          forward: z.enum(['attention', 'all']).default('attention'),
+        })
+        .prefault({}),
+    })
+    .prefault({}),
 });
 
 export type FactoryConfig = z.infer<typeof FactoryConfigSchema>;

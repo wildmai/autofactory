@@ -15,6 +15,7 @@ import {
 } from '@factory/engine';
 import { LEVEL_P } from '@factory/jev';
 import { parseRoleSpec, thresholdsFor } from '@factory/registry';
+import { peopleComments } from '../channels/feishu';
 import type { AppContext, LearnInput, PlanOutcome, ProjectRow, Supervisor, TriageResult } from '../context';
 import { configOf, playbookFor, roleUnavailable } from '../context';
 import { candidatesSection, duplicateCandidates } from '../duplicates';
@@ -30,9 +31,7 @@ export async function issueSection(
 ): Promise<BriefingSection> {
   const tracker = await ctx.trackers.forProject(project.id, item.provider as 'github' | 'linear');
   const issue = tracker ? await tracker.getIssue(item.externalId).catch(() => null) : null;
-  const comments = (issue?.comments ?? [])
-    .filter((c) => !c.authorIsBot)
-    .map((c) => ({ author: c.author, body: c.body, createdAt: c.createdAt }));
+  const comments = await peopleComments(ctx.db, item.id, issue?.comments ?? []);
   const nonce = newNonce();
   const full = fenceUntrusted(
     { key: item.externalKey, title: item.title, body: item.body, comments },

@@ -586,3 +586,24 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
 - `pull_request` and `pull_request_review` webhooks sync the item behind the PR at once (the same idempotent code as
   the poll); comments in the PR conversation, including `/factory` commands, count as the item's comments, by webhook
   or poll. The hook now subscribes to reviews, and verify updates older hooks.
+
+## Feishu channel (0054)
+
+- `channels.feishu` and `FACTORY_FEISHU_CLI` (a bot-only `lark-cli` wrapper, as in dsh-superagent-prototype). What
+  asks or tells a person goes to the project's Feishu group, one thread per work item. That covers questions,
+  type, escalations, approvals, how the item ended, command replies and preferences.
+- A reply in the thread from a person on `allowed` is the item's comment: answers, `/factory` commands, approvals.
+  It is mirrored onto the issue.
+- A message to the bot (a mention in the group, or a direct message) opens an issue that the factory picks up, in
+  that message's thread.
+- Every message in or out, ignored ones included, is a `channel_messages` row
+  (`GET /api/projects/:id/channel-messages`), so all channels are seen in one place. Briefings read Feishu replies
+  next to issue comments, fenced.
+- Tested against a stub bot and a stand-in `lark-cli` for the process handling. Not yet run against a real Feishu app.
+
+## The checker waits out a usage limit (0055)
+
+- Found on GitHub (`wildcode-add-project`, #218): with the 0049 fix the work was right (hidden tests and all 163
+  project checks passed), but the account hit its usage limit during the checker. C0's retry hit it again and C4
+  escalated ($0.99). Rule C0L retries without spending C0, and the checker job waits for the reset.
+

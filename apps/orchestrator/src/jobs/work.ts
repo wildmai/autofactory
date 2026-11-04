@@ -50,6 +50,7 @@ import {
   thresholdsFor,
 } from '@factory/registry';
 import { changedFiles, diffStat, integrationBranch } from '@factory/workspace';
+import { peopleComments } from '../channels/feishu';
 import {
   type AppContext,
   configOf,
@@ -297,7 +298,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       key: item.externalKey,
       title: item.title,
       body: item.body,
-      comments: comments.filter((c) => !c.authorIsBot),
+      comments: await peopleComments(ctx.db, item.id, comments),
     },
   });
 

@@ -22,6 +22,8 @@ const EnvSchema = z.object({
   FACTORY_CONTAINER_RUNTIME: z.string().default('docker'),
   /** Notifications (section 16): a webhook taking JSON `{ text }`, and/or SMTP with one recipient. */
   FACTORY_NOTIFY_WEBHOOK: z.string().url().optional(),
+  /** Docs/decisions/0054: the Feishu bot's lark-cli (a bot-only configuration and wrapper, as dsh-superagent uses). */
+  FACTORY_FEISHU_CLI: z.string().optional(),
   FACTORY_SMTP_URL: z.string().optional(),
   FACTORY_NOTIFY_EMAIL: z.string().optional(),
   FACTORY_NOTIFY_FROM: z.string().optional(),

@@ -32,6 +32,7 @@ import {
 import { throttleEvents } from '@factory/harness';
 import { currentRoleVersion, loadSkills, resolveRole, thresholdsFor } from '@factory/registry';
 import { type WorkspaceManager, diffStat } from '@factory/workspace';
+import { peopleComments } from '../channels/feishu';
 import {
   type AppContext,
   type ProjectRow,
@@ -266,7 +267,7 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
       key: item.externalKey,
       title: item.title,
       body: item.body,
-      comments: comments.filter((c) => !c.authorIsBot),
+      comments: await peopleComments(ctx.db, item.id, comments),
     },
   });
 

@@ -86,3 +86,12 @@ schedules:
 notifications:
   email_on_escalation: true
   notify_on_approval_waiting: true
+
+channels:
+  feishu:                               # docs/decisions/0054; needs FACTORY_FEISHU_CLI
+    enabled: false
+    chat_id: ""                         # oc_… group the factory posts in
+    bot_open_id: ""                     # ou_… of the bot: only a mention of it is a request
+    allowed: []                         # [{ id: ou_…, name: Alice }] may answer, approve, command, request
+    intake: true
+    forward: attention                  # attention | all

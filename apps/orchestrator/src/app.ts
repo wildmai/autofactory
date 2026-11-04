@@ -28,6 +28,8 @@ import {
 } from '@factory/trackers';
 import { WorkspaceManager } from '@factory/workspace';
 import type { FastifyInstance } from 'fastify';
+import { type ChannelJobData, channelJob, forwardSent, runFeishuConsumer } from './channels/feishu';
+import { type Lark, LarkCli } from './channels/lark';
 import { handleTrackerComment } from './commands';
 import {
   type AppContext,
@@ -80,6 +82,8 @@ export type AppOverrides = {
   supervisor?: (ctx: AppContext) => Supervisor;
   harnesses?: Partial<Record<HarnessKind, HarnessAdapter>>;
   queuePollSeconds?: number;
+  /** Docs/decisions/0054: the Feishu bot; tests give a stub. Default: lark-cli at FACTORY_FEISHU_CLI, if set. */
+  lark?: Lark | null;
   loops?: {
     outboxMs?: number;
     outboxIntervalMs?: number;
@@ -237,6 +241,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       return !pinned || pinned === v || config.harnesses.allow_unpinned;
     },
     handleComment: (workItemId, comment, tracker) => handleTrackerComment(ctx, workItemId, comment, tracker),
+    lark: o.lark !== undefined ? o.lark : env.FACTORY_FEISHU_CLI ? new LarkCli(env.FACTORY_FEISHU_CLI) : null,
     notify() {
       for (const l of listeners)
         try {
@@ -255,6 +260,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
 
   let server: FastifyInstance | null = null;
   const timers: NodeJS.Timeout[] = [];
+  const consumer = new AbortController();
   let started: Mode | null = null;
 
   async function startWorkers(): Promise<void> {
@@ -352,6 +358,11 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       wrap('role-test', (d: Parameters<typeof roleTestJob>[1]) => roleTestJob(ctx, d)),
     );
     await queue.work(
+      'channel',
+      { concurrency: 2 },
+      wrap('channel', (d: ChannelJobData) => channelJob(ctx, d)),
+    );
+    await queue.work(
       'kill',
       { concurrency: 1 },
       wrap('kill', (d: { workItemId?: string; taskId?: string }) => killJob(ctx, d)),
@@ -361,6 +372,11 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       minIntervalMs: o.loops?.outboxIntervalMs,
       // A scheduled job's issue becomes a work item right away instead of at the next reconcile.
       onSent: async (row, payload, result) => {
+        // Docs/decisions/0054: what asks or tells a person also goes to the project's Feishu chat.
+        if (payload.op.op === 'comment.upsert') {
+          await forwardSent(ctx, row, payload.op.body);
+          return;
+        }
         // Docs/decisions/0024: the factory merged the PR itself, so the item is done.
         if (payload.op.op === 'pr.merge' && payload.link?.entityType === 'work_item') {
           await ctx.engine.workItem(
@@ -448,6 +464,9 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       if (mode !== 'api') {
         await recover(ctx);
         await startWorkers();
+        // Docs/decisions/0054: one consumer receives every Feishu message for all projects.
+        // Messages for chats no project names are recorded nowhere and ignored, so it runs whenever there is a bot.
+        if (ctx.lark) void runFeishuConsumer(ctx, ctx.lark, consumer.signal);
       }
       if (mode !== 'worker') {
         server = await buildServer({ ctx, version: o.version ?? '0.1.0', listeners });
@@ -457,6 +476,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     },
     async stop() {
       for (const t of timers) clearInterval(t);
+      consumer.abort();
       ctx.runs.killAll();
       if (server) await server.close();
       if (started) await queue.stop();

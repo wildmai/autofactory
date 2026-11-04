@@ -471,3 +471,56 @@ export const preferences = pgTable(
   },
   (t) => [unique('preferences_project_number').on(t.projectId, t.number)],
 );
+
+/** Docs/decisions/0054: the chat thread that belongs to a work item, one per channel. */
+export const channelThreads = pgTable(
+  'channel_threads',
+  {
+    id: uuid('id').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id),
+    channel: text('channel').notNull(),
+    chatId: text('chat_id').notNull(),
+    rootMessageId: text('root_message_id').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    unique('channel_threads_item').on(t.workItemId, t.channel),
+    unique('channel_threads_root').on(t.channel, t.chatId, t.rootMessageId),
+  ],
+);
+
+/**
+ * Docs/decisions/0054: every chat message in or out, in one ledger with the work item it belongs to. Inbound rows are
+ * deduplicated by the channel's message id; outbound rows by the idempotency key sent with them.
+ */
+export const channelMessages = pgTable(
+  'channel_messages',
+  {
+    id: uuid('id').primaryKey(),
+    projectId: uuid('project_id').references(() => projects.id),
+    workItemId: uuid('work_item_id').references(() => workItems.id),
+    channel: text('channel').notNull(),
+    direction: text('direction').notNull(),
+    chatId: text('chat_id').notNull(),
+    messageId: text('message_id'),
+    rootMessageId: text('root_message_id'),
+    authorId: text('author_id'),
+    authorName: text('author_name'),
+    text: text('text').notNull(),
+    idempotencyKey: text('idempotency_key'),
+    /** received, ignored (and why), handled; queued, sent, failed. */
+    status: text('status').notNull(),
+    note: text('note'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    unique('channel_messages_message').on(t.channel, t.messageId),
+    unique('channel_messages_key').on(t.channel, t.idempotencyKey),
+    index('channel_messages_work_item_idx').on(t.workItemId),
+  ],
+);

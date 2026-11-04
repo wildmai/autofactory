@@ -17,7 +17,7 @@ import {
   workItems,
 } from '@factory/db';
 import { type BriefingSection, type Preference, newNonce, preferencesSection } from '@factory/engine';
-import { type Provider, marker } from '@factory/trackers';
+import { type Provider, marker, parseMarker } from '@factory/trackers';
 import { type AppContext, type LearnInput, configOf, loadProject } from './context';
 import { enqueueOutbox } from './outbox';
 
@@ -195,7 +195,8 @@ async function lastFactoryComment(
     const comments = issue?.comments ?? [];
     const at = comments.findIndex((c) => c.id === beforeCommentId);
     const before = at >= 0 ? comments.slice(0, at) : comments;
-    const last = before.filter((c) => c.authorIsBot).at(-1);
+    // A mirrored Feishu reply is the factory's comment too, but it is the person's words (docs/decisions/0054).
+    const last = before.filter((c) => c.authorIsBot && parseMarker(c.body)?.kind !== 'relay').at(-1);
     return last ? clip(last.body, 2000) : null;
   } catch {
     return null;

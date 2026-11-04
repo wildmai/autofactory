@@ -34,6 +34,7 @@ import {
   renderPickedUp,
 } from '@factory/trackers';
 import { itemForPr, pollPullRequests, prNumberOf, syncPullRequest } from '../autonomy';
+import { bindRequestedThread, channelRequest } from '../channels/feishu';
 import { botLoginOf, claimIssue, recordClaim } from '../claims';
 import {
   type AppContext,
@@ -233,15 +234,19 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
     issue.author === botLogin && issue.labels.includes(SCHEDULED_LABEL)
       ? readScheduledMarker(issue.body)
       : null;
+  // Docs/decisions/0054: an issue the factory opened for an allowed person's Feishu request, likewise.
+  const requested = issue.author === botLogin ? channelRequest(issue.body) : null;
   if (config.policies.intake_paused && !scheduled) return void (await done('intake paused'));
   const decision = scheduled
     ? { accepted: true as const, reason: 'scheduled' }
-    : evaluateTrigger(issue, config.triggers, {
-        botLogin,
-        authorHasWriteAccess: config.triggers.require_write_access
-          ? await tracker.actorCanCommand(issue.author)
-          : true,
-      });
+    : requested && issue.state === 'open'
+      ? { accepted: true as const, reason: 'requested on Feishu' }
+      : evaluateTrigger(issue, config.triggers, {
+          botLogin,
+          authorHasWriteAccess: config.triggers.require_write_access
+            ? await tracker.actorCanCommand(issue.author)
+            : true,
+        });
   if (!decision.accepted) {
     ctx.logger.info(
       { project: project.slug, issue: issue.externalKey, reason: decision.reason },
@@ -305,6 +310,12 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
         ...(scheduled ? { schedule: scheduled.scheduleId } : {}),
       },
     });
+    if (requested)
+      await bindRequestedThread(
+        ctx,
+        { id, projectId: project.id, externalKey: issue.externalKey, url: issue.url },
+        requested,
+      );
     await ctx.engine.workItem(id, { type: 'intake.accepted' });
   }
   await done(null);

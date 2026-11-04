@@ -6,6 +6,7 @@ import {
   events,
   and,
   asc,
+  channelMessages,
   desc,
   eq,
   inArray,
@@ -424,6 +425,23 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
     if (reason) return bad(reply, reason, 404);
     ctx.notify();
     return { forgotten: n };
+  });
+
+  // Docs/decisions/0054: every message the factory sent or received on a chat channel, newest first, in one ledger.
+  app.get('/api/projects/:id/channel-messages', async (req) => {
+    const id = (req.params as { id: string }).id;
+    const q = req.query as { workItem?: string; limit?: string };
+    const limit = Math.min(Math.max(Number(q.limit) || 100, 1), 500);
+    return ctx.db
+      .select()
+      .from(channelMessages)
+      .where(
+        q.workItem
+          ? and(eq(channelMessages.projectId, id), eq(channelMessages.workItemId, q.workItem))
+          : eq(channelMessages.projectId, id),
+      )
+      .orderBy(desc(channelMessages.createdAt))
+      .limit(limit);
   });
 
   app.get('/api/tool-requests', async (req, reply) => {

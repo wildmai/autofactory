@@ -20,6 +20,7 @@ import {
 } from '@factory/registry';
 import type { NormalizedComment, Provider, TrackerClient } from '@factory/trackers';
 import type { WorkspaceManager } from '@factory/workspace';
+import type { Lark } from './channels/lark';
 import type { Env } from './env';
 import type { JobQueue } from './jobs/queue';
 import type { LogBuffer, Logger } from './logger';
@@ -196,6 +197,8 @@ export type AppContext = {
   handleComment(workItemId: string, comment: NormalizedComment, tracker: TrackerClient): Promise<void>;
   /** Wakes /api/stream listeners after events rows are written. */
   notify(): void;
+  /** Docs/decisions/0054: the Feishu bot (FACTORY_FEISHU_CLI), or null when the factory has none. */
+  lark: Lark | null;
 };
 
 /**

@@ -118,7 +118,7 @@ export class OutboxSender {
       now?: () => number;
       /** Called after a row is sent (outside its transaction), e.g. to ingest an issue the factory opened. */
       onSent?: (
-        row: { projectId: string; provider: Provider },
+        row: { projectId: string; provider: Provider; idempotencyKey: string },
         payload: OutboxPayload,
         result: ApplyResult,
       ) => Promise<void>;

@@ -21,6 +21,7 @@ import {
   readinessLevel,
 } from '@factory/jev';
 import { thresholdsFor } from '@factory/registry';
+import { peopleComments } from '../channels/feishu';
 import type { AcceptanceInput, AppContext, Judgments, ProjectRow, TriageResult } from '../context';
 import { configOf } from '../context';
 import { runRole } from './role-run';
@@ -138,7 +139,7 @@ export function createJevJudgments(
         title: item.title,
         body: item.body,
         labels: item.labels,
-        comments: (issue?.comments ?? []).filter((c) => !c.authorIsBot),
+        comments: await peopleComments(ctx.db, item.id, issue?.comments ?? []),
       },
       readme: facts.readme,
       modules: facts.modules,

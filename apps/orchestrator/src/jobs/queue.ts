@@ -21,6 +21,7 @@ export const QUEUES = [
   'role-test',
   'notify',
   'learn',
+  'channel',
 ] as const;
 export type QueueName = (typeof QUEUES)[number];
 

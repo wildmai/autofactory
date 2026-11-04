@@ -216,6 +216,9 @@ importers:
 
   packages/checks:
     dependencies:
+      '@factory/contracts':
+        specifier: workspace:^
+        version: link:../contracts
       execa:
         specifier: ^10.2.0
         version: 10.2.0

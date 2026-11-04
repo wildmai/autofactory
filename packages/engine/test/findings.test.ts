@@ -30,6 +30,11 @@ describe('routeFindings (docs/decisions/0028)', () => {
     expect(r.map((x) => [x.status, x.ownerId])).toEqual([['routed', 'be']]);
   });
 
+  it('routes to a task whose allowed path is a directory written as `dir/` (docs/decisions/0056)', () => {
+    const r = routeFindings([finding('site/index.html')], reporter, [task('fe', ['site/'])]);
+    expect(r.map((x) => [x.status, x.ownerId])).toEqual([['routed', 'fe']]);
+  });
+
   it('breaks a tie with the files the task changed, and leaves a real tie unrouted', () => {
     const tasks = [
       task('be', ['src/**'], { filesChanged: ['src/greet.js'] }),

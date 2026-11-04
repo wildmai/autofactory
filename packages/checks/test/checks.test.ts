@@ -14,6 +14,17 @@ describe('pathViolations', () => {
     ]);
     expect(pathViolations(['anything'], [], [])).toEqual([]);
   });
+
+  it('reads a directory written as `dir/` or `dir` as everything under it (docs/decisions/0056)', () => {
+    // GH #255: a tester allowed `tests/` failed forbidden_paths for the test file it was asked to write.
+    expect(pathViolations(['tests/email-contact-footer.test.mjs'], ['tests/'], [])).toEqual([]);
+    expect(pathViolations(['site/a/b.html', 'sitemap.xml'], ['site'], [])).toEqual(['sitemap.xml']);
+    expect(pathViolations(['src/a.ts'], ['./src/'], [])).toEqual([]);
+    expect(pathViolations(['src/a.ts', 'secrets/key.pem'], ['src/**', 'secrets/**'], ['secrets/'])).toEqual([
+      'secrets/key.pem',
+    ]);
+    expect(pathViolations(['README.md'], ['README.md'], [])).toEqual([]);
+  });
 });
 
 describe('role rules (decision 0025)', () => {

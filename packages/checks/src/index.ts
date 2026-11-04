@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathGlobs } from '@factory/contracts';
 import { changedFiles, diffStat } from '@factory/workspace';
 import { execa } from 'execa';
 import picomatch from 'picomatch';
@@ -98,8 +99,8 @@ async function runCommand(
  * An empty allowed list means "no restriction" (read-only roles never change files).
  */
 export function pathViolations(changed: string[], allowed: string[], forbidden: string[]): string[] {
-  const isAllowed = allowed.length ? picomatch(allowed, { dot: true }) : () => true;
-  const isForbidden = forbidden.length ? picomatch(forbidden, { dot: true }) : () => false;
+  const isAllowed = allowed.length ? picomatch(pathGlobs(allowed), { dot: true }) : () => true;
+  const isForbidden = forbidden.length ? picomatch(pathGlobs(forbidden), { dot: true }) : () => false;
   return changed.filter((f) => !isAllowed(f) || isForbidden(f));
 }
 
@@ -124,7 +125,9 @@ export function roleRuleViolations(
   changed: string[],
   commands: string[],
 ): { files: string[]; commands: string[] } {
-  const isDenied = denies.deniedPaths.length ? picomatch(denies.deniedPaths, { dot: true }) : () => false;
+  const isDenied = denies.deniedPaths.length
+    ? picomatch(pathGlobs(denies.deniedPaths), { dot: true })
+    : () => false;
   const ran = commands.filter((line) =>
     shellParts(line).some((part) =>
       denies.deniedCommands.some((d) => part === d.command || (d.prefix && part.startsWith(`${d.command} `))),

@@ -607,3 +607,12 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
   project checks passed), but the account hit its usage limit during the checker. C0's retry hit it again and C4
   escalated ($0.99). Rule C0L retries without spending C0, and the checker job waits for the reset.
 
+
+## Directory paths (0056)
+
+- Found on GitHub (`wildcode-footer-contact`, #255): a tester allowed `tests/` failed `forbidden_paths` for the test
+  it was asked to write, because picomatch reads `tests/` as that exact path. P1 replanned it ($1.35 against $0.82).
+  `dir/` and a bare `dir` now cover what is under them in the path check, role denies, P1 widening and finding
+  routing. A forbidden `secrets/` used to forbid nothing.
+- With 0049 and 0055, `wildcode-add-project` passed on GitHub (gh-6, $1.48, one P1 replan that kept the needed test
+  file with its task). gh-7 reran the other wildcode tasks with the latest code.

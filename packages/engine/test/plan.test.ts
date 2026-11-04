@@ -231,4 +231,11 @@ describe('widenNeededPaths (docs/decisions/0049)', () => {
     // A read-only task stays read-only.
     expect(widenNeededPaths(tasks, new Map([['RV', ['a']]]), []).widened).toEqual([]);
   });
+
+  it('counts a file under an allowed or forbidden directory written as `dir/` (docs/decisions/0056)', () => {
+    const t = [task('T2', 'tester', { allowed_paths: ['tests/'] })];
+    expect(widenNeededPaths(t, new Map([['T2', ['tests/x.test.mjs']]]), []).widened).toEqual([]);
+    const fe = [task('T1', 'frontend', { allowed_paths: ['site/'] })];
+    expect(widenNeededPaths(fe, new Map([['T1', ['infra/prod/a.tf']]]), ['infra/prod/']).widened).toEqual([]);
+  });
 });

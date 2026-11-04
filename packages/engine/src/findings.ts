@@ -1,5 +1,5 @@
 // Docs/decisions/0028: a problem one task finds in another task's work goes back to the task that owns it.
-import type { Finding } from '@factory/contracts';
+import { type Finding, pathGlobs } from '@factory/contracts';
 import picomatch from 'picomatch';
 
 export type FindingRoute = 'routed' | 'unrouted' | 'open';
@@ -16,7 +16,8 @@ export type RoutingTask = {
 
 export type RoutedFinding = { finding: Finding; status: FindingRoute; ownerId: string | null };
 
-const matcher = (globs: string[]) => (globs.length ? picomatch(globs, { dot: true }) : () => false);
+const matcher = (globs: string[]) =>
+  globs.length ? picomatch(pathGlobs(globs), { dot: true }) : () => false;
 
 /**
  * Finds the owner of each finding, in code. A `minor` finding stays `open` (stored, not acted on). A blocker or

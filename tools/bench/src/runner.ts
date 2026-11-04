@@ -148,6 +148,8 @@ export function projectConfig(task: BenchTask, host: BenchHost, o: RunOptions) {
     policies: {
       max_parallel_tasks: 2,
       auto_merge: false,
+      // Docs/decisions/0051: a red_branch task needs the factory to watch its default branch.
+      watch_default_branch: task.trigger === 'red_branch',
       ...o.projectOverrides?.policies,
       ...(host.kind === 'github' ? { auto_merge: false } : {}),
     },
@@ -166,7 +168,9 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
   await (await resetDb(databaseUrl)).close();
 
   const configDir = scaledConfig(o.configDir ?? join(REPO_ROOT, 'config'), o.outDir, o.agentBudgetScale ?? 3);
-  const host: BenchHost = o.github ? new GithubHost(o.github) : new FakeHost(task.repoFiles, task.id);
+  // Docs/decisions/0053: a red_branch task starts green; the bench breaks the default branch once the factory watches.
+  const startFiles = task.trigger === 'red_branch' ? task.baseFiles : task.repoFiles;
+  const host: BenchHost = o.github ? new GithubHost(o.github) : new FakeHost(startFiles, task.id);
   const tracker = host.fakeTracker();
   const env = loadEnv({
     DATABASE_URL: databaseUrl,
@@ -209,6 +213,10 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
   let itemId: string | null = null;
   let issue: BenchIssue | null = null;
   try {
+    if (task.sandbox && host.kind === 'github') {
+      host.resetMain(startFiles);
+      log(`${task.id}: reset the sandbox's default branch to the task's starting files`);
+    }
     await app.start('all');
     const project = (await request('POST', '/api/projects', { config: projectConfig(task, host, o) })) as {
       id: string;
@@ -232,10 +240,43 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
       return list[0]?.bindings[0]?.status === 'verified';
     }, 120_000);
 
-    issue = await host.openIssue(task.title, task.body);
+    const reconcile = () => request('POST', `/api/bindings/${binding.id}/reconcile`);
+    if (task.trigger === 'red_branch') {
+      // Docs/decisions/0053: nobody opens an issue. The default branch goes red; the factory must notice and act.
+      host.pushFiles(task.setupFiles, 'Break the default branch (autofactory benchmark)');
+      log(`${task.id}: pushed a commit that breaks the default branch`);
+      await app.ctx.queue.send(
+        'maintenance',
+        { job: 'main-health', projectId: project.id, runAt: new Date().toISOString() },
+        { singletonKey: `bench-main-health:${project.id}` },
+      );
+      let row: typeof workItems.$inferSelect | undefined;
+      await until(
+        async () => {
+          await reconcile();
+          [row] = await app.ctx.db.select().from(workItems).where(eq(workItems.projectId, project.id));
+          return Boolean(row);
+        },
+        10 * 60_000,
+        host.kind === 'github' ? 15_000 : 1000,
+      );
+      issue = { externalId: row!.externalId, externalKey: row!.externalKey, url: row!.url };
+      log(
+        `${task.id}: the factory opened ${issue.externalKey} itself${host.kind === 'github' ? ` ${issue.url}` : ''}`,
+      );
+    } else {
+      issue = await host.openIssue(task.title, task.body);
+      await reconcile();
+      log(`${task.id}: opened ${issue.externalKey}${host.kind === 'github' ? ` ${issue.url}` : ''}`);
+    }
     const opened = issue;
-    await request('POST', `/api/bindings/${binding.id}/reconcile`);
-    log(`${task.id}: opened ${issue.externalKey}${host.kind === 'github' ? ` ${issue.url}` : ''}`);
+    // Docs/decisions/0053: the person's steps on the ready pull request, and whether the item left awaiting approval
+    // since the last one (so the bench never merges before the factory acted on its comment).
+    const prSteps = [
+      ...(task.after_pr?.comment ? [{ kind: 'comment' as const, body: task.after_pr.comment }] : []),
+      ...(task.after_pr && task.after_pr.then !== 'leave' ? [{ kind: task.after_pr.then }] : []),
+    ];
+    let leftSinceStep = true;
 
     const deadline = started + (o.timeoutMinutes ?? task.timeout_minutes) * 60_000;
     const stallMs = (o.stallMinutes ?? 4) * 60_000;
@@ -263,6 +304,37 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
         log(`${task.id}: ${state ?? '-'} → ${now}`);
         state = now;
         since = Date.now();
+        if (state !== 'awaiting_approval') leftSinceStep = true;
+      }
+      if (state === 'awaiting_approval' && prSteps.length) {
+        if (leftSinceStep && (await host.prUrl(opened))) {
+          const step = prSteps.shift()!;
+          leftSinceStep = step.kind !== 'comment';
+          humanTouches += 1;
+          if (step.kind === 'comment') await host.prComment(opened, step.body);
+          else await host.prFinish(opened, step.kind);
+          await reconcile();
+          log(
+            `${task.id}: ${step.kind === 'comment' ? 'commented in the pull request' : `${step.kind}d the pull request`} as the person`,
+          );
+          since = Date.now();
+        } else if (Date.now() - since > stallMs) {
+          log(`${task.id}: the pull request comment changed nothing in ${o.stallMinutes ?? 4} min; stopping`);
+          break;
+        }
+        await new Promise((r) => setTimeout(r, o.pollMs ?? 2000));
+        continue;
+      }
+      if (state === 'awaiting_approval' && task.after_pr && task.after_pr.then !== 'leave') {
+        // The merge or close is done; wait for the factory to see it (done or rejected).
+        if (Date.now() - since > stallMs) {
+          log(
+            `${task.id}: still awaiting approval ${o.stallMinutes ?? 4} min after the pull request was finished; stopping`,
+          );
+          break;
+        }
+        await new Promise((r) => setTimeout(r, o.pollMs ?? 2000));
+        continue;
       }
       if (state && FINAL.has(state)) {
         // The PR is opened through the outbox after the state change; give it a moment.
@@ -287,7 +359,7 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
           replied.add(state);
           humanTouches += 1;
           await host.comment(issue, reply);
-          await request('POST', `/api/bindings/${binding.id}/reconcile`);
+          await reconcile();
           log(`${task.id}: replied as the person in ${state}`);
           since = Date.now();
         } else if (Date.now() - since > stallMs) {

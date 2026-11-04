@@ -39,7 +39,12 @@ describe('bench runner setup (docs/decisions/0043)', () => {
     expect(c.harnesses.claude_code).toMatchObject({ model: 'claude-haiku-4-5', slots: 2 });
     expect(c.harnesses.codex.slots).toBe(0);
     expect(c.budgets.per_work_item_usd).toBe(12);
-    expect(c.policies).toEqual({ max_parallel_tasks: 2, auto_merge: false, checker: false });
+    expect(c.policies).toEqual({
+      max_parallel_tasks: 2,
+      auto_merge: false,
+      watch_default_branch: false,
+      checker: false,
+    });
     expect(c.checks.test).toBe("node --test 'tests/*.test.js'");
     expect(c.bindings).toEqual({ github: { owner: 'bench', repo: task.id }, repo_url: host.remote() });
     expect(c).not.toHaveProperty('triggers');

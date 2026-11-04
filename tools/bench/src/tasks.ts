@@ -67,6 +67,27 @@ const TaskFile = z
     /** Runs the hidden tests, with verify/ copied into the result's checkout. */
     verify: z.string().default("node --test 'verify/*.test.js'"),
     timeout_minutes: z.number().positive().default(45),
+    /**
+     * Docs/decisions/0053: what starts the work. `issue`: the bench opens the issue. `red_branch`: the bench pushes
+     * setup/ to the default branch as a commit that breaks its checks, and the factory must open the issue itself.
+     */
+    trigger: z.enum(['issue', 'red_branch']).default('issue'),
+    /**
+     * Docs/decisions/0053: what the person does once the pull request is ready: comment in its conversation (the
+     * factory must act on it, then the PR is ready again), then merge or close it. Absent: the bench stops there.
+     */
+    after_pr: z
+      .object({
+        comment: z.string().min(1).optional(),
+        then: z.enum(['merge', 'close', 'leave']).default('leave'),
+      })
+      .strict()
+      .optional(),
+    /**
+     * Docs/decisions/0053: the task runs on a throwaway repository: on GitHub, only one whose name contains
+     * `sandbox`, whose default branch the bench resets to the task's starting files first.
+     */
+    sandbox: z.boolean().default(false),
     /** Docs/decisions/0048: a reply decides something for later work; the factory must record a preference. */
     learns: z.boolean().default(false),
     /** Docs/decisions/0048: preferences recorded before the issue opens, as earlier issues would have left them. */
@@ -81,6 +102,8 @@ export type BenchTask = z.infer<typeof TaskFile> & {
   dir: string;
   /** The starting repository with setup/ applied. */
   repoFiles: Record<string, string>;
+  /** The starting repository without setup/ (docs/decisions/0053: red_branch pushes setup/ on top of it). */
+  baseFiles: Record<string, string>;
   /** Files setup/ adds or changes: a task with any cannot run on a real repository's default branch (0047). */
   setupFiles: Record<string, string>;
   verifyFiles: Record<string, string>;
@@ -169,6 +192,9 @@ export function loadTask(id: string, o: LoadOptions = {}): BenchTask {
   const t = parsed.data;
   if (t.expect === 'answer' && !t.answer_contains.length)
     throw new Error(`bench task ${id}: expect answer needs answer_contains`);
+  if (t.trigger === 'red_branch' && !t.starts_red)
+    throw new Error(`bench task ${id}: trigger red_branch needs starts_red (setup/ breaks the checks)`);
+  if (t.after_pr && t.expect !== 'change') throw new Error(`bench task ${id}: after_pr needs expect change`);
   if (t.must_ask && !t.replies.needs_info)
     throw new Error(`bench task ${id}: must_ask needs replies.needs_info`);
   let repoDir: string;
@@ -184,6 +210,7 @@ export function loadTask(id: string, o: LoadOptions = {}): BenchTask {
     id,
     dir,
     repoFiles: { ...start, ...setupFiles },
+    baseFiles: start,
     setupFiles,
     verifyFiles: readTree(join(dir, 'verify')),
     solutionFiles: readTree(join(dir, 'solution')),

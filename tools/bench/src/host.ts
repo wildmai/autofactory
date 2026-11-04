@@ -1,8 +1,9 @@
 // Where a benchmark task's issue, comments, pull request and branches live (docs/decisions/0047): the in-process
 // fake tracker with a bare git remote, or a real GitHub repository through `gh` and git with the operator's token.
 import { execFileSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { FakeTracker, isFactoryComment } from '@factory/trackers';
 import { integrationBranch, slugKey } from '@factory/workspace';
 import { bareRemote } from '@factory/workspace/testing';
@@ -32,6 +33,34 @@ export interface BenchHost {
   remote(): string;
   /** Closes what the task left open. With `keep`, only takes the trigger label off, so the next task does not see it. */
   cleanup(issue: BenchIssue | null, keep: boolean): Promise<string[]>;
+  /** Docs/decisions/0053: the default branch holds exactly `files` afterwards, as one fresh commit (sandbox only). */
+  resetMain(files: Record<string, string>): void;
+  /** Docs/decisions/0053: pushes `files` on top of the default branch as one commit, as a person would. */
+  pushFiles(files: Record<string, string>, message: string): void;
+  /** Docs/decisions/0053: a comment in the pull request's conversation, as the person. */
+  prComment(issue: BenchIssue, body: string): Promise<void>;
+  /** Docs/decisions/0053: the person merges or closes the pull request. */
+  prFinish(issue: BenchIssue, how: 'merge' | 'close'): Promise<void>;
+}
+
+const BENCH_AUTHOR = ['-c', 'user.name=autofactory bench', '-c', 'user.email=bench@autofactory.invalid'];
+
+/** Commits `files` to the default branch of `host`'s remote: a fresh history with `fresh`, otherwise on top. */
+function commitFiles(host: BenchHost, files: Record<string, string>, message: string, fresh: boolean): void {
+  const dir = mkdtempSync(join(tmpdir(), 'bench-push-'));
+  try {
+    if (fresh) host.git(['init', '-q', '-b', 'main', dir]);
+    else host.git(['clone', '-q', '--depth', '1', host.remote(), dir]);
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), content);
+    }
+    host.git(['add', '-A'], dir);
+    host.git([...BENCH_AUTHOR, 'commit', '-q', '-m', message], dir);
+    host.git(['push', '-q', ...(fresh ? ['--force'] : []), host.remote(), 'HEAD:refs/heads/main'], dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 const plainGit = (args: string[], cwd?: string) =>
@@ -82,6 +111,21 @@ export class FakeHost implements BenchHost {
   async cleanup() {
     rmSync(join(this.path, '..'), { recursive: true, force: true });
     return [];
+  }
+  resetMain(files: Record<string, string>) {
+    commitFiles(this, files, 'Start the benchmark task', true);
+  }
+  pushFiles(files: Record<string, string>, message: string) {
+    commitFiles(this, files, message, false);
+  }
+  async prComment() {
+    throw new Error('bench: comments on a pull request need --github');
+  }
+  async prFinish(_issue: BenchIssue, how: 'merge' | 'close') {
+    const pr = [...this.tracker.prs.values()][0];
+    if (!pr) throw new Error('bench: no pull request to finish');
+    if (how === 'merge') Object.assign(pr, { merged: true, mergedBy: 'alice' });
+    else pr.closed = true;
   }
 }
 
@@ -244,6 +288,36 @@ export class GithubHost implements BenchHost {
         this.git(['push', '-q', this.remote(), ...branches.map((b) => `:refs/heads/${b}`)]),
       );
     return done;
+  }
+  resetMain(files: Record<string, string>) {
+    if (!this.t.repo.includes('sandbox'))
+      throw new Error(`bench: refusing to reset ${this.slug}: only a repository named *sandbox* is reset`);
+    commitFiles(this, files, 'Start the benchmark task', true);
+  }
+  pushFiles(files: Record<string, string>, message: string) {
+    if (!this.t.repo.includes('sandbox'))
+      throw new Error(
+        `bench: refusing to push to ${this.slug}: only a repository named *sandbox* is changed`,
+      );
+    commitFiles(this, files, message, false);
+  }
+  private openPr(issue: BenchIssue): number {
+    const pr = this.prs(issue, 'open')[0];
+    if (!pr) throw new Error(`bench: no open pull request for ${issue.externalKey}`);
+    return pr.number;
+  }
+  async prComment(issue: BenchIssue, body: string) {
+    this.gh(['api', `repos/${this.slug}/issues/${this.openPr(issue)}/comments`, '-f', `body=${body}`]);
+  }
+  async prFinish(issue: BenchIssue, how: 'merge' | 'close') {
+    const n = String(this.openPr(issue));
+    if (how === 'merge' && !this.t.repo.includes('sandbox'))
+      throw new Error(
+        `bench: refusing to merge into ${this.slug}: only a repository named *sandbox* is merged into`,
+      );
+    this.gh(
+      how === 'merge' ? ['pr', 'merge', n, '-R', this.slug, '--squash'] : ['pr', 'close', n, '-R', this.slug],
+    );
   }
   /** Reasons the bench must not run here: issues the factory would pick up, or a default branch the tasks do not start from. */
   preflight(ref: string | null): string[] {

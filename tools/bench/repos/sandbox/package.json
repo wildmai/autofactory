@@ -1,0 +1,7 @@
+{
+  "name": "autofactory-sandbox",
+  "private": true,
+  "type": "module",
+  "description": "A throwaway repository the autofactory benchmark resets and changes freely.",
+  "scripts": { "test": "node --test tests/*.test.mjs" }
+}

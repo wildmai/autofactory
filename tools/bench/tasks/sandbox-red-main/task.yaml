@@ -1,0 +1,18 @@
+# Docs/decisions/0053: nobody opens an issue. The bench breaks the default branch; the factory must notice (0051),
+# open a bug for itself and fix it; then the person asks for more in the pull request conversation (0052) and merges
+# it (0050). Runs on a throwaway repository only: `pnpm bench --github <owner>/<name containing sandbox>`.
+title: The default branch is red
+kind: bug
+expect: change
+trigger: red_branch
+starts_red: true
+sandbox: true
+repo: sandbox
+source_paths: [src/]
+checks: { test: "node --test tests/*.test.mjs" }
+verify: "node --test verify/*.test.mjs"
+body: |
+  (The factory writes this issue itself when the default branch goes red.)
+after_pr:
+  comment: "/factory replan Also export max(...xs) from src/math.js: the largest number, or -Infinity for none."
+  then: merge

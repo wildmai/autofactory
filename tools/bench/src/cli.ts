@@ -83,14 +83,20 @@ async function main(): Promise<number> {
       return 2;
     }
     const target = { owner, repo, token };
+    // Docs/decisions/0053: sandbox tasks run on any repository named *sandbox*, which the bench resets first.
+    const sandbox = repo.includes('sandbox');
     const runnable = (t: BenchTask) =>
-      isRemote(t.repo) && githubSlug(t.repo.git) === values.github && !Object.keys(t.setupFiles).length;
+      t.sandbox
+        ? sandbox
+        : isRemote(t.repo) && githubSlug(t.repo.git) === values.github && !Object.keys(t.setupFiles).length;
     for (const t of tasks.filter((t) => !runnable(t)))
       process.stdout.write(
         `skip ${t.id}: ${Object.keys(t.setupFiles).length ? 'it changes the repository first (setup/)' : `it runs on ${typeof t.repo === 'string' ? t.repo : t.repo.git}`}\n`,
       );
     tasks = tasks.filter(runnable);
-    const refs = [...new Set(tasks.map((t) => (isRemote(t.repo) ? t.repo.ref : '')))];
+    const refs = [
+      ...new Set(tasks.filter((t) => !t.sandbox).map((t) => (isRemote(t.repo) ? t.repo.ref : ''))),
+    ];
     const host = new GithubHost(target);
     const problems = [
       ...(tasks.length ? [] : [`no task runs on ${values.github}`]),

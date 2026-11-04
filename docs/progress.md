@@ -649,3 +649,8 @@ agent's and harness's model in the console.
   triage, plan, clarify; task runs) and `checker started` line now carries the role version, model, max turns and
   minutes, the `max_budget_usd` passed to the CLI, `limited_by` (`role`, `work_item` or `daily`) and the numbers it
   came from (role cap, item budget and spent, daily cap and spent today). `runCostCap` returns that breakdown.
+
+## autofactory 0.3.1
+
+Settings edits the Feishu channel, preferences, branch watching and earned autonomy, and keeps unsaved edits across a
+refetch; every run's start log shows its role version, model and budget cap, and which limit set it.

@@ -792,7 +792,7 @@ export async function analystJob(ctx: AppContext, data: { workItemId: string }):
         'The issue below is not ready for work. Do not change any files.',
         'Put at most five short, specific questions in `open_questions`: the answers must let someone write',
         'testable acceptance criteria. Use `summary` for one sentence on what is unclear, and set status to done.',
-        'Do not ask what the project preferences below already answer (docs/decisions/0048).',
+        'Do not ask what the project preferences below already answer.',
       ].join('\n'),
     },
     ...((p) => (p ? [p] : []))(await preferencesBriefing(ctx.db, project.id)),

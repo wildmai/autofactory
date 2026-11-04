@@ -1,5 +1,5 @@
 // The embedded Postgres lifecycle and `factory start` in-process (docs/decisions/0016).
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TEST_DATABASE_URL, resetTestDb } from '@factory/db/testing';
@@ -73,19 +73,27 @@ describe('startFactory', () => {
     await f?.stop();
   });
 
-  it('sets up its home, ignores an ambient DATABASE_URL, imports the project file and serves the console', async () => {
+  it('sets up its home, ignores an ambient DATABASE_URL, imports every project folder and serves the console', async () => {
     await (await resetTestDb()).close();
     const home = tmp('factory-start-');
-    const config = join(home, 'project.yaml');
-    writeFileSync(
-      config,
-      'project: { slug: demo, name: Demo }\nbindings:\n  github: { owner: acme, repo: demo }\n',
+    // Docs/decisions/0057: one instance, a folder per project. The slug is the folder's name.
+    const project = (slug: string, yaml: string) => {
+      mkdirSync(join(home, 'projects', slug), { recursive: true });
+      writeFileSync(join(home, 'projects', slug, 'factory.yaml'), yaml);
+    };
+    project('demo', 'project: { name: Demo }\nbindings:\n  github: { owner: acme, repo: demo }\n');
+    project(
+      'blog',
+      'project: { slug: blog, name: Blog }\nbindings:\n  github: { owner: acme, repo: blog }\n',
+    );
+    project(
+      'wrong',
+      'project: { slug: other, name: Other }\nbindings:\n  github: { owner: acme, repo: o }\n',
     );
     const lines: string[] = [];
     f = await startFactory({
       home,
       port: 0,
-      config,
       logFormat: 'json',
       out: printer((s) => lines.push(s)),
       env: {
@@ -98,7 +106,11 @@ describe('startFactory', () => {
     expect(lines.join('\n')).toContain('with new secrets');
     expect(f.database).toEqual({ embedded: false, url: TEST_DATABASE_URL });
     // No FACTORY_GITHUB_TOKEN, so nothing is bound (verification would call GitHub; setup.test.ts covers binding).
-    expect(f.project).toMatchObject({ action: 'created', bound: [], project: { slug: 'demo' } });
+    expect(f.projects.map((p) => [p.project.slug, p.action, p.bound])).toEqual([
+      ['blog', 'created', []],
+      ['demo', 'created', []],
+    ]);
+    expect(lines.join('\n')).toContain('its project.slug is "other", but the folder is "wrong"');
 
     const token = readEnvFile(join(home, 'factory.env')).FACTORY_ADMIN_TOKEN!;
     expect(f.signInUrl).toContain(`#token=${encodeURIComponent(token)}`);

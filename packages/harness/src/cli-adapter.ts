@@ -106,7 +106,7 @@ export abstract class CliAdapter implements HarnessAdapter {
     const container =
       input.container ?? (input.role.workspace === 'container' ? this.opts.container : undefined);
     const req: RunRequest = container ? { ...input, container } : input;
-    const paths = runPaths(this.opts.factoryHome, req.runId);
+    const paths = runPaths(this.opts.factoryHome, req.runId, req.projectSlug);
     const resolve: SecretResolver =
       this.opts.resolveSecret ??
       (async (name) => {

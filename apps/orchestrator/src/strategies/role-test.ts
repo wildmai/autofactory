@@ -9,6 +9,7 @@ import { throttleEvents } from '@factory/harness';
 import { getRoleVersion, loadSkills, resolveRole } from '@factory/registry';
 import { type AppContext, loadProject, sandboxFor, storeRunLog } from '../context';
 import { agentEnv } from '../jobs/work';
+import { projectPath } from '../project-dir';
 
 export const SAMPLE_TASK = {
   title: 'Sample task: improve the README by one sentence',
@@ -37,7 +38,7 @@ export async function roleTestJob(
   if (!row) throw new Error(`role ${data.roleId} v${data.version} not found`);
   const ws = await ctx.workspace(project);
   await ws.ensureRepo();
-  const dir = join(ctx.env.FACTORY_HOME, 'test-runs', data.testId);
+  const dir = projectPath(ctx, project, 'test-runs', data.testId);
   execFileSync('git', ['clone', '--quiet', ws.repoDir, dir]);
   const role = resolveRole(row, {
     skills: loadSkills(ctx.registry.configDir, dir),
@@ -65,6 +66,7 @@ export async function roleTestJob(
     const r = await ctx.harnesses[role.harness].run(
       {
         runId: data.testId,
+        projectSlug: project.slug,
         cwd: dir,
         role,
         prompt: sampleTaskPrompt(data.task),

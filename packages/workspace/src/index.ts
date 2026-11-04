@@ -68,6 +68,15 @@ export async function diffStat(cwd: string, base: string, head = 'HEAD'): Promis
 export type MergeResult = { ok: true; commit: string } | { ok: false; conflicts: string[] };
 
 /**
+ * A project's checkouts (docs/decisions/0057): <home>/projects/<slug>/workspace. A project cloned before 0057 keeps
+ * <home>/workspaces/<slug>: git worktrees record absolute paths, so moving the folder would break them.
+ */
+export function workspaceRoot(factoryHome: string, projectSlug: string): string {
+  const legacy = join(factoryHome, 'workspaces', projectSlug);
+  return existsSync(legacy) ? legacy : join(factoryHome, 'projects', projectSlug, 'workspace');
+}
+
+/**
  * Section 11.3 branches: one clone per project, an integration branch per work item, and a worktree per
  * task branched from the integration head. Only this class pushes, and only the integration branch.
  */
@@ -77,7 +86,7 @@ export class WorkspaceManager {
   private readonly author: { name: string; email: string };
 
   constructor(private readonly opts: WorkspaceOptions) {
-    this.root = join(opts.factoryHome, 'workspaces', opts.projectSlug);
+    this.root = workspaceRoot(opts.factoryHome, opts.projectSlug);
     this.repoDir = join(this.root, 'repo');
     this.author = opts.author ?? { name: 'Software Factory', email: 'factory@localhost' };
   }

@@ -62,6 +62,7 @@ import {
 } from '../context';
 import { latestRun } from '../effects';
 import { activePreferences } from '../preferences';
+import { projectPath } from '../project-dir';
 import { projectMap } from '../project-map';
 import { costCapFields, refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
 import {
@@ -365,6 +366,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     result = await adapter.run(
       {
         runId,
+        projectSlug: project.slug,
         cwd: path,
         role,
         prompt,
@@ -481,7 +483,7 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
     allowedPaths: readOnly ? ['__read_only__'] : task.allowedPaths,
     forbiddenPaths: config.policies.forbidden_paths,
     roleRules,
-    logDir: join(ctx.env.FACTORY_HOME, 'artifacts', run?.id ?? task.id, 'checks'),
+    logDir: projectPath(ctx, project, 'runs', run?.id ?? task.id, 'checks'),
   });
   // Docs/decisions/0044: a bug's reproduce task writes a test that must fail, so its test check is not required.
   if ((await reproduceKeys(ctx, task, item)).has(task.key)) {

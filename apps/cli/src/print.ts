@@ -39,9 +39,10 @@ export function printer(write: (s: string) => void = (s) => process.stderr.write
       for (const l of lines) write(l);
     },
     banner(f, extra) {
-      const project = f.project
-        ? `${f.project.project.slug} (${f.project.action}${f.project.bound.length ? `; ${f.project.bound.join(', ')} bound, verifying` : ''})`
-        : null;
+      const projects = f.projects.map(
+        (p) =>
+          `${p.project.slug} (${p.action}${p.bound.length ? `; ${p.bound.join(', ')} bound, verifying` : ''})`,
+      );
       const rows: Array<[string, string]> = [
         ['Console', f.url],
         ['Sign in', f.signInUrl],
@@ -54,16 +55,23 @@ export function printer(write: (s: string) => void = (s) => process.stderr.write
         ['Logs', f.logFile ? `${f.logFile}  ${dim('(factory logs -f)')}` : 'stdout only'],
         ['Settings', extra.envFile],
       ];
-      if (project) rows.push(['Project', project]);
+      projects.forEach((p, i) =>
+        rows.push([i === 0 ? (projects.length > 1 ? 'Projects' : 'Project') : '', p]),
+      );
       write('');
       write(`${bold(green('Factory is running'))}`);
       for (const [k, v] of rows) write(`  ${dim(k.padEnd(9))} ${v}`);
-      const label = (f.project?.project.config as { triggers?: { label?: string } } | undefined)?.triggers
-        ?.label;
+      const labels = [
+        ...new Set(
+          f.projects.map(
+            (p) => (p.project.config as { triggers?: { label?: string } }).triggers?.label ?? 'factory',
+          ),
+        ),
+      ];
       write(
         `  ${dim('Next'.padEnd(9))} ${
-          f.project
-            ? `when the binding shows Verified in Settings, label an issue "${label ?? 'factory'}" to start work${pickup(f.app.ctx.env)}`
+          f.projects.length
+            ? `when the binding shows Verified in Settings, label an issue ${labels.map((l) => `"${l}"`).join(' or ')} to start work${pickup(f.app.ctx.env)}`
             : 'open the sign-in link and finish setup in the browser'
         }`,
       );

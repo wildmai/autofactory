@@ -7,6 +7,7 @@ import { integrationBranch } from '@factory/workspace';
 import { type AppContext, configOf, loadProject } from '../context';
 import { latestRun } from '../effects';
 import { enqueueOutbox, linkRef, linkText } from '../outbox';
+import { projectPath } from '../project-dir';
 import { openInternalIssue } from '../schedules';
 import { spendToday } from '../spend';
 import { checkerOn, placeFailedChecks } from './checker';
@@ -30,7 +31,7 @@ export async function integrateJob(ctx: AppContext, data: { workItemId: string }
     config: { ...config.checks, max_diff_lines: Number.MAX_SAFE_INTEGER, custom: config.checks.custom },
     allowedPaths: [],
     forbiddenPaths: config.policies.forbidden_paths,
-    logDir: join(ctx.env.FACTORY_HOME, 'artifacts', `integrate-${item.id}`),
+    logDir: projectPath(ctx, project, 'runs', `integrate-${item.id}`),
   });
   const failed = results.filter((r) => !r.ok && r.required);
   await appendEvent(ctx.db, {

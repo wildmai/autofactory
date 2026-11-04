@@ -15,9 +15,14 @@ import { describe, expect, it } from 'vitest';
 import {
   databaseUrlFrom,
   ensureEnvFile,
+  hasGithubToken,
   loadSettings,
+  projectFolder,
+  projectFolders,
+  projectTokens,
   readEnvFile,
   resolveHome,
+  withFolderSlug,
   writeEnvValues,
 } from '../src/home';
 import { type Ask, projectYaml, runInit, slugify } from '../src/init';
@@ -299,9 +304,28 @@ describe('factory init', () => {
       out: quiet,
       exec: async (_bin, args) => (args[1] === 'token' ? 'gho_fromgh\n' : 'octocat\n'),
     });
-    expect(r.projectFile).toBe(join(home, 'factory.yaml'));
+    // Docs/decisions/0057: the project gets its own folder, and its token stays in that folder.
+    expect(r.projectFile).toBe(join(home, 'projects', 'shop', 'factory.yaml'));
     expect(parseFactoryConfig(readFileSync(r.projectFile!, 'utf8')).triggers.label).toBe('factory');
-    expect(readEnvFile(r.envFile)).toMatchObject({ FACTORY_GITHUB_TOKEN: 'gho_fromgh' });
+    expect(readEnvFile(join(home, 'projects', 'shop', 'project.env'))).toEqual({
+      FACTORY_GITHUB_TOKEN: 'gho_fromgh',
+    });
+    expect(readEnvFile(r.envFile).FACTORY_GITHUB_TOKEN).toBeUndefined();
+
+    // Run again with another repository: a second project, the first one and the instance secrets kept.
+    const secret = readEnvFile(r.envFile).FACTORY_SECRET_KEY;
+    await runInit({
+      home,
+      yes: true,
+      repo: 'acme/blog',
+      token: 'ghp_blog',
+      out: quiet,
+      exec: async () => null,
+    });
+    expect(projectFolders(home).map((f) => f.slug)).toEqual(['blog', 'shop']);
+    expect(projectTokens(projectFolder(home, 'blog'), {}).github).toBe('ghp_blog');
+    expect(projectTokens(projectFolder(home, 'shop'), {}).github).toBe('gho_fromgh');
+    expect(readEnvFile(r.envFile).FACTORY_SECRET_KEY).toBe(secret);
   });
 
   it('asks for the database, port, Jev key and project interactively', async () => {
@@ -325,9 +349,8 @@ describe('factory init', () => {
     };
     const r = await runInit({ home, ask, out: quiet, exec: async () => 'gho_x' });
     expect(asked).toEqual(Object.keys(answers));
-    expect(readEnvFile(r.envFile)).toMatchObject({
-      FACTORY_BIND: '127.0.0.1:7400',
-      JEV_API_KEY: 'jev_k',
+    expect(readEnvFile(r.envFile)).toMatchObject({ FACTORY_BIND: '127.0.0.1:7400', JEV_API_KEY: 'jev_k' });
+    expect(readEnvFile(join(home, 'projects', 'api', 'project.env'))).toEqual({
       FACTORY_GITHUB_TOKEN: 'ghp_pasted',
     });
     const config = parseFactoryConfig(readFileSync(r.projectFile!, 'utf8'));
@@ -336,6 +359,28 @@ describe('factory init', () => {
       triggers: { label: 'factory' },
       checks: { test: 'pnpm test' },
     });
+  });
+
+  it('names a project folder by its slug, and takes tokens from it before factory.env (0057)', () => {
+    expect(withFolderSlug('project: { name: Shop }\n', 'shop')).toContain('slug: shop');
+    const same = 'project: { slug: shop, name: Shop }\n';
+    expect(withFolderSlug(same, 'shop')).toBe(same);
+    expect(() => withFolderSlug('project: { slug: other }\n', 'shop')).toThrow(
+      /"other", but the folder is "shop"/,
+    );
+
+    const home = tmp('factory-home-');
+    const shop = projectFolder(home, 'shop');
+    mkdirSync(shop.dir, { recursive: true });
+    mkdirSync(join(home, 'projects', 'empty'));
+    writeFileSync(shop.configFile, same);
+    expect(projectFolders(home)).toEqual([shop]);
+    const instance = { FACTORY_GITHUB_TOKEN: 'ghp_instance', FACTORY_LINEAR_TOKEN: 'lin_instance' };
+    expect(projectTokens(shop, instance)).toEqual({ github: 'ghp_instance', linear: 'lin_instance' });
+    expect(hasGithubToken(home, {})).toBe(false);
+    writeFileSync(shop.envFile, 'FACTORY_GITHUB_TOKEN=ghp_shop\n');
+    expect(projectTokens(shop, instance)).toEqual({ github: 'ghp_shop', linear: 'lin_instance' });
+    expect(hasGithubToken(home, {})).toBe(true);
   });
 
   it('refuses a repository that is not owner/repo', async () => {

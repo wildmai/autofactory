@@ -3,7 +3,15 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { runDoctor } from '@factory/orchestrator/doctor';
 import type { LogFormat } from '@factory/orchestrator/logger';
-import { DEFAULT_PORT, ENV_FILE, databaseUrlFrom, loadSettings, readEnvFile, resolveHome } from './home';
+import {
+  DEFAULT_PORT,
+  ENV_FILE,
+  databaseUrlFrom,
+  hasGithubToken,
+  loadSettings,
+  readEnvFile,
+  resolveHome,
+} from './home';
 import { runInit, terminalAsk } from './init';
 import { runLogs } from './logs';
 import { findAssets } from './paths';
@@ -16,7 +24,7 @@ export const HELP = `${bold('factory')} — Software Factory: issues in, reviewe
 
 Usage
   factory [start] [options]   Start the orchestrator and console (sets itself up on first run)
-  factory init [options]      Set up ~/.factory interactively, with an optional first project
+  factory init [options]      Set up ~/.factory interactively; with a repository, add a project (run again to add more)
   factory doctor              Check git, gh, claude, codex, docker and the database
   factory logs [-f]           Print (or follow) the log file
   factory token               Print the console admin token and sign-in link
@@ -27,7 +35,7 @@ Usage
 Start options
   --port <n>            Console and API port (default ${DEFAULT_PORT})
   --host <addr>         Bind address (default 127.0.0.1; set FACTORY_PUBLIC_URL and TLS before exposing it)
-  --config <file>       Project file to create or update the project from (default ~/.factory/factory.yaml)
+  --config <file>       Import only this project file (default: every ~/.factory/projects/*/factory.yaml)
   --database-url <url>  Use this Postgres instead of the embedded one (also FACTORY_DATABASE_URL)
   --pg-port <n>         Embedded Postgres port (default 7301)
   --log-level <level>   fatal|error|warn|info|debug|trace (default info)
@@ -37,8 +45,8 @@ Start options
 
 Init options
   --yes                 No questions; use flags and defaults
-  --repo <owner/repo>   First project's GitHub repository
-  --token <token>       GitHub token (default: your \`gh auth token\`)
+  --repo <owner/repo>   GitHub repository of the project to add
+  --token <token>       Its GitHub token, kept in its project.env (default: your \`gh auth token\`)
   --label <name>        Trigger label (default factory)
   --branch <name>       Default branch (default main)
   --test <command>      Test command run on every change
@@ -59,8 +67,14 @@ Common options
   --home <dir>          Settings and data folder (default ~/.factory, or FACTORY_HOME)
   --env-file <file>     Extra settings file, read after ~/.factory/${ENV_FILE}
 
-Settings live in ~/.factory/${ENV_FILE}. The CLI reads FACTORY_* variables from the environment, never .env in
-the current folder or DATABASE_URL.
+One factory runs every project in its home. ~/.factory (or --home) holds
+  ${ENV_FILE}                    the instance: secret key, admin token, port, database
+  postgres/  logs/
+  projects/<slug>/factory.yaml   a project's settings, applied again at start when the file changed
+  projects/<slug>/project.env    its tokens (FACTORY_GITHUB_TOKEN, FACTORY_LINEAR_TOKEN; else ${ENV_FILE}'s)
+  projects/<slug>/workspace/     its checkouts
+  projects/<slug>/runs/          its runs: prompts, transcripts, check logs
+The CLI reads FACTORY_* variables from the environment, never .env in the current folder or DATABASE_URL.
 `;
 
 const OPTIONS = {
@@ -139,7 +153,7 @@ export async function main(argv: string[]): Promise<number> {
       const checks = await runDoctor({
         databaseUrl: db,
         embeddedPostgres: !db,
-        github: Boolean(settings.FACTORY_GITHUB_TOKEN),
+        github: hasGithubToken(home, settings),
       });
       for (const line of formatChecks(checks, true)) process.stdout.write(`${line}\n`);
       return checks.some((c) => c.status === 'fail') ? 1 : 0;

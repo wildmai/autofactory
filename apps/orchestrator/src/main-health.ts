@@ -8,6 +8,7 @@ import { type WorkState, isOpenWorkState } from '@factory/engine';
 import type { Provider } from '@factory/trackers';
 import { type AppContext, type ProjectRow, configOf } from './context';
 import { enqueueOutbox } from './outbox';
+import { projectPath } from './project-dir';
 import { SCHEDULED_LABEL, scheduledMarker } from './schedules';
 
 /** The schedule id in the issue's marker: identifies the factory's own default-branch issues. */
@@ -47,7 +48,7 @@ export async function mainHealth(ctx: AppContext, project: ProjectRow): Promise<
       results.push(
         await runCommandCheck(c, {
           cwd: dir,
-          logDir: join(ctx.env.FACTORY_HOME, 'artifacts', 'main-health', sha.slice(0, 12)),
+          logDir: projectPath(ctx, project, 'runs', 'main-health', sha.slice(0, 12)),
         }),
       );
   } finally {

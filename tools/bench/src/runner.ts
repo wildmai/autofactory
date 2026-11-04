@@ -403,8 +403,15 @@ export async function runTask(task: BenchTask, o: RunOptions): Promise<TaskResul
     await app.stop().catch(() => {});
     const artifacts = join(home, 'artifacts');
     if (existsSync(artifacts)) cpSync(artifacts, join(o.outDir, 'artifacts'), { recursive: true });
-    // Worktrees and the clone are large and rebuilt next time; transcripts and reports are kept.
+    // Worktrees and the clone are large and rebuilt next time; transcripts and reports are kept. A project's runs and
+    // checkouts are in projects/<slug>/ (docs/decisions/0057).
     rmSync(join(home, 'workspaces'), { recursive: true, force: true });
+    const projectsDir = join(home, 'projects');
+    for (const slug of existsSync(projectsDir) ? readdirSync(projectsDir) : []) {
+      const runsDir = join(projectsDir, slug, 'runs');
+      if (existsSync(runsDir)) cpSync(runsDir, join(o.outDir, 'artifacts'), { recursive: true });
+      rmSync(join(projectsDir, slug, 'workspace'), { recursive: true, force: true });
+    }
     // After the factory stopped, so it does not react to its issue closing.
     for (const line of await host.cleanup(issue, o.keep ?? false).catch((err) => [`cleanup failed: ${err}`]))
       log(`${task.id}: ${line}`);

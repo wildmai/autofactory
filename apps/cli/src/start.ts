@@ -14,8 +14,12 @@ import {
   ENV_FILE,
   databaseUrlFrom,
   ensureEnvFile,
+  hasGithubToken,
   loadSettings,
+  projectFolders,
+  projectTokens,
   resolveHome,
+  withFolderSlug,
 } from './home';
 import { type Assets, findAssets } from './paths';
 import { type EmbeddedPostgres, startEmbeddedPostgres } from './postgres';
@@ -48,7 +52,8 @@ export type RunningFactory = {
   home: string;
   database: { embedded: boolean; url: string };
   logFile: string | null;
-  project: ImportResult | null;
+  /** The projects imported from project files at start (docs/decisions/0057). */
+  projects: ImportResult[];
   checks: EnvCheck[];
   stop(): Promise<void>;
 };
@@ -79,7 +84,7 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
   const checks = await runDoctor({
     databaseUrl: externalDb,
     embeddedPostgres: !externalDb,
-    github: Boolean(settings.FACTORY_GITHUB_TOKEN),
+    github: hasGithubToken(home, settings),
   });
   out.checks(formatChecks(checks));
   const fatal = checks.filter((c) => c.status === 'fail' && (c.id === 'node' || c.id === 'postgres'));
@@ -134,18 +139,32 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
     throw err;
   }
 
-  let project: ImportResult | null = null;
-  const configFile = o.config ? resolve(o.config) : join(home, 'factory.yaml');
-  if (o.config && !existsSync(configFile)) out.warn(`Project file ${configFile} not found; skipped.`);
-  else if (existsSync(configFile)) {
+  // Docs/decisions/0057: --config imports that one file; otherwise every projects/<slug>/factory.yaml, with its
+  // project.env tokens, and a factory.yaml left in the home by an earlier version.
+  const projects: ImportResult[] = [];
+  const files: Array<{ file: string; slug?: string; tokens: { github?: string; linear?: string } }> = [];
+  if (o.config) {
+    const file = resolve(o.config);
+    if (existsSync(file)) files.push({ file, tokens: projectTokens(null, settings) });
+    else out.warn(`Project file ${file} not found; skipped.`);
+  } else {
+    const legacy = join(home, 'factory.yaml');
+    if (existsSync(legacy)) files.push({ file: legacy, tokens: projectTokens(null, settings) });
+    for (const folder of projectFolders(home))
+      files.push({ file: folder.configFile, slug: folder.slug, tokens: projectTokens(folder, settings) });
+  }
+  for (const { file, slug, tokens } of files) {
     try {
-      project = await importProject(app.ctx, {
-        text: readFileSync(configFile, 'utf8'),
-        source: configFile,
-        tokens: { github: settings.FACTORY_GITHUB_TOKEN, linear: settings.FACTORY_LINEAR_TOKEN },
-      });
+      const raw = readFileSync(file, 'utf8');
+      projects.push(
+        await importProject(app.ctx, {
+          text: slug ? withFolderSlug(raw, slug) : raw,
+          source: file,
+          tokens,
+        }),
+      );
     } catch (err) {
-      out.warn(`Project file ${configFile} not imported: ${(err as Error).message}`);
+      out.warn(`Project file ${file} not imported: ${(err as Error).message}`);
     }
   }
 
@@ -158,7 +177,7 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
     home,
     database: { embedded: pg !== null, url: databaseUrl },
     logFile,
-    project,
+    projects,
     checks,
     async stop() {
       if (stopped) return;

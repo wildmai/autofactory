@@ -11,6 +11,7 @@ import {
   storeRunLog,
 } from '../context';
 import { agentEnv } from '../jobs/work';
+import { projectPath } from '../project-dir';
 import { costCapFields, refreshSpent, runCostCap } from '../spend';
 
 export type RoleRunResult = {
@@ -118,6 +119,7 @@ export async function runRole(
     const r = await ctx.harnesses[role.harness].run(
       {
         runId,
+        projectSlug: a.project.slug,
         cwd: ws.repoDir,
         role: readOnly,
         prompt: a.prompt,

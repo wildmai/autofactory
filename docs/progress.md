@@ -654,3 +654,25 @@ agent's and harness's model in the console.
 
 Settings edits the Feishu channel, preferences, branch watching and earned autonomy, and keeps unsaved edits across a
 refetch; every run's start log shows its role version, model and budget cap, and which limit set it.
+
+## Agent prompts without factory internals
+
+- Found from a Windows run refused by Claude Code's auto mode classifier: the clarify briefing named
+  `docs/decisions/0048`, and the agent searched the installed factory for it. Read against the 765 prompts and 386
+  role prompts of the benchmark runs: the checker's role description named 0029 (29 prompts), and the supervisor's
+  "Decisions so far", escalation and recovery text carried rule ids (R8, P1, C3, R14), which read like the task keys
+  R1 and F1. Decisions now say who decided, escalations and recoveries give the reason, and a test keeps decision
+  references out of agent-facing strings and role descriptions.
+
+## Project folders (0057)
+
+- One instance serves every project, and each has `<home>/projects/<slug>/`: `factory.yaml`, `project.env` (its
+  tokens, else factory.env's), `workspace/` and `runs/<run-id>/` (also check, bisect, integration and main-health
+  logs, role test runs and retros). `factory start` imports every project folder; `factory init --repo` adds one.
+  Projects cloned before keep `workspaces/<slug>`, and a home `factory.yaml` is still imported.
+
+## autofactory 0.3.2
+
+Decision 0057: one instance serves every project, each in `<home>/projects/<slug>/` with its own `factory.yaml`,
+`project.env`, checkouts and runs, and `factory init --repo` adds one. Agent prompts no longer carry decision numbers
+or rule ids.

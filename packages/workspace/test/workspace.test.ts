@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { WorkspaceManager, integrationBranch, slugKey, taskBranch } from '../src/index';
+import { WorkspaceManager, integrationBranch, slugKey, taskBranch, workspaceRoot } from '../src/index';
 import { bareRemote } from '../src/testing';
 
 const manager = () =>
@@ -103,5 +103,15 @@ describe('WorkspaceManager', () => {
     const remote = execFileSync('git', ['ls-remote', '--heads', 'origin'], { cwd: ws.repoDir }).toString();
     expect(remote).toContain('refs/heads/factory/gh-4');
     expect(remote).not.toContain('factory/tasks/');
+  });
+});
+
+describe('workspaceRoot (docs/decisions/0057)', () => {
+  it("is the project's folder, or the old workspaces/<slug> a project was cloned into before", () => {
+    const home = mkdtempSync(join(tmpdir(), 'ws-home-'));
+    expect(workspaceRoot(home, 'shop')).toBe(join(home, 'projects', 'shop', 'workspace'));
+    mkdirSync(join(home, 'workspaces', 'shop'), { recursive: true });
+    expect(workspaceRoot(home, 'shop')).toBe(join(home, 'workspaces', 'shop'));
+    expect(workspaceRoot(home, 'blog')).toBe(join(home, 'projects', 'blog', 'workspace'));
   });
 });

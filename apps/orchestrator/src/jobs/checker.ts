@@ -45,6 +45,7 @@ import {
 } from '../context';
 import { latestRun } from '../effects';
 import { activePreferences } from '../preferences';
+import { projectPath } from '../project-dir';
 import { costCapFields, refreshSpent, runCostCap, sessionCostBefore, spendToday } from '../spend';
 import { bisectCheck } from './bisect';
 import {
@@ -114,13 +115,7 @@ export async function placeFailedChecks(
       baseRef: `origin/${config.project.default_branch}`,
       check,
       checkout,
-      logDir: join(
-        ctx.env.FACTORY_HOME,
-        'artifacts',
-        `bisect-${item.id}`,
-        String(round),
-        f.name.replace(':', '-'),
-      ),
+      logDir: projectPath(ctx, project, 'runs', `bisect-${item.id}`, String(round), f.name.replace(':', '-')),
     });
     await appendEvent(ctx.db, {
       projectId: project.id,
@@ -336,6 +331,7 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     result = await adapter.run(
       {
         runId,
+        projectSlug: project.slug,
         cwd,
         role,
         prompt,

@@ -1,12 +1,16 @@
 // FACTORY_HOME and its settings file, factory.env (docs/decisions/0016). The CLI never reads `.env` in the
 // current directory or an ambient DATABASE_URL: those belong to whatever repository the operator is standing in.
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 
 export const ENV_FILE = 'factory.env';
+/** Docs/decisions/0057: a project's folder, <home>/projects/<slug>/, holds these two files. */
+export const PROJECT_FILE = 'factory.yaml';
+export const PROJECT_ENV = 'project.env';
 export const DEFAULT_PORT = 7300;
 export const DEFAULT_PG_PORT = 7301;
 
@@ -90,4 +94,54 @@ export function loadSettings(
 /** The database the CLI uses: a flag, FACTORY_DATABASE_URL, or DATABASE_URL written in factory.env; else embedded. */
 export function databaseUrlFrom(settings: Record<string, string>, flag?: string): string | null {
   return flag ?? settings.FACTORY_DATABASE_URL ?? settings.DATABASE_URL ?? null;
+}
+
+export type ProjectFolder = { slug: string; dir: string; configFile: string; envFile: string };
+
+/** A project's folder in the home, whether or not it exists yet (docs/decisions/0057). */
+export function projectFolder(home: string, slug: string): ProjectFolder {
+  const dir = join(home, 'projects', slug);
+  return { slug, dir, configFile: join(dir, PROJECT_FILE), envFile: join(dir, PROJECT_ENV) };
+}
+
+/** Every project folder with a factory.yaml, by slug. */
+export function projectFolders(home: string): ProjectFolder[] {
+  const root = join(home, 'projects');
+  if (!existsSync(root)) return [];
+  return readdirSync(root, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(join(root, d.name, PROJECT_FILE)))
+    .map((d) => projectFolder(home, d.name))
+    .sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
+/** A project's tokens: its project.env, else the instance's factory.env (one gh login can serve every project). */
+export function projectTokens(
+  folder: ProjectFolder | null,
+  settings: Record<string, string>,
+): { github?: string; linear?: string } {
+  const own = folder ? readEnvFile(folder.envFile) : {};
+  return {
+    github: own.FACTORY_GITHUB_TOKEN ?? settings.FACTORY_GITHUB_TOKEN,
+    linear: own.FACTORY_LINEAR_TOKEN ?? settings.FACTORY_LINEAR_TOKEN,
+  };
+}
+
+/** Whether any project, or the instance, has a GitHub token (the doctor then checks gh's access). */
+export function hasGithubToken(home: string, settings: Record<string, string>): boolean {
+  return (
+    Boolean(settings.FACTORY_GITHUB_TOKEN) || projectFolders(home).some((f) => projectTokens(f, {}).github)
+  );
+}
+
+/**
+ * A project folder's factory.yaml with its slug: the folder name. The file may leave the slug out; a different one is
+ * refused, since the project's checkouts and runs would then go to another folder.
+ */
+export function withFolderSlug(text: string, slug: string): string {
+  const doc = (parseYaml(text) ?? {}) as { project?: { slug?: unknown } };
+  const given = doc.project?.slug;
+  if (given === slug) return text;
+  if (given !== undefined)
+    throw new Error(`its project.slug is "${String(given)}", but the folder is "${slug}"`);
+  return stringifyYaml({ ...doc, project: { ...(doc.project ?? {}), slug } });
 }

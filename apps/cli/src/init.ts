@@ -1,11 +1,11 @@
-// `factory init`: writes factory.env (secrets, database, port, Jev key) and, optionally, a first project file
-// with its GitHub token. Interactive by default; `--yes` takes flags and defaults (docs/decisions/0016).
-import { existsSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+// `factory init`: writes factory.env (secrets, database, port, Jev key) and, optionally, a project folder,
+// projects/<slug>/ with its factory.yaml and its GitHub token in project.env (docs/decisions/0016, 0057). Run it
+// again with another repository to add a project. Interactive by default; `--yes` takes flags and defaults.
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { type Exec, execVersion, pingDatabase, redactUrl } from '@factory/orchestrator/doctor';
 import { stringify } from 'yaml';
-import { DEFAULT_PORT, ensureEnvFile, readEnvFile, resolveHome, writeEnvValues } from './home';
+import { DEFAULT_PORT, ensureEnvFile, projectFolder, readEnvFile, resolveHome, writeEnvValues } from './home';
 import { type Printer, bold, dim, printer } from './print';
 
 export type Ask = (question: string, fallback?: string) => Promise<string>;
@@ -56,7 +56,7 @@ export function projectYaml(p: {
     triggers: { label: p.label },
     ...(p.test ? { checks: { test: p.test } } : {}),
   };
-  return `# Written by \`factory init\`. \`factory start\` applies it again when it changes; every other setting\n# (section 16 of the spec, factory.example.yaml) can be added here or changed in the console.\n${stringify(doc)}`;
+  return `# Written by \`factory init\`. \`factory start\` applies it again when it changes; every other setting\n# (section 16 of the spec, factory.example.yaml) can be added here or changed in the console. Tokens go in\n# project.env next to this file.\n${stringify(doc)}`;
 }
 
 export function slugify(name: string): string {
@@ -139,14 +139,16 @@ export async function runInit(o: InitOptions = {}): Promise<InitResult> {
     const test =
       o.testCommand ??
       (interactive ? await ask(`${bold('Test command')} run on every change (optional):`) : '');
-    projectFile = join(home, 'factory.yaml');
+    const folder = projectFolder(home, slugify(name));
+    projectFile = folder.configFile;
     if (existsSync(projectFile) && interactive && !yes(await ask(`Replace ${projectFile}? [y/N]`, 'n')))
       projectFile = null;
     else {
+      mkdirSync(folder.dir, { recursive: true, mode: 0o700 });
       writeFileSync(projectFile, projectYaml({ owner, repo: name, label, branch, test: test || undefined }));
       out.note(`Wrote ${projectFile}.`);
     }
-    if (token) writeEnvValues(envFile, { FACTORY_GITHUB_TOKEN: token });
+    if (token) writeEnvValues(folder.envFile, { FACTORY_GITHUB_TOKEN: token });
     else out.warn('No GitHub token: connect it in the console (Settings) after starting.');
   }
   return { home, envFile, projectFile };

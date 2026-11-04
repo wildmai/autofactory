@@ -30,6 +30,11 @@ export type ResolvedRole = {
 
 export type RunRequest = {
   runId: string;
+  /**
+   * Docs/decisions/0057: the project the run belongs to; its files go to <home>/projects/<slug>/runs/<runId>/.
+   * Absent (role test runs) they go to <home>/runs and <home>/artifacts.
+   */
+  projectSlug?: string;
   cwd: string;
   role: ResolvedRole;
   prompt: string;

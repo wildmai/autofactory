@@ -17,6 +17,17 @@ import { gitRepo, request, role, scenario, tmp, validReport } from './helpers';
 
 const paths = runPaths('/fh', 'r1');
 
+describe('runPaths (docs/decisions/0057)', () => {
+  it("puts a project's run in its folder, the CLI's inputs in run/ and the transcript beside them", () => {
+    const p = runPaths('/fh', 'r9', 'shop');
+    expect(p.artifactDir).toBe(join('/fh', 'projects', 'shop', 'runs', 'r9'));
+    expect(p.transcriptPath).toBe(join('/fh', 'projects', 'shop', 'runs', 'r9', 'transcript.jsonl'));
+    expect(p.runDir).toBe(join('/fh', 'projects', 'shop', 'runs', 'r9', 'run'));
+    expect(p.mcpPath).toBe(join(p.runDir, 'mcp.json'));
+    expect(runPaths('/fh', 'r9').artifactDir).toBe(join('/fh', 'artifacts', 'r9'));
+  });
+});
+
 describe('buildClaudeArgv', () => {
   it('builds the section 8.1 command line for a worker', () => {
     const argv = buildClaudeArgv(request('/w'), paths, null);

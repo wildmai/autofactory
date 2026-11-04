@@ -30,6 +30,7 @@ import {
 import { type AppContext, type ProjectRow, configOf, loadProject } from './context';
 import { agentEnv } from './jobs/work';
 import { mainHealth } from './main-health';
+import { projectPath } from './project-dir';
 import { type MaintenanceJob, openInternalIssue } from './schedules';
 import { jevClientFor } from './strategies/jev';
 
@@ -213,15 +214,16 @@ export async function cleanup(ctx: AppContext, project: ProjectRow, now = new Da
     const ws = await ctx.workspace(project);
     for (const s of settled) if (await ws.removeWorkItem(s.key)) removed++;
   }
-  const testRuns = join(ctx.env.FACTORY_HOME, 'test-runs');
-  if (existsSync(testRuns))
-    for (const d of readdirSync(testRuns)) {
-      const p = join(testRuns, d);
-      if (statSync(p).mtimeMs < cutoff.getTime()) {
-        rmSync(p, { recursive: true, force: true });
-        removed++;
+  // Role test and retro clones: the project's (docs/decisions/0057), and any left in the home from before.
+  for (const testRuns of [projectPath(ctx, project, 'test-runs'), join(ctx.env.FACTORY_HOME, 'test-runs')])
+    if (existsSync(testRuns))
+      for (const d of readdirSync(testRuns)) {
+        const p = join(testRuns, d);
+        if (statSync(p).mtimeMs < cutoff.getTime()) {
+          rmSync(p, { recursive: true, force: true });
+          removed++;
+        }
       }
-    }
   await appendEvent(ctx.db, { projectId: project.id, type: 'cleanup.finished', data: { removed } });
   return removed;
 }
@@ -550,13 +552,14 @@ async function runRetro(
   });
   if (!ctx.harnessAvailable(sup.harness, config)) throw new Error(`harness ${sup.harness} is not available`);
   const runId = `retro-${roleId}-${Date.now()}`;
-  const dir = join(ctx.env.FACTORY_HOME, 'test-runs', runId);
+  const dir = projectPath(ctx, project, 'test-runs', runId);
   execFileSync('git', ['clone', '--quiet', ws.repoDir, dir]);
   const base = { projectId: project.id, data: { role: roleId, run: runId } };
   try {
     const r = await ctx.harnesses[sup.harness].run(
       {
         runId,
+        projectSlug: project.slug,
         cwd: dir,
         role: {
           ...sup,

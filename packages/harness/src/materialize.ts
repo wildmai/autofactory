@@ -45,9 +45,19 @@ export type RunPaths = {
   scratchDir: string;
 };
 
-export function runPaths(factoryHome: string, runId: string): RunPaths {
-  const runDir = join(factoryHome, 'runs', runId);
-  const artifactDir = join(factoryHome, 'artifacts', runId);
+/** A project's folder in the factory home (docs/decisions/0057): its settings, checkouts and run files. */
+export function projectDir(factoryHome: string, slug: string): string {
+  return join(factoryHome, 'projects', slug);
+}
+
+/**
+ * Where a run's files go. A project's run keeps everything in projects/<slug>/runs/<runId>/: the transcript there,
+ * and what the CLI is given (prompts, settings, MCP config with resolved secrets, scratch) in its run/ folder.
+ */
+export function runPaths(factoryHome: string, runId: string, projectSlug?: string): RunPaths {
+  const base = projectSlug ? join(projectDir(factoryHome, projectSlug), 'runs', runId) : null;
+  const runDir = base ? join(base, 'run') : join(factoryHome, 'runs', runId);
+  const artifactDir = base ?? join(factoryHome, 'artifacts', runId);
   return {
     runDir,
     artifactDir,

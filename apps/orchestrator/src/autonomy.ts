@@ -16,40 +16,70 @@ export async function pollPullRequests(
   tracker: TrackerClient,
   items: WorkItemRow[],
 ): Promise<number> {
-  if (!tracker.getPullRequest) return 0;
   let moved = 0;
-  for (const w of items.filter((i) => i.state === 'awaiting_approval')) {
-    const [link] = await ctx.db
-      .select()
-      .from(trackerLinks)
-      .where(and(eq(trackerLinks.entityType, 'pr'), eq(trackerLinks.entityId, w.id)));
-    if (!link?.externalNumber) continue;
-    const pr = await tracker.getPullRequest(link.externalNumber).catch(() => null);
-    if (!pr) continue;
-    if (pr.state === 'open') {
-      if (await replanOnChangeRequests(ctx, tracker, w, pr)) moved += 1;
-      continue;
-    }
-    // A merge the factory queued itself (auto-merge, earned autonomy) moves the item when it is sent; any other merge
-    // seen while the item awaits approval is a person's.
-    const own = await ctx.db
-      .select({ id: outbox.id })
-      .from(outbox)
-      .where(like(outbox.idempotencyKey, `${w.id}:pr:merge:%`))
-      .limit(1);
-    if (pr.state === 'merged' && own.length) continue;
-    const r =
-      pr.state === 'merged'
-        ? await ctx.engine.workItem(
-            w.id,
-            { type: 'pr.merged', hasWriteAccess: true },
-            { data: { by: 'person', actor: pr.mergedBy } },
-          )
-        : await ctx.engine.workItem(w.id, { type: 'pr.closed' }, { data: { by: 'person' } });
-    if (r) moved += 1;
-  }
+  for (const w of items.filter((i) => i.state === 'awaiting_approval'))
+    if (await syncPullRequest(ctx, tracker, w)) moved += 1;
   if (moved) ctx.notify();
   return moved;
+}
+
+/** The number of the pull request the factory opened for a work item, or null. */
+export async function prNumberOf(db: Db, workItemId: string): Promise<string | null> {
+  const [link] = await db
+    .select({ n: trackerLinks.externalNumber })
+    .from(trackerLinks)
+    .where(and(eq(trackerLinks.entityType, 'pr'), eq(trackerLinks.entityId, workItemId)));
+  return link?.n ?? null;
+}
+
+/** The work item whose pull request has this number in the project, or null (docs/decisions/0052). */
+export async function itemForPr(db: Db, projectId: string, number: string): Promise<string | null> {
+  const [link] = await db
+    .select({ id: trackerLinks.entityId })
+    .from(trackerLinks)
+    .where(
+      and(
+        eq(trackerLinks.projectId, projectId),
+        eq(trackerLinks.entityType, 'pr'),
+        eq(trackerLinks.externalNumber, number),
+      ),
+    );
+  return link?.id ?? null;
+}
+
+/**
+ * Reads the item's pull request and acts on it: merged by a person → done, closed → rejected, a review that requests
+ * changes → replan (0051). The poll and the webhooks both call it (0052), so a late or repeated delivery is harmless:
+ * the API is the source of truth and each step is idempotent. Returns whether the item moved.
+ */
+export async function syncPullRequest(
+  ctx: AppContext,
+  tracker: TrackerClient,
+  w: WorkItemRow,
+): Promise<boolean> {
+  if (!tracker.getPullRequest || w.state !== 'awaiting_approval') return false;
+  const number = await prNumberOf(ctx.db, w.id);
+  if (!number) return false;
+  const pr = await tracker.getPullRequest(number).catch(() => null);
+  if (!pr) return false;
+  if (pr.state === 'open') return replanOnChangeRequests(ctx, tracker, w, pr);
+  // A merge the factory queued itself (auto-merge, earned autonomy) moves the item when it is sent; any other merge
+  // seen while the item awaits approval is a person's.
+  const own = await ctx.db
+    .select({ id: outbox.id })
+    .from(outbox)
+    .where(like(outbox.idempotencyKey, `${w.id}:pr:merge:%`))
+    .limit(1);
+  if (pr.state === 'merged' && own.length) return false;
+  const r =
+    pr.state === 'merged'
+      ? await ctx.engine.workItem(
+          w.id,
+          { type: 'pr.merged', hasWriteAccess: true },
+          { data: { by: 'person', actor: pr.mergedBy } },
+        )
+      : await ctx.engine.workItem(w.id, { type: 'pr.closed' }, { data: { by: 'person' } });
+  return Boolean(r);
 }
 
 export type AutonomyVerdict = { merge: boolean; reason: string };

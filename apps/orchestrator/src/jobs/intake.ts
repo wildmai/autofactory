@@ -33,7 +33,7 @@ import {
   renderEscalation,
   renderPickedUp,
 } from '@factory/trackers';
-import { pollPullRequests } from '../autonomy';
+import { itemForPr, pollPullRequests, prNumberOf, syncPullRequest } from '../autonomy';
 import { botLoginOf, claimIssue, recordClaim } from '../claims';
 import {
   type AppContext,
@@ -59,37 +59,46 @@ export type PolledPayload = {
   bindingId: string;
   issue?: NormalizedIssue;
   comment?: NormalizedComment;
+  /** Docs/decisions/0052: the comment is on this pull request of the factory's, not on an issue. */
+  pr?: string;
 };
 
-function fromGithubWebhook(
+type GithubWebhookComment = {
+  id: number;
+  body: string;
+  user: { login: string; type?: string };
+  created_at: string;
+};
+const webhookComment = (c: GithubWebhookComment, issue: string): NormalizedComment => ({
+  id: String(c.id),
+  issue,
+  author: c.user.login,
+  authorIsBot: c.user.type === 'Bot' || isBotLogin(c.user.login) || isFactoryComment(c.body),
+  body: c.body,
+  createdAt: c.created_at,
+});
+
+export function fromGithubWebhook(
   eventType: string,
   body: Record<string, unknown>,
-): { issue?: NormalizedIssue; comment?: NormalizedComment; repo: string | null } {
+): { issue?: NormalizedIssue; comment?: NormalizedComment; pr?: string; repo: string | null } {
   const repo = (body.repository as { full_name?: string } | undefined)?.full_name ?? null;
-  const raw = body.issue as Parameters<typeof GithubClient.normalize>[0] | undefined;
-  if (!raw || (raw as { pull_request?: unknown }).pull_request) return { repo };
-  const issue = GithubClient.normalize(raw, `https://github.com/${repo}`);
-  if (eventType === 'issue_comment' && body.comment) {
-    const c = body.comment as {
-      id: number;
-      body: string;
-      user: { login: string; type?: string };
-      created_at: string;
-    };
-    return {
-      repo,
-      issue,
-      comment: {
-        id: String(c.id),
-        issue: issue.externalId,
-        author: c.user.login,
-        authorIsBot: c.user.type === 'Bot' || isBotLogin(c.user.login) || isFactoryComment(c.body),
-        body: c.body,
-        createdAt: c.created_at,
-      },
-    };
+  // Docs/decisions/0052: a pull request changed (merged, closed, reviewed): the item behind it is synced.
+  if (eventType === 'pull_request' || eventType === 'pull_request_review') {
+    const n = (body.pull_request as { number?: number } | undefined)?.number;
+    return n ? { repo, pr: String(n) } : { repo };
   }
-  return { repo, issue };
+  const raw = body.issue as (Parameters<typeof GithubClient.normalize>[0] & { number: number }) | undefined;
+  if (!raw) return { repo };
+  const comment =
+    eventType === 'issue_comment' && body.comment
+      ? webhookComment(body.comment as GithubWebhookComment, String(raw.number))
+      : undefined;
+  // A comment in a pull request's conversation belongs to the work item of that PR (0052).
+  if ((raw as { pull_request?: unknown }).pull_request)
+    return comment ? { repo, pr: String(raw.number), comment } : { repo };
+  const issue = GithubClient.normalize(raw, `https://github.com/${repo}`);
+  return comment ? { repo, issue, comment } : { repo, issue };
 }
 
 /** Linear webhook body: `{ type: 'Issue' | 'Comment', action, data }`. */
@@ -123,6 +132,7 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
   let binding: BindingRow | null = null;
   let issue: NormalizedIssue | undefined;
   let comment: NormalizedComment | undefined;
+  let pr: string | undefined;
   const payload = ev.payload as (
     | PolledPayload
     | { source: 'linear-webhook'; bindingId: string; body: unknown }
@@ -132,11 +142,13 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
     binding = (await ctx.db.select().from(bindings).where(eq(bindings.id, payload.bindingId)))[0] ?? null;
     issue = payload.issue;
     comment = payload.comment;
+    pr = payload.pr;
   } else if (ev.provider === 'github') {
     const parsed = fromGithubWebhook(ev.eventType, payload);
     binding = await bindingForRepo(ctx, parsed.repo);
     issue = parsed.issue;
     comment = parsed.comment;
+    pr = parsed.pr;
   } else if (payload.source === 'linear-webhook') {
     binding =
       (
@@ -160,6 +172,17 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
     }
   }
 
+  if (pr) {
+    const itemId = await itemForPr(ctx.db, project.id, pr);
+    if (!itemId) return void (await done('a pull request the factory does not track'));
+    if (comment) await ctx.handleComment(itemId, comment, tracker);
+    else {
+      const [w] = await ctx.db.select().from(workItems).where(eq(workItems.id, itemId));
+      if (w) await syncPullRequest(ctx, tracker, w);
+    }
+    ctx.notify();
+    return void (await done(null));
+  }
   if (comment && !issue) issue = await tracker.getIssue(comment.issue);
   if (!issue) return void (await done('not an issue event'));
 
@@ -431,6 +454,20 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
         source: 'poll',
         bindingId: binding.id,
         comment: c,
+      });
+      if (c.createdAt > commentCursor) commentCursor = c.createdAt;
+    }
+  }
+  // Docs/decisions/0052: comments in the conversation of the factory's pull requests are the item's comments too.
+  for (const wi of open) {
+    const number = await prNumberOf(ctx.db, wi.id);
+    if (!number) continue;
+    for (const c of await tracker.listCommentsSince(number, cursors.comments).catch(() => [])) {
+      ingested += await ingest(ctx, binding, `poll:${binding.id}:comment:${c.id}`, 'comment.polled', {
+        source: 'poll',
+        bindingId: binding.id,
+        comment: c,
+        pr: number,
       });
       if (c.createdAt > commentCursor) commentCursor = c.createdAt;
     }

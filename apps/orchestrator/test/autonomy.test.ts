@@ -10,12 +10,15 @@ vi.mock('../src/commands', () => ({
 import {
   approvalRecord,
   earnedAutonomy,
+  itemForPr,
   pollPullRequests,
+  prNumberOf,
   replanOnChangeRequests,
   reviewNote,
 } from '../src/autonomy';
 import { applyCommand } from '../src/commands';
 import type { AppContext } from '../src/context';
+import { fromGithubWebhook } from '../src/jobs/intake';
 
 let database: Database;
 let projectId: string;
@@ -236,5 +239,72 @@ describe('a review that requests changes replans (docs/decisions/0051)', () => {
       hasWriteAccess: true,
       reply: true,
     });
+  });
+});
+
+describe('pull request events reach the work item (docs/decisions/0052)', () => {
+  const repo = { full_name: 'acme/site' };
+  const comment = {
+    id: 7,
+    body: '/factory replan use 邮箱',
+    user: { login: 'alice' },
+    created_at: '2026-11-04T00:00:00Z',
+  };
+
+  it('reads merges, closes and reviews as their pull request', () => {
+    expect(
+      fromGithubWebhook('pull_request', { repository: repo, action: 'closed', pull_request: { number: 12 } }),
+    ).toEqual({ repo: 'acme/site', pr: '12' });
+    expect(
+      fromGithubWebhook('pull_request_review', { repository: repo, pull_request: { number: 12 } }),
+    ).toEqual({
+      repo: 'acme/site',
+      pr: '12',
+    });
+  });
+
+  it('reads a comment in a PR conversation as a comment on that PR, and an issue comment as before', () => {
+    const onPr = fromGithubWebhook('issue_comment', {
+      repository: repo,
+      issue: {
+        number: 12,
+        pull_request: {},
+        title: 't',
+        body: '',
+        labels: [],
+        state: 'open',
+        user: { login: 'a' },
+      },
+      comment,
+    });
+    expect(onPr).toMatchObject({
+      repo: 'acme/site',
+      pr: '12',
+      comment: { id: '7', issue: '12', author: 'alice' },
+    });
+    expect(onPr.issue).toBeUndefined();
+    const onIssue = fromGithubWebhook('issue_comment', {
+      repository: repo,
+      issue: { number: 3, title: 't', body: '', labels: [], state: 'open', user: { login: 'a' } },
+      comment,
+    });
+    expect(onIssue.pr).toBeUndefined();
+    expect(onIssue.issue?.externalId).toBe('3');
+  });
+
+  it('finds the work item of a PR number and the PR of a work item', async () => {
+    const id = await item();
+    await database.db.insert(trackerLinks).values({
+      id: newId(),
+      projectId,
+      provider: 'github',
+      entityType: 'pr',
+      entityId: id,
+      externalId: '12',
+      externalNumber: '12',
+    });
+    expect(await itemForPr(database.db, projectId, '12')).toBe(id);
+    expect(await itemForPr(database.db, projectId, '13')).toBeNull();
+    expect(await prNumberOf(database.db, id)).toBe('12');
   });
 });

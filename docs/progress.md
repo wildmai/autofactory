@@ -580,3 +580,9 @@ Decision 0041: `factory uninstall` removes the service, stops the embedded Postg
   without CI (wildcode has none).
 - A pull request review that requests changes becomes a replan with the review and its line comments as the note,
   once per review, from people with write access.
+
+## Pull request events (0052)
+
+- `pull_request` and `pull_request_review` webhooks sync the item behind the PR at once (the same idempotent code as
+  the poll); comments in the PR conversation, including `/factory` commands, count as the item's comments, by webhook
+  or poll. The hook now subscribes to reviews, and verify updates older hooks.

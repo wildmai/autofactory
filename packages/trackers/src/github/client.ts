@@ -76,6 +76,9 @@ type GhComment = { id: number; body: string; user: { login: string; type?: strin
 const ISSUE_FIELDS = 'number,title,body,author,labels,assignees,state,url,updatedAt';
 const WRITE_PERMISSIONS = new Set(['admin', 'maintain', 'write']);
 
+/** The repository events the factory's webhook subscribes to (docs/decisions/0052 adds reviews). */
+export const HOOK_EVENTS = ['issues', 'issue_comment', 'pull_request', 'pull_request_review'];
+
 export class GithubClient implements TrackerClient {
   readonly provider = 'github' as const;
   private readonly repo: string;
@@ -165,16 +168,23 @@ export class GithubClient implements TrackerClient {
         if (!this.opts.publicUrl || !this.opts.webhookSecret)
           throw new Error(pollingDetail(this.opts.pollSeconds));
         const url = `${this.opts.publicUrl.replace(/\/$/, '')}/webhooks/github`;
-        const hooks = await this.ghJson<Array<{ id: number; config: { url?: string } }>>([
+        const hooks = await this.ghJson<Array<{ id: number; events?: string[]; config: { url?: string } }>>([
           'api',
           `repos/${this.repo}/hooks`,
         ]);
         let hook = hooks.find((h) => h.config.url === url);
+        // Docs/decisions/0052: a hook made before reviews were read gets the missing events.
+        const missing = hook ? HOOK_EVENTS.filter((e) => !(hook!.events ?? []).includes(e)) : [];
+        if (hook && missing.length)
+          await this.gh(
+            ['api', '-X', 'PATCH', `repos/${this.repo}/hooks/${hook.id}`, '--input', '-'],
+            JSON.stringify({ events: HOOK_EVENTS }),
+          );
         if (!hook) {
           const payload = JSON.stringify({
             name: 'web',
             active: true,
-            events: ['issues', 'issue_comment', 'pull_request'],
+            events: HOOK_EVENTS,
             config: { url, content_type: 'json', secret: this.opts.webhookSecret, insecure_ssl: '0' },
           });
           hook = await this.ghJson(

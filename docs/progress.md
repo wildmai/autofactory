@@ -726,3 +726,5 @@ or rule ids.
 - Conversation without a work item: a top-level Feishu message, or **Ask the factory** on the Monitor, goes to the
   liaison in project mode. It answers about the project (open work and what it waits on, today's spend) in the
   message's thread or the console panel, and opens the issue when the message asks for work (`action: request`).
+- One person, every channel: `people` links a GitHub login, a Linear name and a Feishu open_id to one name, used in
+  the conversation, the briefings and the liaison. Settings → People. Grants nothing.

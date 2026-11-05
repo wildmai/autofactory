@@ -102,15 +102,18 @@ message).
 
 ## 5. One person, every channel (continuous)
 
-`people` in the project's settings links a person's identities:
+`people` in the project's settings (Settings → People) links a person's identities:
 
 ```yaml
 people:
-  - { name: Alice, github: alice, linear: alice@example.com, feishu: ou_xxx }
+  - { name: Alice, github: alice, linear: Alice Wong, feishu: ou_xxx }
 ```
 
-The conversation, briefings and the liaison show the person's name, whichever channel they wrote on. Permissions do
-not change: write access on the tracker and `channels.feishu.allowed` still decide who may command the factory.
+`github` is the login and `linear` the display name (what each tracker gives as a comment's author), both matched
+without case; `feishu` is the open_id. A message is recorded under the person's name in the ledger, so the
+conversation, the console and the liaison show one name whichever channel they wrote on, and briefings show an issue
+comment's author as `Alice (@alice)`. Permissions do not change: the login stays the command's actor, and write access
+on the tracker and `channels.feishu.allowed` still decide who may command the factory.
 
 ## 6. Backups (enduring)
 

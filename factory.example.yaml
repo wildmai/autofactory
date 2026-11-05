@@ -99,3 +99,5 @@ channels:
     allowed: []                         # [{ id: ou_…, name: Alice }] may answer, approve, command, request
     intake: true
     forward: attention                  # attention | all
+
+people: []                             # [{ name, github, linear, feishu }]: one name for a person on every channel

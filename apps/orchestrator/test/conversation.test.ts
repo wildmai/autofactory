@@ -1,5 +1,5 @@
 // Docs/decisions/0058: one conversation per work item, whatever channel each message travels on.
-import { events, type Database, channelMessages, newId, outbox, projects, workItems } from '@factory/db';
+import { events, type Database, channelMessages, eq, newId, outbox, projects, workItems } from '@factory/db';
 import { resetTestDb, truncateAll } from '@factory/db/testing';
 import { parseFactoryConfig } from '@factory/registry';
 import type { TrackerClient } from '@factory/trackers';
@@ -156,6 +156,46 @@ describe('messages from people, on any channel', () => {
       ctx,
       expect.objectContaining({ actor: 'Operator (the factory console)', hasWriteAccess: true }),
     );
+  });
+});
+
+describe('one person, every channel (0060)', () => {
+  it('shows a linked person by name, whichever channel they wrote on, without granting anything', async () => {
+    await database.db
+      .update(projects)
+      .set({
+        config: parseFactoryConfig({
+          project: { slug: 'site', name: 'Site', timezone: 'UTC', default_branch: 'main' },
+          bindings: { github: { owner: 'acme', repo: 'site' } },
+          people: [{ name: 'Alice Wong', github: 'Alice', feishu: 'ou_alice' }],
+        }),
+      })
+      .where(eq(projects.id, projectId));
+    const w = await item('needs_info');
+    const { ctx } = context();
+    const { client } = tracker([]);
+    await handleTrackerComment(
+      ctx,
+      w,
+      { id: 'c-1', issue: '42', author: 'alice', authorIsBot: false, body: '/factory approve' },
+      client,
+    );
+    // The login stays the actor, with its own (here: no) write access.
+    expect(applyCommand).toHaveBeenCalledWith(
+      ctx,
+      expect.objectContaining({ actor: 'alice', hasWriteAccess: false }),
+    );
+    const [m] = await database.db.select().from(channelMessages);
+    expect(m).toMatchObject({ authorId: 'alice', authorName: 'Alice Wong' });
+    expect(
+      await peopleComments(database.db, w, [
+        { author: 'alice', authorIsBot: false, body: 'hi', createdAt: '2000-01-01T00:00:00Z' },
+        { author: 'bob', authorIsBot: false, body: 'yo', createdAt: '2000-01-02T00:00:00Z' },
+      ]),
+    ).toEqual([
+      { author: 'Alice Wong (@alice)', body: 'hi', createdAt: '2000-01-01T00:00:00Z' },
+      { author: 'bob', body: 'yo', createdAt: '2000-01-02T00:00:00Z' },
+    ]);
   });
 });
 

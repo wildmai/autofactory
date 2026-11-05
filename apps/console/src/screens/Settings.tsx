@@ -20,6 +20,7 @@ const SECTIONS = [
   ['bindings', 'Project and bindings'],
   ['pm-sync', 'Project management sync'],
   ['feishu', 'Feishu'],
+  ['people', 'People'],
   ['harnesses', 'Harnesses'],
   ['sandbox', 'Sandbox'],
   ['jev', 'Jev judgments'],
@@ -315,6 +316,72 @@ function NumberField({
   );
 }
 
+type Person = { name: string; github?: string; linear?: string; feishu?: string };
+
+/** Docs/decisions/0060: one person, every channel. Names only; who may command is decided elsewhere. */
+function PeopleSection({ c, set }: { c: Config; set: (path: string, value: unknown) => void }) {
+  const people: Person[] = c.people ?? [];
+  const setPeople = (next: Person[]) => set('people', next);
+  const edit = (i: number, key: keyof Person, value: string) =>
+    setPeople(
+      people.map((p, j) => {
+        if (j !== i) return p;
+        const { [key]: _, ...rest } = p;
+        return (value || key === 'name' ? { ...rest, [key]: value } : rest) as Person;
+      }),
+    );
+  const fields: Array<[keyof Person, string, string]> = [
+    ['name', 'Name', 'Alice'],
+    ['github', 'GitHub login', 'alice'],
+    ['linear', 'Linear name', 'Alice Wong'],
+    ['feishu', 'Feishu open id', 'ou_…'],
+  ];
+  return (
+    <section id="people" aria-labelledby="pp-h" className="card" style={{ gap: 14 }}>
+      <h2 id="pp-h">People</h2>
+      <p className="ink-2">
+        Link each person's accounts, so the factory knows Alice on GitHub and Alice in Feishu are one person:
+        the conversation, the agents' briefings and the factory's answers use one name. This grants nothing:
+        write access and the Feishu list above still decide who may act.
+      </p>
+      {people.map((p, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: rows hold only controlled inputs, and names may repeat while typed
+        <div key={i} className="row" style={{ alignItems: 'flex-start' }} data-testid="person">
+          {fields.map(([key, text, hint]) => (
+            <label key={key} className="field" style={{ flex: '1 1 150px' }}>
+              {text}
+              <input
+                className={`input${key === 'feishu' ? ' mono' : ''}`}
+                placeholder={hint}
+                value={p[key] ?? ''}
+                onChange={(e) => edit(i, key, key === 'name' ? e.target.value : e.target.value.trim())}
+              />
+              {key === 'name' && !p.name.trim() && <span className="small tone-fail">A name is needed.</span>}
+              {key === 'feishu' && p.feishu && !OPEN_ID.test(p.feishu) && (
+                <span className="small tone-fail">Starts with ou_, letters and digits only.</span>
+              )}
+            </label>
+          ))}
+          <button
+            type="button"
+            className="btn small"
+            style={{ alignSelf: 'flex-end' }}
+            aria-label={`Remove ${p.name || 'person'}`}
+            onClick={() => setPeople(people.filter((_, j) => j !== i))}
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+      <div className="row">
+        <button type="button" className="btn" onClick={() => setPeople([...people, { name: '' }])}>
+          Add person
+        </button>
+      </div>
+    </section>
+  );
+}
+
 type FeishuPerson = { id: string; name?: string };
 
 /** Docs/decisions/0054: the project's Feishu group, who may act there, and what is forwarded. */
@@ -455,8 +522,8 @@ function FeishuSection({ c, set }: { c: Config; set: (path: string, value: unkno
           id="fs-intake"
           checked={f.intake ?? true}
           onChange={(v) => set('channels.feishu.intake', v)}
-          title="A message to the bot opens an issue"
-          desc="A mention in the group or a direct message from a listed person becomes an issue the factory picks up, answered in that message's thread."
+          title="A message to the bot can open an issue"
+          desc="The factory answers a mention in the group or a direct message from a listed person in that message's thread. When it asks for new work, it becomes an issue the factory picks up. Off, the factory only answers."
         />
         <fieldset style={{ margin: 0, padding: 0, border: 0 }}>
           <legend className="s13 strong" style={{ marginBottom: 8 }}>
@@ -671,6 +738,8 @@ export function Settings() {
           </section>
 
           <FeishuSection c={c} set={set} />
+
+          <PeopleSection c={c} set={set} />
 
           <section id="harnesses" aria-labelledby="h-h" className="card" style={{ gap: 14 }}>
             <div className="spread" style={{ alignItems: 'center' }}>

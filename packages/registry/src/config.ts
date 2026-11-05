@@ -259,7 +259,10 @@ export const FactoryConfigSchema = z.object({
             .string()
             .regex(/^(ou_[A-Za-z0-9]+)?$/)
             .default(''),
-          /** A top-level message to the bot (a mention in the chat, or a direct message) opens an issue. */
+          /**
+           * A top-level message to the bot (a mention in the chat, or a direct message) may open an issue: the liaison
+           * reads it first, and opens one when it asks for work (docs/decisions/0060). Off, it only answers.
+           */
           intake: z.boolean().default(true),
           /** `attention`: what needs a person and how items end; `all`: plans too. */
           forward: z.enum(['attention', 'all']).default('attention'),
@@ -267,6 +270,26 @@ export const FactoryConfigSchema = z.object({
         .prefault({}),
     })
     .prefault({}),
+  /**
+   * Docs/decisions/0060: one person, every channel. Links a person's GitHub login, Linear display name and Feishu
+   * open_id, so the conversation, briefings and the liaison show one name whichever channel they wrote on. It grants
+   * nothing: write access and `channels.feishu.allowed` still decide who may command the factory.
+   */
+  people: z
+    .array(
+      z
+        .object({
+          name: z.string().min(1),
+          github: z.string().optional(),
+          linear: z.string().optional(),
+          feishu: z
+            .string()
+            .regex(/^ou_[A-Za-z0-9]+$/)
+            .optional(),
+        })
+        .strict(),
+    )
+    .default([]),
 });
 
 export type FactoryConfig = z.infer<typeof FactoryConfigSchema>;

@@ -39,6 +39,7 @@ import { applyCommand } from './commands';
 import { type AppContext, issueProvider, loadProject } from './context';
 import type { InteractData } from './interaction';
 import { enqueueOutbox } from './outbox';
+import { personFor } from './people';
 import { ASKING_STATES, queueLearn } from './preferences';
 
 // Outbound --------------------------------------------------------------------------------------------------------
@@ -160,9 +161,18 @@ const nameOf = (a: { id: string; name: string | null }) => a.name ?? a.id;
  * `comment.added` (it answers needs_info, and in an asking state may become a preference, 0048). From a channel other
  * than the tracker, it is mirrored onto the issue so the issue keeps the whole conversation.
  */
-export async function receiveMessage(ctx: AppContext, m: IncomingMessage): Promise<ReceiveResult> {
-  const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, m.workItemId));
+export async function receiveMessage(ctx: AppContext, msg: IncomingMessage): Promise<ReceiveResult> {
+  const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, msg.workItemId));
   if (!item) return 'no_item';
+  const { config } = await loadProject(ctx.db, item.projectId);
+  // Docs/decisions/0060: one name for a person on every channel.
+  const m = {
+    ...msg,
+    author: {
+      id: msg.author.id,
+      name: personFor(config, msg.channel, msg.author.id)?.name ?? msg.author.name,
+    },
+  };
   const recorded = await ctx.db
     .insert(channelMessages)
     .values({
@@ -207,7 +217,6 @@ export async function receiveMessage(ctx: AppContext, m: IncomingMessage): Promi
     data: { channel: m.channel, message: m.messageId, author: who },
   });
 
-  const { config } = await loadProject(ctx.db, item.projectId);
   const commands = config.sync.comment_commands ? parseCommands(m.text) : [];
   if (commands.length) {
     const canCommand = await m.canCommand().catch(() => false);
@@ -268,7 +277,15 @@ export type ProjectMessage = {
  * Docs/decisions/0060: the conversation without a work item. Only people who may command the factory get here (the
  * channel checked); the liaison answers about the project and opens an issue when the message asks for work.
  */
-export async function askFactory(ctx: AppContext, m: ProjectMessage): Promise<'asked' | 'duplicate'> {
+export async function askFactory(ctx: AppContext, msg: ProjectMessage): Promise<'asked' | 'duplicate'> {
+  const { config } = await loadProject(ctx.db, msg.projectId);
+  const m = {
+    ...msg,
+    author: {
+      id: msg.author.id,
+      name: personFor(config, msg.channel, msg.author.id)?.name ?? msg.author.name,
+    },
+  };
   const recorded = await ctx.db
     .insert(channelMessages)
     .values({
@@ -474,9 +491,24 @@ export async function peopleComments(
   workItemId: string,
   issueComments: ReadonlyArray<{ author: string; authorIsBot: boolean; body: string; createdAt: string }>,
 ): Promise<Array<{ author: string; body: string; createdAt: string }>> {
+  const [item] = await db
+    .select({ projectId: workItems.projectId, provider: workItems.provider })
+    .from(workItems)
+    .where(eq(workItems.id, workItemId))
+    .catch(() => []);
+  const config = item
+    ? await loadProject(db, item.projectId)
+        .then((p) => p.config)
+        .catch(() => null)
+    : null;
+  // Docs/decisions/0060: a login linked to a person shows as `Alice (@alice)`.
+  const named = (login: string) => {
+    const p = config && item ? personFor(config, item.provider, login) : null;
+    return p ? `${p.name} (@${login})` : login;
+  };
   const tracker = issueComments
     .filter((c) => !c.authorIsBot)
-    .map((c) => ({ author: c.author, body: c.body, createdAt: c.createdAt }));
+    .map((c) => ({ author: named(c.author), body: c.body, createdAt: c.createdAt }));
   const elsewhere = await db
     .select()
     .from(channelMessages)

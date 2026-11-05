@@ -174,7 +174,7 @@ test('changes a Jev threshold and saves the settings', async () => {
   await expect(page.getByTestId('binding-github')).toContainText('Verified');
 });
 
-test('sets up the Feishu channel and the learning, watching and autonomy policies', async () => {
+test('sets up the Feishu channel, people, and the learning, watching and autonomy policies', async () => {
   await nav('Settings');
   // The fake stack has no FACTORY_FEISHU_CLI, so Settings says the bot is missing.
   await expect(page.getByTestId('feishu-bot')).toHaveText('No bot on this factory');
@@ -184,15 +184,25 @@ test('sets up the Feishu channel and the learning, watching and autonomy policie
   await page.getByTestId('feishu-chat').fill('oc_bad-id');
   await expect(page.getByText('Starts with oc_, letters and digits only.')).toBeVisible();
   await page.getByTestId('feishu-chat').fill('oc_a1b2c3');
-  await page.getByRole('button', { name: 'Add person' }).click();
+  await page.locator('#feishu').getByRole('button', { name: 'Add person' }).click();
   const person = page.getByTestId('feishu-person');
   await person.getByLabel('Open id').fill('ou_alice1');
   await person.getByLabel('Name').fill('Alice');
   await page.getByLabel('That, and every plan').check();
-  await page.getByLabel('A message to the bot opens an issue').uncheck();
+  await page.getByLabel('A message to the bot can open an issue').uncheck();
+
+  // Docs/decisions/0060: one person, every channel.
+  await page.locator('#people').getByRole('button', { name: 'Add person' }).click();
+  const linked = page.getByTestId('person');
+  await expect(linked.getByText('A name is needed.')).toBeVisible();
+  await linked.getByPlaceholder('Alice', { exact: true }).fill('Alice Wong');
+  await linked.getByLabel('GitHub login').fill('alice');
+  await linked.getByLabel('Feishu open id').fill('ou_alice1');
 
   await page.getByLabel('Remember what people decide for later work').uncheck();
   await page.getByLabel('Watch the default branch').check();
+  await page.getByLabel('Propose follow-ups').check();
+  await page.getByLabel('Remind after (hours, 0 = never)').fill('48');
   await page.getByTestId('autonomy-docs').check();
   await page.getByTestId('autonomy-bug').check();
   await page.getByLabel('Largest size').selectOption('M');
@@ -205,7 +215,10 @@ test('sets up the Feishu channel and the learning, watching and autonomy policie
   type Saved = {
     config: {
       channels: { feishu: Record<string, unknown> };
+      people: Array<Record<string, string>>;
       policies: {
+        propose_follow_ups: boolean;
+        reminders: { after_hours: number; max: number };
         learn_preferences: boolean;
         watch_default_branch: boolean;
         autonomy: { kinds: string[]; max_size: string; earn_after: number };
@@ -222,6 +235,9 @@ test('sets up the Feishu channel and the learning, watching and autonomy policie
     intake: false,
     forward: 'all',
   });
+  expect(config.people).toEqual([{ name: 'Alice Wong', github: 'alice', feishu: 'ou_alice1' }]);
+  expect(config.policies.propose_follow_ups).toBe(true);
+  expect(config.policies.reminders).toMatchObject({ after_hours: 48, max: 2 });
   expect(config.policies.learn_preferences).toBe(false);
   expect(config.policies.watch_default_branch).toBe(true);
   // In the order of the list, whatever order they were ticked in.

@@ -737,3 +737,10 @@ Ask the factory, linked identities and backups.
 - Backups: `factory backup` and `factory restore <file>`, a logical snapshot of every table (the embedded Postgres has
   no pg_dump), and a nightly backup at 03:30 while `factory start` runs the embedded database. The newest 7 stay in
   `<home>/backups`. Checked live: backup from a running scratch factory, restore with it stopped.
+
+## Pull the item's branch first (0061)
+
+- The factory pulls `factory/<key>` before it starts or merges a task, refreshes a pull request or pushes, so commits
+  people push to the branch are kept and reach the agents. The push's lease names the remote commit it pulled.
+- A conflicting push in the last moments before the factory's push escalates the item: the factory's work goes to
+  `factory/<key>-unmerged` for a person to merge, then `/factory approve` publishes it.

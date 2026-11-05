@@ -13,6 +13,7 @@ import {
 } from '@factory/db';
 import { marker, renderPrBody } from '@factory/trackers';
 import type { Provider } from '@factory/trackers';
+import { IntegrationDiverged } from '@factory/workspace';
 import { earnedAutonomy } from '../autonomy';
 import type { AppContext } from '../context';
 import { loadProject } from '../context';
@@ -23,7 +24,8 @@ type WorkItemRow = typeof workItems.$inferSelect;
 
 /**
  * Pushes the integration branch and upserts its PR. With no GitHub binding the pushed branch is the deliverable
- * (docs/decisions/0007). Returns what markReady needs.
+ * (docs/decisions/0007). Returns what markReady needs, or null when people's commits on the branch conflict with
+ * the factory's (docs/decisions/0061): nothing is pushed and the item is escalated for a person.
  */
 export async function publishPr(
   ctx: AppContext,
@@ -32,7 +34,24 @@ export async function publishPr(
 ) {
   const { project, config } = await loadProject(ctx.db, item.projectId);
   const ws = await ctx.workspace(project);
-  const branch = await ws.pushIntegration(item.externalKey);
+  let branch: string;
+  try {
+    branch = await ws.pushIntegration(item.externalKey);
+  } catch (err) {
+    if (!(err instanceof IntegrationDiverged)) throw err;
+    await ctx.engine.workItem(item.id, {
+      type: 'stalled',
+      reason: `Someone pushed commits to \`${err.branch}\` that conflict with the factory's work in ${err.conflicts
+        .map((f) => `\`${f}\``)
+        .join(
+          ', ',
+        )}, so the factory did not push over them. Its work is on \`${err.unmerged}\`: merge that into \`${
+        err.branch
+      }\`, resolve, push, then \`/factory approve\` to publish it.`,
+    });
+    ctx.notify();
+    return null;
+  }
   const provider = item.provider as Provider;
   const [plan] = await ctx.db
     .select()
@@ -114,10 +133,9 @@ export async function markReady(
   item: WorkItemRow,
   uncertain: Array<{ id: string; text: string }> = [],
 ): Promise<void> {
-  const { project, config, plan, host, head, title } = await publishPr(ctx, item, {
-    draft: false,
-    uncertain,
-  });
+  const published = await publishPr(ctx, item, { draft: false, uncertain });
+  if (!published) return;
+  const { project, config, plan, host, head, title } = published;
   const needsPerson = (plan?.body as { needs_human_approval?: boolean } | undefined)?.needs_human_approval;
   const mayMerge = host && !needsPerson && uncertain.length === 0;
   // Docs/decisions/0050: without the project-wide auto_merge, a kind of work merges once it earned it.

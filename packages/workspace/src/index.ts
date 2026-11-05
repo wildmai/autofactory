@@ -68,6 +68,29 @@ export async function diffStat(cwd: string, base: string, head = 'HEAD'): Promis
 export type MergeResult = { ok: true; commit: string } | { ok: false; conflicts: string[] };
 
 /**
+ * Docs/decisions/0061: people pushed commits to the item's branch that conflict with the factory's own. The factory
+ * pushes nothing over them; a person decides.
+ */
+export class IntegrationDiverged extends Error {
+  constructor(
+    readonly branch: string,
+    readonly conflicts: string[],
+    /** Where the factory's own work went instead, for a person to merge: `<branch>-unmerged`. */
+    readonly unmerged: string,
+  ) {
+    super(`${branch} on the remote has commits that conflict with the factory's: ${conflicts.join(', ')}`);
+  }
+}
+
+/** The branch the factory's work goes to when it conflicts with what people pushed (docs/decisions/0061). */
+export const unmergedBranch = (externalKey: string): string => `${integrationBranch(externalKey)}-unmerged`;
+
+/** What `pullIntegration` did with the remote branch. */
+export type PullResult =
+  | { ok: true; pulled: 'none' | 'fast-forward' | 'merge'; remote: string | null }
+  | { ok: false; conflicts: string[]; remote: string };
+
+/**
  * A project's checkouts (docs/decisions/0057): <home>/projects/<slug>/workspace. A project cloned before 0057 keeps
  * <home>/workspaces/<slug>: git worktrees record absolute paths, so moving the folder would break them.
  */
@@ -107,6 +130,20 @@ export class WorkspaceManager {
    */
   private repoLock: Promise<unknown> = Promise.resolve();
   private cloning: Promise<void> | null = null;
+  /** Work on one item's integration branch (pull, merge, push) runs one step at a time (docs/decisions/0061). */
+  private readonly itemLocks = new Map<string, Promise<unknown>>();
+
+  private serial<T>(externalKey: string, fn: () => Promise<T>): Promise<T> {
+    const key = slugKey(externalKey);
+    const prev = this.itemLocks.get(key) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    const settled = next.catch(() => undefined);
+    this.itemLocks.set(key, settled);
+    void settled.then(() => {
+      if (this.itemLocks.get(key) === settled) this.itemLocks.delete(key);
+    });
+    return next;
+  }
 
   private g(cwd: string, args: string[], allowFail = false): Promise<GitResult> {
     const run = () => git(cwd, args, { env: this.gitEnv(), allowFail });
@@ -188,6 +225,9 @@ export class WorkspaceManager {
     opts: { fresh?: boolean } = {},
   ): Promise<{ path: string; branch: string }> {
     const integration = await this.ensureIntegrationBranch(externalKey);
+    // Docs/decisions/0061: a task starts from what people pushed to the branch too. A conflict between the two is
+    // left for the push, which refuses to overwrite it.
+    await this.serial(externalKey, () => this.adoptRemote(externalKey));
     const branch = taskBranch(externalKey, taskKey);
     const path = this.worktreePath(externalKey, taskKey);
     if (existsSync(path) && !opts.fresh) return { path, branch };
@@ -227,7 +267,15 @@ export class WorkspaceManager {
    * aborted and reported with the conflicting files, which become rework feedback.
    */
   async mergeTask(externalKey: string, taskKey: string, message: string): Promise<MergeResult> {
-    const integration = await this.ensureIntegrationBranch(externalKey);
+    await this.ensureIntegrationBranch(externalKey);
+    return this.serial(externalKey, async () => {
+      await this.adoptRemote(externalKey);
+      return this.mergeTaskNow(externalKey, taskKey, message);
+    });
+  }
+
+  private async mergeTaskNow(externalKey: string, taskKey: string, message: string): Promise<MergeResult> {
+    const integration = integrationBranch(externalKey);
     const branch = taskBranch(externalKey, taskKey);
     const mergeDir = join(this.root, 'merge', slugKey(externalKey));
     if (!existsSync(mergeDir)) {
@@ -337,11 +385,20 @@ export class WorkspaceManager {
    * `resetIntegration` when a check fails afterwards. A conflict is aborted and reported, and nothing moves.
    */
   async mergeDefault(externalKey: string): Promise<MergeResult & { before: string; base: string }> {
-    await this.ensureRepo();
+    await this.ensureIntegrationBranch(externalKey);
+    return this.serial(externalKey, () => this.mergeDefaultNow(externalKey));
+  }
+
+  private async mergeDefaultNow(
+    externalKey: string,
+  ): Promise<MergeResult & { before: string; base: string }> {
+    // Docs/decisions/0061: what people pushed comes first; a conflict there is reported like one with the default branch.
+    const pulled = await this.adoptRemote(externalKey);
     const dir = await this.integrationCheckout(externalKey);
     const before = (await this.g(dir, ['rev-parse', 'HEAD'])).stdout;
     const remote = `origin/${this.opts.defaultBranch}`;
     const base = (await this.g(this.repoDir, ['rev-parse', remote])).stdout;
+    if (!pulled.ok) return { ok: false, conflicts: pulled.conflicts, before, base };
     const r = await this.g(
       dir,
       [
@@ -365,15 +422,81 @@ export class WorkspaceManager {
 
   /** Moves the integration branch back to `commit` (a refresh whose checks failed is not kept). */
   async resetIntegration(externalKey: string, commit: string): Promise<void> {
-    const dir = await this.integrationCheckout(externalKey);
-    await this.g(dir, ['reset', '--quiet', '--hard', commit]);
+    await this.serial(externalKey, async () => {
+      const dir = await this.integrationCheckout(externalKey);
+      await this.g(dir, ['reset', '--quiet', '--hard', commit]);
+    });
   }
 
-  /** The only push in the factory: the integration branch, to origin. */
+  /**
+   * Docs/decisions/0061: takes in what people pushed to the item's branch on the remote (fetched by
+   * ensureIntegrationBranch): a fast-forward when the factory has nothing newer, a merge when both moved. A conflict is
+   * aborted and reported; the local branch stays as it was.
+   */
+  async pullIntegration(externalKey: string): Promise<PullResult> {
+    await this.ensureIntegrationBranch(externalKey);
+    return this.serial(externalKey, () => this.adoptRemote(externalKey));
+  }
+
+  private async adoptRemote(externalKey: string): Promise<PullResult> {
+    const branch = integrationBranch(externalKey);
+    const known = await this.g(
+      this.repoDir,
+      ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`],
+      true,
+    );
+    if (known.exitCode !== 0) return { ok: true, pulled: 'none', remote: null };
+    const theirs = known.stdout;
+    const ours = (await this.g(this.repoDir, ['rev-parse', `refs/heads/${branch}`])).stdout;
+    const ancestor = async (a: string, b: string) =>
+      (await this.g(this.repoDir, ['merge-base', '--is-ancestor', a, b], true)).exitCode === 0;
+    if (theirs === ours || (await ancestor(theirs, ours)))
+      return { ok: true, pulled: 'none', remote: theirs };
+    const mergeDir = join(this.root, 'merge', slugKey(externalKey));
+    if (await ancestor(ours, theirs)) {
+      // The branch is checked out in the merge worktree when it exists; elsewhere it is only a ref.
+      if (existsSync(mergeDir)) await this.g(mergeDir, ['merge', '--quiet', '--ff-only', theirs]);
+      else await this.g(this.repoDir, ['branch', '--force', branch, theirs]);
+      return { ok: true, pulled: 'fast-forward', remote: theirs };
+    }
+    const dir = await this.integrationCheckout(externalKey);
+    const r = await this.g(
+      dir,
+      ['merge', '--no-ff', '--no-edit', '-m', `factory: take the commits pushed to ${branch}`, theirs],
+      true,
+    );
+    if (r.exitCode === 0) return { ok: true, pulled: 'merge', remote: theirs };
+    const conflicts = (await this.g(dir, ['diff', '--name-only', '--diff-filter=U'], true)).stdout
+      .split('\n')
+      .filter(Boolean);
+    await this.g(dir, ['merge', '--abort'], true);
+    return { ok: false, conflicts: conflicts.length ? conflicts : [r.stderr || r.stdout], remote: theirs };
+  }
+
+  /**
+   * The only push in the factory: the integration branch, to origin. Docs/decisions/0061: it pulls first, so what people
+   * pushed to the branch is kept, and the lease names the remote commit it saw, so a push that lands in between is
+   * never overwritten (git refuses, and the next attempt pulls it). Throws IntegrationDiverged on a conflict.
+   */
   async pushIntegration(externalKey: string): Promise<string> {
     const branch = await this.ensureIntegrationBranch(externalKey);
-    await this.g(this.repoDir, ['push', '--quiet', '--force-with-lease', 'origin', `${branch}:${branch}`]);
-    return branch;
+    return this.serial(externalKey, async () => {
+      const pulled = await this.adoptRemote(externalKey);
+      if (!pulled.ok) {
+        // The factory's work is pushed beside the branch, so a person can merge it there and nothing is lost.
+        const side = unmergedBranch(externalKey);
+        await this.g(this.repoDir, ['push', '--quiet', '--force', 'origin', `${branch}:refs/heads/${side}`]);
+        throw new IntegrationDiverged(branch, pulled.conflicts, side);
+      }
+      await this.g(this.repoDir, [
+        'push',
+        '--quiet',
+        `--force-with-lease=refs/heads/${branch}:${pulled.remote ?? ''}`,
+        'origin',
+        `${branch}:${branch}`,
+      ]);
+      return branch;
+    });
   }
 
   /** Removes every worktree of a work item (cleanup job, section 15). */

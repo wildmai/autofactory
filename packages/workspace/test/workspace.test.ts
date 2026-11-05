@@ -3,7 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { WorkspaceManager, integrationBranch, slugKey, taskBranch, workspaceRoot } from '../src/index';
+import {
+  IntegrationDiverged,
+  WorkspaceManager,
+  integrationBranch,
+  slugKey,
+  taskBranch,
+  workspaceRoot,
+} from '../src/index';
 import { bareRemote } from '../src/testing';
 
 const manager = () =>
@@ -113,6 +120,79 @@ describe('WorkspaceManager', () => {
     expect(conflict).toMatchObject({ ok: false, conflicts: ['README.md'], before: head });
     expect(await ws.head(integrationBranch('GH #9'))).toBe(head);
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir }).toString()).toBe('');
+  });
+
+  it('pulls what people pushed to the item branch before it works, and never pushes over it (0061)', async () => {
+    const remote = bareRemote();
+    const ws = new WorkspaceManager({
+      factoryHome: mkdtempSync(join(tmpdir(), 'fh-')),
+      projectSlug: 'demo',
+      remoteUrl: remote,
+      defaultBranch: 'main',
+    });
+    const branch = integrationBranch('GH #5');
+    const a = await ws.ensureTaskWorktree('GH #5', 'a');
+    writeFileSync(join(a.path, 'a.txt'), 'a\n');
+    await ws.commitAll(a.path, 'a');
+    await ws.mergeTask('GH #5', 'a', 'factory: merge a for GH #5');
+    await ws.pushIntegration('GH #5');
+
+    // A person pushes to the factory's branch.
+    const person = mkdtempSync(join(tmpdir(), 'person-'));
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: person, stdio: 'pipe' }).toString().trim();
+    execFileSync('git', ['clone', '-q', '-b', branch, remote, person]);
+    git('config', 'user.email', 'p@p');
+    git('config', 'user.name', 'p');
+    const push = (file: string, text: string) => {
+      git('pull', '-q', '--no-rebase', 'origin', branch);
+      writeFileSync(join(person, file), text);
+      git('add', '.');
+      git('commit', '-qm', `person: ${file}`);
+      git('push', '-q', 'origin', branch);
+    };
+    const remoteFile = (file: string) =>
+      execFileSync('git', ['--git-dir', remote, 'show', `${branch}:${file}`]).toString();
+    push('person.txt', 'from a person\n');
+
+    // The next task starts with it (a fast-forward), and the factory's next push keeps it.
+    const b = await ws.ensureTaskWorktree('GH #5', 'b');
+    expect(readFileSync(join(b.path, 'person.txt'), 'utf8')).toBe('from a person\n');
+    writeFileSync(join(b.path, 'b.txt'), 'b\n');
+    await ws.commitAll(b.path, 'b');
+    await ws.mergeTask('GH #5', 'b', 'factory: merge b for GH #5');
+    // Both moved on: the factory merges the person's new commit in before it pushes.
+    push('person2.txt', 'again\n');
+    expect(await ws.pullIntegration('GH #5')).toMatchObject({ ok: true, pulled: 'merge' });
+    await ws.pushIntegration('GH #5');
+    expect(remoteFile('person2.txt')).toBe('again\n');
+    expect(remoteFile('b.txt')).toBe('b\n');
+
+    // A person's change that conflicts with the factory's: nothing is pushed over it.
+    const c = await ws.ensureTaskWorktree('GH #5', 'c');
+    writeFileSync(join(c.path, 'a.txt'), 'factory says\n');
+    await ws.commitAll(c.path, 'c');
+    await ws.mergeTask('GH #5', 'c', 'factory: merge c for GH #5');
+    push('a.txt', 'person says\n');
+    const err = await ws.pushIntegration('GH #5').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(IntegrationDiverged);
+    expect((err as IntegrationDiverged).conflicts).toEqual(['a.txt']);
+    expect(remoteFile('a.txt')).toBe('person says\n');
+    const dir = await ws.integrationCheckout('GH #5');
+    expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir }).toString()).toBe('');
+
+    expect((err as IntegrationDiverged).unmerged).toBe(`${branch}-unmerged`);
+
+    // The factory's work waits beside the branch; the person merges it, resolves, pushes; the factory then pushes on top.
+    git('fetch', '-q', 'origin', `${branch}-unmerged`);
+    git('merge', '-q', 'FETCH_HEAD', '-X', 'theirs', '-m', 'take the factory work');
+    writeFileSync(join(person, 'a.txt'), 'agreed\n');
+    git('commit', '-qam', 'resolve a.txt');
+    git('push', '-q', 'origin', branch);
+    expect(await ws.pullIntegration('GH #5')).toMatchObject({ ok: true, pulled: 'fast-forward' });
+    await ws.pushIntegration('GH #5');
+    expect(remoteFile('a.txt')).toBe('agreed\n');
+    expect(remoteFile('b.txt')).toBe('b\n');
   });
 
   it('moves the clone checkout to the remote default branch on every ensureRepo', async () => {

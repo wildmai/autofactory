@@ -44,7 +44,7 @@ export async function integrateJob(ctx: AppContext, data: { workItemId: string }
     },
   });
 
-  await publishPr(ctx, item, { draft: true });
+  if (!(await publishPr(ctx, item, { draft: true }))) return;
   const on = checkerOn(item, project);
   // Docs/decisions/0029: a failed check is placed on the task merge that broke it, then rules C2–C4 decide.
   if (failed.length && on && (await placeFailedChecks(ctx, item, ws, checkout, failed))) return;

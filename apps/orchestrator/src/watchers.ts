@@ -130,7 +130,8 @@ export async function prRefreshJob(ctx: AppContext, d: PrRefreshData): Promise<R
   if (!item || item.state !== 'awaiting_approval') return 'skipped';
   const { project, config } = await loadProject(ctx.db, item.projectId);
   const ws = await ctx.workspace(project);
-  await ws.ensureRepo();
+  // Docs/decisions/0061: what people pushed to the branch is part of the head being refreshed.
+  await ws.pullIntegration(item.externalKey);
   const defaultBranch = config.project.default_branch;
   const head = await ws.head(integrationBranch(item.externalKey));
   const base = await ws.head(`origin/${defaultBranch}`);

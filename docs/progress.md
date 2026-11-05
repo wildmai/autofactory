@@ -677,6 +677,12 @@ Decision 0057: one instance serves every project, each in `<home>/projects/<slug
 `project.env`, checkouts and runs, and `factory init --repo` adds one. Agent prompts no longer carry decision numbers
 or rule ids.
 
+## autofactory 0.4.0
+
+Decisions 0058–0060: issues and answers from the console, the two-layer interaction (the liaison answers on every
+channel), the watchdog, a lane per project, a quiet tracker, the pull request watcher, reminders, follow-up proposals,
+Ask the factory, linked identities and backups.
+
 ## Issues and answers from the console (0058)
 
 - The conversation is apart from its channels: `conversation.ts` raises `issue.requested`, `message.received` and

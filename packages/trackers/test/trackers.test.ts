@@ -325,6 +325,58 @@ describe('GithubClient with a scripted gh', () => {
     ]);
   });
 
+  it('reads the head commit, its CI and whether the pull request can merge (0060)', async () => {
+    const view = (over: Record<string, unknown>) =>
+      JSON.stringify({ state: 'OPEN', mergedBy: null, reviews: [], headRefOid: 'abc', ...over });
+    const read = async (over: Record<string, unknown>) => {
+      const { gh } = scripted({ 'pr view 5': view(over) });
+      return new GithubClient({ ref: { owner: 'o', repo: 'r' }, gh }).getPullRequest('5');
+    };
+    const run = (name: string, status: string, conclusion: string) => ({
+      __typename: 'CheckRun',
+      name,
+      status,
+      conclusion,
+      detailsUrl: `https://ci/${name}`,
+    });
+    const failing = await read({
+      mergeable: 'MERGEABLE',
+      mergeStateStatus: 'BLOCKED',
+      statusCheckRollup: [
+        run('lint', 'COMPLETED', 'SUCCESS'),
+        run('test', 'COMPLETED', 'FAILURE'),
+        { __typename: 'StatusContext', context: 'deploy', state: 'ERROR', targetUrl: null },
+      ],
+    });
+    expect(failing).toMatchObject({
+      headSha: 'abc',
+      mergeable: 'mergeable',
+      checks: {
+        state: 'failing',
+        failing: [
+          { name: 'test', url: 'https://ci/test' },
+          { name: 'deploy', url: null },
+        ],
+      },
+    });
+    const pending = await read({
+      mergeable: 'MERGEABLE',
+      mergeStateStatus: 'BEHIND',
+      statusCheckRollup: [run('lint', 'COMPLETED', 'SUCCESS'), run('test', 'IN_PROGRESS', '')],
+    });
+    expect(pending).toMatchObject({ mergeable: 'behind', checks: { state: 'pending', failing: [] } });
+    expect(
+      await read({ mergeable: 'CONFLICTING', statusCheckRollup: [run('t', 'COMPLETED', 'SUCCESS')] }),
+    ).toMatchObject({
+      mergeable: 'conflicting',
+      checks: { state: 'passing' },
+    });
+    expect(await read({ mergeable: 'UNKNOWN' })).toMatchObject({
+      mergeable: 'unknown',
+      checks: { state: 'none' },
+    });
+  });
+
   it('checks command permission through the collaborators API', async () => {
     const { gh } = scripted({
       'collaborators/ava/permission': 'write\n',

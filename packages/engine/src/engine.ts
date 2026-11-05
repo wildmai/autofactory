@@ -120,7 +120,7 @@ export class Engine {
         event.type === 'triage.routed'
           ? await tx.db.execute<{ n: number }>(sql`
               select count(*)::int as n from events where work_item_id = ${id} and type = 'work_item.state'
-                and data->>'from' = 'needs_info' and data->>'event' = 'comment.added'`)
+                and data->>'from' = 'needs_info' and data->>'event' in ('comment.added', 'wait.expired')`)
           : null;
       const approval =
         event.type === 'command.approve' && from === 'escalated' ? await approvalState(tx, id) : undefined;

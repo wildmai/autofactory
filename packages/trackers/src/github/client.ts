@@ -338,6 +338,10 @@ export class GithubClient implements TrackerClient {
     const pr = await this.ghJson<{
       state: string;
       mergedBy: { login: string } | null;
+      headRefOid?: string;
+      mergeable?: string;
+      mergeStateStatus?: string;
+      statusCheckRollup?: RollupEntry[];
       reviews: Array<{
         id: string;
         author: { login: string } | null;
@@ -345,7 +349,15 @@ export class GithubClient implements TrackerClient {
         body: string;
         submittedAt: string;
       }>;
-    }>(['pr', 'view', number, '-R', this.repo, '--json', 'state,mergedBy,reviews']);
+    }>([
+      'pr',
+      'view',
+      number,
+      '-R',
+      this.repo,
+      '--json',
+      'state,mergedBy,reviews,headRefOid,mergeable,mergeStateStatus,statusCheckRollup',
+    ]);
     const state = pr.state.toLowerCase();
     const reviews = pr.reviews ?? [];
     // Line comments only matter on a review that requests changes (docs/decisions/0051): fetched only then.
@@ -370,6 +382,16 @@ export class GithubClient implements TrackerClient {
     return {
       state: state === 'merged' ? 'merged' : state === 'closed' ? 'closed' : 'open',
       mergedBy: pr.mergedBy?.login ?? null,
+      headSha: pr.headRefOid ?? null,
+      checks: rollup(pr.statusCheckRollup ?? []),
+      mergeable:
+        pr.mergeable === 'CONFLICTING' || pr.mergeStateStatus === 'DIRTY'
+          ? 'conflicting'
+          : pr.mergeStateStatus === 'BEHIND'
+            ? 'behind'
+            : pr.mergeable === 'MERGEABLE'
+              ? 'mergeable'
+              : 'unknown',
       reviews: reviews.map((r) => ({
         id: r.id,
         author: r.author?.login ?? 'unknown',
@@ -576,3 +598,32 @@ export class GithubClient implements TrackerClient {
 }
 
 export { isFactoryLabel };
+
+/** One entry of `gh pr view --json statusCheckRollup`: a check run (Actions) or a commit status. */
+type RollupEntry = {
+  __typename?: string;
+  name?: string;
+  context?: string;
+  status?: string;
+  conclusion?: string | null;
+  state?: string;
+  detailsUrl?: string;
+  targetUrl?: string;
+};
+
+const FAILED = new Set(['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR']);
+
+/** Docs/decisions/0060: the CI on the head commit, as one state and the checks that failed. */
+export function rollup(entries: RollupEntry[]): NonNullable<PullRequestState['checks']> {
+  if (!entries.length) return { state: 'none', failing: [] };
+  const failing = entries
+    .filter((e) => FAILED.has(String(e.conclusion ?? e.state ?? '').toUpperCase()))
+    .map((e) => ({ name: e.name ?? e.context ?? 'check', url: e.detailsUrl ?? e.targetUrl ?? null }));
+  if (failing.length) return { state: 'failing', failing };
+  const pending = entries.some((e) =>
+    e.__typename === 'StatusContext' || e.state !== undefined
+      ? ['PENDING', 'EXPECTED'].includes(String(e.state).toUpperCase())
+      : String(e.status ?? '').toUpperCase() !== 'COMPLETED',
+  );
+  return { state: pending ? 'pending' : 'passing', failing: [] };
+}

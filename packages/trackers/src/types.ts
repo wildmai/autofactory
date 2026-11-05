@@ -99,6 +99,15 @@ export interface TrackerClient {
 export type PullRequestState = {
   state: 'open' | 'merged' | 'closed';
   mergedBy: string | null;
+  /** Docs/decisions/0060: the head commit, and what GitHub says about it. Absent when the tracker cannot tell. */
+  headSha?: string | null;
+  /** The CI rollup on the head commit: failing names each failed check, with its link when there is one. */
+  checks?: {
+    state: 'passing' | 'failing' | 'pending' | 'none';
+    failing: Array<{ name: string; url: string | null }>;
+  };
+  /** `behind`: mergeable, but the default branch moved on (a repository that requires up-to-date branches waits). */
+  mergeable?: 'mergeable' | 'conflicting' | 'behind' | 'unknown';
   /** Submitted reviews, oldest first (docs/decisions/0051 reads the ones that request changes). */
   reviews: Array<{
     id: string;

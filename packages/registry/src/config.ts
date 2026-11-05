@@ -171,6 +171,24 @@ export const FactoryConfigSchema = z.object({
       watch_default_branch: z.boolean().default(false),
       /** Docs/decisions/0048: replies and replan notes from people with write access become project preferences. */
       learn_preferences: z.boolean().default(true),
+      /**
+       * Docs/decisions/0060: the factory's open pull request is watched: failing CI replans it, and a branch behind or
+       * conflicting with the default branch is brought up to date.
+       */
+      watch_pull_requests: z.boolean().default(true),
+      /**
+       * Docs/decisions/0060: an item waiting on a person is reminded after `after_hours` in that state, at most `max`
+       * times (0 hours turns reminders off); a `needs_info` item then goes ahead with stated assumptions.
+       */
+      reminders: z
+        .object({
+          after_hours: z.number().min(0).default(24),
+          max: z.number().int().min(0).default(2),
+          proceed_without_answer: z.boolean().default(true),
+        })
+        .prefault({}),
+      /** Docs/decisions/0060: follow-ups that workers report become one proposed issue per item, without the trigger label. */
+      propose_follow_ups: z.boolean().default(false),
     })
     .prefault({}),
   budgets: z

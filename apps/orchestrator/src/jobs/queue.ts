@@ -23,6 +23,7 @@ export const QUEUES = [
   'learn',
   'channel',
   'interact',
+  'pr-refresh',
 ] as const;
 export type QueueName = (typeof QUEUES)[number];
 
@@ -52,6 +53,7 @@ export interface JobQueue {
 
 /** Long-running queues are not retried by pg-boss: the engine decides retries (Act rules R2/R3). */
 const NO_RETRY: ReadonlySet<QueueName> = new Set([
+  'pr-refresh',
   'harness',
   'supervisor',
   'analyst',

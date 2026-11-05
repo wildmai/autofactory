@@ -40,6 +40,11 @@ import { ASKING_STATES, queueLearn } from './preferences';
 
 /** Comment templates that ask or tell a person (`${item}:comment:<template>:…`), and other person-facing kinds. */
 const ATTENTION = new Set([
+  // Docs/decisions/0060: the watchers' messages.
+  'reminder',
+  'proceeding',
+  'ci',
+  'stale',
   'questions',
   'clarify',
   'ask_type',

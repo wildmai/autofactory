@@ -92,6 +92,8 @@ describe('work item transitions (section 6.1)', () => {
       ['judge', 'status.sync'],
     ],
     ['needs_info + bot comment', w('needs_info'), { type: 'comment.added', authorIsBot: true }, null],
+    ['needs_info + wait expired (0060)', w('needs_info'), { type: 'wait.expired' }, 'triaging'],
+    ['awaiting approval + wait expired', w('awaiting_approval'), { type: 'wait.expired' }, null],
     [
       'awaiting_human + type (writer)',
       w('awaiting_human'),

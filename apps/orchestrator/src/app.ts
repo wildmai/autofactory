@@ -72,6 +72,7 @@ import { createJevJudgments, jevClientFor } from './strategies/jev';
 import { roleTestJob } from './strategies/role-test';
 import { createAgentSupervisor } from './strategies/supervisor';
 import { Watchdog, databaseProbe } from './watchdog';
+import { type PrRefreshData, prRefreshJob, proposeFollowUps, remindWaiting } from './watchers';
 
 export type Mode = 'all' | 'api' | 'worker';
 
@@ -95,6 +96,7 @@ export type AppOverrides = {
     tickMs?: number;
     reconcileMs?: number;
     schedulesMs?: number;
+    watchMs?: number;
   };
   version?: string;
   /**
@@ -288,15 +290,17 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
         }
       };
     // Docs/decisions/0060: these queues run jobs of several projects at once, each project in its own lane.
+    // A job of another queue may share a lane (`pr-refresh` holds the item's merge worktree, as `integrate` does).
     const laned =
       <T extends { workItemId?: string; taskId?: string }>(
-        name: keyof typeof LANED,
-        fn: (data: T) => Promise<void>,
+        lane: keyof typeof LANED,
+        fn: (data: T) => Promise<unknown>,
+        name: string = lane,
       ) =>
       (data: T) =>
         wrap(name, async (d: T) => {
           const project = await projectOfJob(database.db, d);
-          return project ? lanes.run(`${name}:${project}`, LANED[name].perProject, () => fn(d)) : fn(d);
+          await (project ? lanes.run(`${lane}:${project}`, LANED[lane].perProject, () => fn(d)) : fn(d));
         })(data);
     const claudeSlots = 4;
     await queue.work(
@@ -392,6 +396,12 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       { concurrency: 4 },
       wrap('interact', (d: InteractData) => interactJob(ctx, d)),
     );
+    // Docs/decisions/0060: a pull request behind or conflicting with the default branch is brought up to date.
+    await queue.work(
+      'pr-refresh',
+      { concurrency: 2 },
+      laned('integrate', (d: PrRefreshData) => prRefreshJob(ctx, d), 'pr-refresh'),
+    );
     await queue.work(
       'kill',
       { concurrency: 1 },
@@ -460,6 +470,11 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     every(o.loops?.tickMs ?? 5_000, () => queue.send('tick', {}, { singletonKey: 'tick' }));
     every(o.loops?.schedulesMs ?? 30_000, async () => {
       if ((await schedulesJob(ctx)) > 0) ctx.notify();
+    });
+    // Docs/decisions/0060: people who do not answer, and follow-ups to propose.
+    every(o.loops?.watchMs ?? 60_000, async () => {
+      await remindWaiting(ctx);
+      if ((await proposeFollowUps(ctx)) > 0) ctx.notify();
     });
     every(o.loops?.reconcileMs ?? env.FACTORY_POLL_SECONDS * 1000, async () => {
       const verified = await database.db

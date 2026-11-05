@@ -28,6 +28,10 @@ export type FakePr = {
   mergedBy?: string;
   closed?: boolean;
   reviews?: PullRequestState['reviews'];
+  /** Tests: what GitHub says about the head commit (docs/decisions/0060). */
+  headSha?: string;
+  checks?: PullRequestState['checks'];
+  mergeable?: PullRequestState['mergeable'];
 };
 
 /**
@@ -186,6 +190,9 @@ export class FakeTracker implements TrackerClient {
       state: pr.merged ? 'merged' : pr.closed ? 'closed' : 'open',
       mergedBy: pr.merged ? (pr.mergedBy ?? this.botLogin) : null,
       reviews: pr.reviews ?? [],
+      headSha: pr.headSha ?? null,
+      checks: pr.checks ?? { state: 'none', failing: [] },
+      mergeable: pr.mergeable ?? 'mergeable',
     };
   }
 

@@ -331,6 +331,44 @@ export class WorkspaceManager {
     return mergeDir;
   }
 
+  /**
+   * Docs/decisions/0060: merges the remote default branch into the integration branch in the merge worktree, so a
+   * pull request that is behind or conflicting comes up to date. `before` is the integration head it started from, for
+   * `resetIntegration` when a check fails afterwards. A conflict is aborted and reported, and nothing moves.
+   */
+  async mergeDefault(externalKey: string): Promise<MergeResult & { before: string; base: string }> {
+    await this.ensureRepo();
+    const dir = await this.integrationCheckout(externalKey);
+    const before = (await this.g(dir, ['rev-parse', 'HEAD'])).stdout;
+    const remote = `origin/${this.opts.defaultBranch}`;
+    const base = (await this.g(this.repoDir, ['rev-parse', remote])).stdout;
+    const r = await this.g(
+      dir,
+      [
+        'merge',
+        '--no-ff',
+        '--no-edit',
+        '-m',
+        `factory: bring ${externalKey} up to date with ${remote}`,
+        base,
+      ],
+      true,
+    );
+    if (r.exitCode === 0)
+      return { ok: true, commit: (await this.g(dir, ['rev-parse', 'HEAD'])).stdout, before, base };
+    const conflicts = (await this.g(dir, ['diff', '--name-only', '--diff-filter=U'], true)).stdout
+      .split('\n')
+      .filter(Boolean);
+    await this.g(dir, ['merge', '--abort'], true);
+    return { ok: false, conflicts: conflicts.length ? conflicts : [r.stderr || r.stdout], before, base };
+  }
+
+  /** Moves the integration branch back to `commit` (a refresh whose checks failed is not kept). */
+  async resetIntegration(externalKey: string, commit: string): Promise<void> {
+    const dir = await this.integrationCheckout(externalKey);
+    await this.g(dir, ['reset', '--quiet', '--hard', commit]);
+  }
+
   /** The only push in the factory: the integration branch, to origin. */
   async pushIntegration(externalKey: string): Promise<string> {
     const branch = await this.ensureIntegrationBranch(externalKey);

@@ -36,41 +36,48 @@ and phase on every sub-issue.
 
 ## 3. Watchers (proactive)
 
-Event sources the factory did not watch, each acting by itself and staying quiet otherwise.
+Event sources the factory did not watch, each acting by itself and staying quiet otherwise
+(`apps/orchestrator/src/watchers.ts`). Reminders and follow-ups run on a watch loop once a minute; the pull request
+watcher runs wherever the poll and the webhooks read the PR.
 
 ### 3.1 The factory's pull request
 
-The pull request poll and webhooks (0050–0052) already read the factory's PR. `getPullRequest` now also returns the
-head commit, the CI rollup and whether GitHub can merge it, from the same `gh pr view` call. For an item awaiting
-approval:
+`policies.watch_pull_requests` (default true). The pull request poll and webhooks (0050–0052) already read the
+factory's PR. `getPullRequest` now also returns the head commit, the CI rollup (`passing`, `failing` with each failed
+check and its link, `pending`, `none`) and whether GitHub can merge it (`mergeable`, `conflicting`, `behind`,
+`unknown`), from the same `gh pr view` call. For an item awaiting approval, after reviews that request changes (0051):
 
-- **CI fails** on the head commit: a replan, as the factory, with the failing checks as the note ("do not skip or
-  delete a failing test"). Once per head commit (`ci:<pr>:<sha>`).
-- **Behind or conflicting** with the default branch: a `pr-refresh` job merges the default branch into the
-  integration branch in the merge worktree and runs the project's required checks there. If the merge is clean and the
-  checks pass, it pushes and says so on the issue. If the merge conflicts, or a check fails, it pushes nothing and
-  tells people which files conflict or which check failed, with `/factory replan` as the way on. A replanned task
+- **CI fails** on the head commit: a replan by the factory itself, with the failing checks as the note ("do not skip
+  or delete a failing test"), and a comment saying so. Once per head commit (the command's source is
+  `ci:<pr>:<sha>`), and at most twice per item: after that the factory says once per head that it leaves the PR to
+  a person. The factory's own replan does not count against earned autonomy (0050: `by: factory`) and is not learnt
+  as a preference (0048).
+- **Behind or conflicting** with the default branch: a `pr-refresh` job (in the project's `integrate` lane, as it
+  uses the item's merge worktree) merges the default branch into the integration branch and runs the project's
+  required checks on the result. If the merge is clean and the checks pass, it pushes and says so on the issue. If
+  the merge conflicts, or a check fails, it pushes nothing, resets the branch, opens an attention item and tells
+  people which files conflict or which check failed. A person resolves a conflict on the branch: a replanned task
   that merged the default branch itself would carry every file the default branch changed in its diff and fail its
-  path checks, so the factory does not replan conflicts by itself. Once per head and base commit.
+  path checks, so the factory does not replan conflicts by itself. Once per head and base commit (`pr.refreshed`).
 
 ### 3.2 People who do not answer
 
 `policies.reminders: { after_hours: 24, max: 2, proceed_without_answer: true }`. An item waiting on a person
 (`needs_info`, `awaiting_human`, `awaiting_approval`, `escalated`) gets a reminder on every channel after
-`after_hours` in that state, then again every `after_hours`, at most `max` times. `after_hours: 0` turns reminders
-off.
+`after_hours` in that state with no message from anyone (a message on the item starts the clock again), then again
+every `after_hours`, at most `max` times (`reminder.sent`). `after_hours: 0` turns reminders off.
 
 After the last reminder and another `after_hours`, a `needs_info` item proceeds with `proceed_without_answer`: the
-engine event **`wait.expired`** moves it to `triaging` and counts as the one answered round (0018), so triage plans
-with best practice and lists its assumptions instead of asking again. Nothing else proceeds by itself: approval and
-escalations wait for a person.
+engine event **`wait.expired`** (section 6.1: `needs_info` → `triaging`, re-run triage) counts as the one answered
+round (0018), so triage plans with best practice and lists its assumptions instead of asking again. The last
+reminder says so beforehand. Nothing else proceeds by itself: approval and escalations wait for a person.
 
 ### 3.3 Follow-ups
 
 `policies.propose_follow_ups` (default **false**: it opens issues by itself, like `watch_default_branch`). When an item
-reaches approval, the `follow_ups` its accepted tasks reported and the findings no task owned become one issue
-labelled `factory:proposed`, without the trigger label, linking the item. Adding the trigger label starts it. One per
-item.
+reaches approval (or the factory merged it in the last day), the `follow_ups` its accepted tasks reported and the
+minor findings left open become one issue labelled `factory:proposed`, without the trigger label, linking the item.
+Adding the trigger label starts it. One per item (`follow_ups.checked`, outbox key `<item>:proposal`).
 
 ## 4. Conversation without a work item (continuous)
 

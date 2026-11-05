@@ -72,7 +72,7 @@ export async function applyCommand(
     const accepted = reason === null;
     await tx.db.update(commands).set({ accepted, reason }).where(eq(commands.id, id));
     // Docs/decisions/0048: a replan note may decide something for later work too.
-    if (accepted && a.parsed.ok && a.parsed.command === 'replan' && a.parsed.args[0])
+    if (accepted && a.parsed.ok && a.parsed.command === 'replan' && a.parsed.args[0] && a.actor !== FACTORY)
       await queueLearn(
         ctx,
         a.item,
@@ -105,6 +105,9 @@ export async function applyCommand(
   ctx.notify();
   return result;
 }
+
+/** The actor of commands a watcher gives by itself (docs/decisions/0060). */
+export const FACTORY = 'factory';
 
 async function dispatch(
   ctx: AppContext,
@@ -148,7 +151,11 @@ async function dispatch(
   }
   const event = toEvent(c, true);
   if (!event) return 'nothing to do';
-  const moved = await ctx.engine.workItem(item.id, event, { tx, data: { actor } });
+  // Docs/decisions/0060: the factory's own commands (a watcher's replan) neither earn nor spend autonomy (0050).
+  const moved = await ctx.engine.workItem(item.id, event, {
+    tx,
+    data: actor === FACTORY ? { actor, by: 'factory' } : { actor },
+  });
   if (!moved) {
     const [now] = await tx.db
       .select({ state: workItems.state })

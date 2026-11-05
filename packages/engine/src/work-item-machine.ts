@@ -69,6 +69,8 @@ export type WorkItemEvent =
       reason: string;
     }
   | { type: 'comment.added'; authorIsBot: boolean }
+  /** Docs/decisions/0060: nobody answered the questions after every reminder; triage goes ahead with assumptions. */
+  | { type: 'wait.expired' }
   | { type: 'command.type'; kind: WorkKind; hasWriteAccess: boolean }
   | { type: 'command.approve'; hasWriteAccess: boolean }
   | { type: 'command.replan'; hasWriteAccess: boolean; note: string }
@@ -282,7 +284,7 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
       return null;
 
     case 'needs_info':
-      if (event.type === 'comment.added' && !event.authorIsBot) {
+      if ((event.type === 'comment.added' && !event.authorIsBot) || event.type === 'wait.expired') {
         return {
           next: 'triaging',
           effects: [{ type: 'judge', checkpoint: 'intake.triage' }, { type: 'status.sync' }],

@@ -5,6 +5,7 @@ import { FakeTracker } from '@factory/trackers';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/commands', () => ({
+  FACTORY: 'factory',
   applyCommand: vi.fn(async () => ({ id: 'c', accepted: true, reason: null, duplicate: false })),
 }));
 import {

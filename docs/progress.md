@@ -709,3 +709,17 @@ or rule ids.
   and after 2 minutes down the process exits for the service manager. Tracker writes that fail on an outage are
   retried for about a day instead of dying after four minutes; dead writes come back when the binding verifies again
   or from Retry on the Monitor.
+
+## Phase 2: lanes, a quiet tracker, watchers (0060)
+
+- A lane per project: the checker, clarify, integration and Act queues run jobs of several projects at once, each
+  project within its share, so one project's long check no longer holds up another's.
+- A quiet tracker: phase comments are off by default; the plan comment (`sync.plan_comment`) is edited in place with
+  where each task stands. Chat gets a plan once per version, not per checkbox.
+- The pull request watcher: failing CI on the factory's PR is a replan by the factory (once per head commit, twice
+  per item at most); a branch behind or conflicting with the default branch is merged, checked and pushed by the new
+  `pr-refresh` job, or the conflicting files are reported and nothing is pushed. `policies.watch_pull_requests`.
+- Reminders: items waiting on a person are reminded after a day of silence, twice; an unanswered `needs_info` item
+  then goes ahead with stated assumptions through the new engine event `wait.expired`. `policies.reminders`.
+- Follow-ups: with `policies.propose_follow_ups`, reported follow-ups and open minor findings become one
+  `factory:proposed` issue per item, started only when someone adds the trigger label.

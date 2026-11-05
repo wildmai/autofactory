@@ -63,6 +63,9 @@ policies:
   merge_on_approve: false
   allowed_paths_default: ["src/**", "tests/**", "docs/**"]
   forbidden_paths: [".github/workflows/**", "infra/prod/**", "**/.env*"]
+  watch_pull_requests: true            # failing CI replans the PR; a stale branch is brought up to date
+  reminders: { after_hours: 24, max: 2, proceed_without_answer: true }
+  propose_follow_ups: false            # reported follow-ups become one issue labelled factory:proposed
 
 budgets:
   daily_usd: 60

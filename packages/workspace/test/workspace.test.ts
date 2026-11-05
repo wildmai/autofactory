@@ -72,6 +72,49 @@ describe('WorkspaceManager', () => {
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: checkout }).toString()).toBe('');
   });
 
+  it('brings the integration branch up to date with the default branch, or reports the conflict (0060)', async () => {
+    const remote = bareRemote();
+    const ws = new WorkspaceManager({
+      factoryHome: mkdtempSync(join(tmpdir(), 'fh-')),
+      projectSlug: 'demo',
+      remoteUrl: remote,
+      defaultBranch: 'main',
+    });
+    const a = await ws.ensureTaskWorktree('GH #9', 'a');
+    writeFileSync(join(a.path, 'feature.txt'), 'new\n');
+    await ws.commitAll(a.path, 'a');
+    expect((await ws.mergeTask('GH #9', 'a', 'factory: merge a for GH #9')).ok).toBe(true);
+
+    // Someone else lands a change on main.
+    const other = mkdtempSync(join(tmpdir(), 'other-'));
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: other, stdio: 'pipe' });
+    execFileSync('git', ['clone', '-q', remote, other]);
+    git('config', 'user.email', 't@t');
+    git('config', 'user.name', 't');
+    writeFileSync(join(other, 'README.md'), 'changed on main\n');
+    git('commit', '-qam', 'main moves');
+    git('push', '-q', 'origin', 'main');
+
+    const clean = await ws.mergeDefault('GH #9');
+    expect(clean.ok).toBe(true);
+    const dir = await ws.integrationCheckout('GH #9');
+    expect(readFileSync(join(dir, 'README.md'), 'utf8')).toBe('changed on main\n');
+    expect(readFileSync(join(dir, 'feature.txt'), 'utf8')).toBe('new\n');
+    await ws.resetIntegration('GH #9', clean.before);
+    expect(readFileSync(join(dir, 'README.md'), 'utf8')).toBe('hello\n');
+
+    // Main and the item change one file: the merge is aborted and the branch stays where it was.
+    const b = await ws.ensureTaskWorktree('GH #9', 'b');
+    writeFileSync(join(b.path, 'README.md'), 'from the item\n');
+    await ws.commitAll(b.path, 'b');
+    expect((await ws.mergeTask('GH #9', 'b', 'factory: merge b for GH #9')).ok).toBe(true);
+    const head = await ws.head(integrationBranch('GH #9'));
+    const conflict = await ws.mergeDefault('GH #9');
+    expect(conflict).toMatchObject({ ok: false, conflicts: ['README.md'], before: head });
+    expect(await ws.head(integrationBranch('GH #9'))).toBe(head);
+    expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir }).toString()).toBe('');
+  });
+
   it('moves the clone checkout to the remote default branch on every ensureRepo', async () => {
     const ws = manager();
     await ws.ensureRepo();

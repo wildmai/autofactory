@@ -106,6 +106,22 @@ describe('Engine', () => {
     expect(await engine.workItem(wiId, routed)).toMatchObject({ from: 'triaging', to: 'planning' });
   });
 
+  it('counts an expired wait as the answered round: triage plans instead of asking again (0060)', async () => {
+    const { wiId } = await seed();
+    const routed = {
+      type: 'triage.routed',
+      route: 'auto',
+      kind: 'feature',
+      readiness: 1,
+      duplicateOf: null,
+      reason: 'vague',
+    } as const;
+    await engine.workItem(wiId, { type: 'intake.accepted' });
+    expect(await engine.workItem(wiId, routed)).toMatchObject({ to: 'needs_info' });
+    expect(await engine.workItem(wiId, { type: 'wait.expired' })).toMatchObject({ to: 'triaging' });
+    expect(await engine.workItem(wiId, routed)).toMatchObject({ from: 'triaging', to: 'planning' });
+  });
+
   it('ignores events that do not apply, without writing anything', async () => {
     const { wiId } = await seed();
     expect(await engine.workItem(wiId, { type: 'pr.ready' })).toBeNull();

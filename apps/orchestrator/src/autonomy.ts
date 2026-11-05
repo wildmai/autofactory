@@ -7,6 +7,7 @@ import type { FactoryConfig } from '@factory/registry';
 import type { PullRequestState, TrackerClient } from '@factory/trackers';
 import { applyCommand } from './commands';
 import type { AppContext } from './context';
+import { watchPullRequest } from './watchers';
 
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'] as const;
 
@@ -62,7 +63,8 @@ export async function syncPullRequest(
   if (!number) return false;
   const pr = await tracker.getPullRequest(number).catch(() => null);
   if (!pr) return false;
-  if (pr.state === 'open') return replanOnChangeRequests(ctx, tracker, w, pr);
+  if (pr.state === 'open')
+    return (await replanOnChangeRequests(ctx, tracker, w, pr)) || watchPullRequest(ctx, w, number, pr);
   // A merge the factory queued itself (auto-merge, earned autonomy) moves the item when it is sent; any other merge
   // seen while the item awaits approval is a person's.
   const own = await ctx.db

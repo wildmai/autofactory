@@ -34,6 +34,11 @@ export function factoryLabels(trigger = 'factory', maxCycles = 5): LabelSpec[] {
     { name: 'factory:blocked', color: 'C2410C', description: 'The factory needs a person' },
     { name: 'factory:scheduled', color: grey, description: 'Opened by a factory schedule' },
     { name: 'factory:internal', color: grey, description: 'Factory internal work' },
+    {
+      name: 'factory:proposed',
+      color: grey,
+      description: 'Proposed by the factory; add the trigger label to start it',
+    },
     ...WORK_KINDS.map((k) => ({ name: `factory:kind/${k}`, color: grey, description: `Work kind: ${k}` })),
     ...ROLE_IDS.map((r) => ({ name: `factory:role/${r}`, color: grey, description: `Role: ${r}` })),
     ...['claude_code', 'codex'].map((h) => ({

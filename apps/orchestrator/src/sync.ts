@@ -166,10 +166,13 @@ export class TrackerSync {
     }
   }
 
-  /** The plan comment on the parent issue, edited in place as tasks finish and across plan versions. */
-  async planComment(tx: TxContext, item: WorkItemRow): Promise<void> {
+  /**
+   * The plan comment on the parent issue, edited in place as tasks move and across plan versions. A new plan is a
+   * message to people (`plan-comment`, forwarded with `forward: all`); a progress edit is not (`plan-progress`).
+   */
+  async planComment(tx: TxContext, item: WorkItemRow, progress = false): Promise<void> {
     const config = await this.config(tx, item);
-    if (!config.sync.phase_comments) return;
+    if (!config.sync.plan_comment) return;
     const provider = item.provider as Provider;
     const [plan] = await tx.db
       .select()
@@ -196,6 +199,7 @@ export class TrackerSync {
         ref: withIssue.has(t.id) ? taskRefText(provider, t.id) : null,
         done: t.state === 'accepted',
         dependsOn: t.dependsOn,
+        status: taskStatus(t),
       })),
       dueOn: config.sync.schedules_to_milestones
         ? dueDate(body.tasks, plan.createdAt, config.project.timezone)
@@ -206,7 +210,7 @@ export class TrackerSync {
       tx,
       item,
       { op: 'comment.upsert', issue: item.externalId, body: text },
-      `plan-comment:${hash(text)}`,
+      `${progress ? 'plan-progress' : 'plan-comment'}:${hash(text)}`,
       { entityType: 'plan_comment', entityId: item.id },
     );
   }
@@ -219,7 +223,8 @@ export class TrackerSync {
     phase: Exclude<Phase, 'plan'>,
   ): Promise<void> {
     const config = await this.config(tx, item);
-    if (!config.sync.phase_comments) return;
+    // Docs/decisions/0060: quiet by default; the plan comment's edit shows where the task stands.
+    if (!config.sync.phase_comments) return this.planComment(tx, item, true);
     const lines = await this.phaseLines(tx, item, task, phase);
     const text = renderPhaseComment({
       taskKey: task.key,
@@ -313,7 +318,7 @@ export class TrackerSync {
         { op: 'issue.reopen', issue: linkRef('task', task.id) },
         `task:${task.id}:reopen:${task.cycle}`,
       );
-    await this.planComment(tx, item);
+    await this.planComment(tx, item, true);
   }
 
   /** Work item settled: close every sub-issue still open; accepted tasks as completed. */
@@ -321,14 +326,14 @@ export class TrackerSync {
     const rows = await tx.db.select().from(tasks).where(eq(tasks.workItemId, item.id));
     for (const t of rows)
       await this.closeTaskIssue(tx, item, t, t.state === 'accepted' ? 'completed' : 'not_planned');
-    await this.planComment(tx, item);
+    await this.planComment(tx, item, true);
   }
 
   /** Task left the board (accepted, failed, cancelled): close its sub-issue and tick the plan comment. */
   async taskSettled(tx: TxContext, item: WorkItemRow, task: TaskRow): Promise<void> {
     if (!TERMINAL_TASK.includes(task.state)) return;
     await this.closeTaskIssue(tx, item, task, task.state === 'accepted' ? 'completed' : 'not_planned');
-    await this.planComment(tx, item);
+    await this.planComment(tx, item, true);
   }
 
   /** The parent's factory-owned labels for its current state (7.4). */
@@ -367,4 +372,13 @@ export class TrackerSync {
           .join(',') === key,
     );
   }
+}
+
+/** Where an unfinished task stands, in the plan comment (docs/decisions/0060). */
+export function taskStatus(t: Pick<TaskRow, 'state' | 'cycle'>): string | null {
+  if (t.state === 'accepted' || t.state === 'pending') return null;
+  const state = t.state.replace(/_/g, ' ');
+  return t.cycle > 1 && !['failed', 'cancelled', 'superseded'].includes(t.state)
+    ? `${state} · cycle ${t.cycle}`
+    : state;
 }

@@ -1,0 +1,103 @@
+# 0060 — Phase 2: lanes, watchers, a quiet tracker, project conversation, identities, backups
+
+Status: accepted. Phase 2 of 0059. Extends sections 6.1 (one work item event, `wait.expired`), 7.4 (plan and phase
+comments), 7.6 (pull requests), 15 (watchers and backups) and 16 (configuration).
+
+## 1. A lane per project (efficient)
+
+One instance serves every project (0057), but the checker, clarify (`analyst`), integration and Act queues ran one or
+two jobs at a time for all of them: one project's 20-minute check held up every other project's.
+
+These queues now run several jobs at once, and each project has a lane that holds at most its share
+(`apps/orchestrator/src/jobs/lanes.ts`):
+
+| Queue | Jobs at once | Per project |
+| --- | --- | --- |
+| `checker` | 6 | 1 |
+| `analyst` | 6 | 2 |
+| `integrate` | 6 | 1 |
+| `act` | 8 | 3 |
+
+Correctness never depended on the old limits: git commands in a project's clone run one at a time already (0033),
+and checker and clarify runs use their own worktree or none. One checker per project still avoids two app servers
+fighting over a port. The lanes are in process, as one worker process per database is assumed until phase 3.
+
+## 2. A quiet tracker (proactive, quiet when nothing is needed)
+
+A comment notifies everyone watching the issue; an edit notifies nobody. The factory posted a comment per task, cycle
+and phase on every sub-issue.
+
+- `sync.phase_comments` now defaults to **false**. The plan comment (`sync.plan_comment`, default true, split out of
+  `phase_comments`, which used to gate both) is edited in place as tasks move, and shows where each unfinished task
+  stands (`running`, `rework · cycle 2`, `escalated`).
+- A new plan version is a message to people (`plan-comment`, forwarded to Feishu with `forward: all`); a progress
+  edit is not (`plan-progress`), so chat gets the plan once per version, not once per checkbox.
+- Projects that want the old behavior set `phase_comments: true`.
+
+## 3. Watchers (proactive)
+
+Event sources the factory did not watch, each acting by itself and staying quiet otherwise.
+
+### 3.1 The factory's pull request
+
+The pull request poll and webhooks (0050–0052) already read the factory's PR. `getPullRequest` now also returns the
+head commit, the CI rollup and whether GitHub can merge it, from the same `gh pr view` call. For an item awaiting
+approval:
+
+- **CI fails** on the head commit: a replan, as the factory, with the failing checks as the note ("do not skip or
+  delete a failing test"). Once per head commit (`ci:<pr>:<sha>`).
+- **Behind or conflicting** with the default branch: a `pr-refresh` job merges the default branch into the
+  integration branch in the merge worktree and runs the project's required checks there. If the merge is clean and the
+  checks pass, it pushes and says so on the issue. If the merge conflicts, or a check fails, it pushes nothing and
+  tells people which files conflict or which check failed, with `/factory replan` as the way on. A replanned task
+  that merged the default branch itself would carry every file the default branch changed in its diff and fail its
+  path checks, so the factory does not replan conflicts by itself. Once per head and base commit.
+
+### 3.2 People who do not answer
+
+`policies.reminders: { after_hours: 24, max: 2, proceed_without_answer: true }`. An item waiting on a person
+(`needs_info`, `awaiting_human`, `awaiting_approval`, `escalated`) gets a reminder on every channel after
+`after_hours` in that state, then again every `after_hours`, at most `max` times. `after_hours: 0` turns reminders
+off.
+
+After the last reminder and another `after_hours`, a `needs_info` item proceeds with `proceed_without_answer`: the
+engine event **`wait.expired`** moves it to `triaging` and counts as the one answered round (0018), so triage plans
+with best practice and lists its assumptions instead of asking again. Nothing else proceeds by itself: approval and
+escalations wait for a person.
+
+### 3.3 Follow-ups
+
+`policies.propose_follow_ups` (default **false**: it opens issues by itself, like `watch_default_branch`). When an item
+reaches approval, the `follow_ups` its accepted tasks reported and the findings no task owned become one issue
+labelled `factory:proposed`, without the trigger label, linking the item. Adding the trigger label starts it. One per
+item.
+
+## 4. Conversation without a work item (continuous)
+
+A top-level message that names no item (0059) was always a request for work. Now the liaison reads it first, in
+project mode: the project's open items with their state and what waits on whom, today's spend and the preferences.
+It answers ("what are you working on?", "what is waiting on me?") or returns `action: request` with the work in
+`note`, which becomes the issue as before. The `interaction` contract's `action` gains `request`.
+
+- Feishu: a top-level message to the bot. The answer is a reply in the message's thread.
+- Console: **Ask the factory** on the Monitor, with the recent exchanges.
+- The ledger keeps these with no work item. Project-mode runs are recorded with no work item and counted in the day's
+  spend (the run cap is the role's and what the day has left).
+
+## 5. One person, every channel (continuous)
+
+`people` in the project's settings links a person's identities:
+
+```yaml
+people:
+  - { name: Alice, github: alice, linear: alice@example.com, feishu: ou_xxx }
+```
+
+The conversation, briefings and the liaison show the person's name, whichever channel they wrote on. Permissions do
+not change: write access on the tracker and `channels.feishu.allowed` still decide who may command the factory.
+
+## 6. Backups (enduring)
+
+`factory backup` writes a `pg_dump` of the factory's database to `<home>/backups/` and keeps the newest 7. `factory
+start` with the embedded database takes one every night at 03:30 local time. Restore is `pg_restore --clean -d <url>
+<file>` with the factory stopped.

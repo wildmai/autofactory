@@ -59,7 +59,10 @@ export const FactoryConfigSchema = z.object({
     .object({
       subissues_for_tasks: z.boolean().default(true),
       mirror_status: z.boolean().default(true),
-      phase_comments: z.boolean().default(true),
+      /** The plan on the issue as a checklist, edited in place as tasks move (edits notify nobody). */
+      plan_comment: z.boolean().default(true),
+      /** Docs/decisions/0060: a comment per task, cycle and phase; off by default, the plan comment shows progress. */
+      phase_comments: z.boolean().default(false),
       schedules_to_milestones: z.boolean().default(true),
       scheduled_jobs_as_issues: z.boolean().default(true),
       internal_work_as_issues: z.boolean().default(true),

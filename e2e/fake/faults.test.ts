@@ -11,7 +11,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { greetFiles, report, sampleRepo, setupProject, useScenario, workItemState } from './helpers';
 
 const scratch = mkdtempSync(join(tmpdir(), 'e2e-'));
-const SYNC = { sync: { subissues_for_tasks: false, phase_comments: false, schedules_to_milestones: false } };
+const SYNC = {
+  sync: {
+    subissues_for_tasks: false,
+    plan_comment: false,
+    phase_comments: false,
+    schedules_to_milestones: false,
+  },
+};
 
 let app: TestApp | null = null;
 afterEach(async () => {

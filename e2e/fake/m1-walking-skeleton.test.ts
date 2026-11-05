@@ -20,7 +20,12 @@ import {
 const scratch = mkdtempSync(join(tmpdir(), 'e2e-'));
 // M1 predates tracker sync (M3): no plan or phase comments, sub-issues or milestones.
 const M1_SYNC = {
-  sync: { subissues_for_tasks: false, phase_comments: false, schedules_to_milestones: false },
+  sync: {
+    subissues_for_tasks: false,
+    plan_comment: false,
+    phase_comments: false,
+    schedules_to_milestones: false,
+  },
 };
 let app: TestApp | null = null;
 afterEach(async () => {

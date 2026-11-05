@@ -137,6 +137,8 @@ export type PlanTaskLine = {
   ref?: string | null;
   done: boolean;
   dependsOn: string[];
+  /** Where an unfinished task stands (`running · cycle 2`), shown after it. */
+  status?: string | null;
 };
 
 export function renderPlanComment(p: {
@@ -154,7 +156,8 @@ export function renderPlanComment(p: {
     '',
     ...p.tasks.map((t) => {
       const deps = t.dependsOn.length ? ` · after ${t.dependsOn.join(', ')}` : '';
-      return `- [${t.done ? 'x' : ' '}] **${t.key}** ${t.title} — ${t.role} on ${t.harness}${t.ref ? ` (${t.ref})` : ''}${deps}`;
+      const status = !t.done && t.status ? ` · _${t.status}_` : '';
+      return `- [${t.done ? 'x' : ' '}] **${t.key}** ${t.title} — ${t.role} on ${t.harness}${t.ref ? ` (${t.ref})` : ''}${deps}${status}`;
     }),
   ];
   if (p.dueOn) lines.push('', `Due ${p.dueOn}.`);

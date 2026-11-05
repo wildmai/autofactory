@@ -53,8 +53,27 @@ const say = async (s: Stack, issue: string, body: string) => {
 };
 
 describe('M3 tracker as project management (fake)', () => {
-  it('shows sub-issues, a milestone, plan and phase comments and board status through a run', async () => {
+  it('by default keeps the issue quiet: no phase comments, and the plan comment shows progress (0060)', async () => {
     stack = await startStack(scratch, [], fullRun(), BOARD);
+    const s = stack;
+    const issue = await s.openIssue();
+    await s.reach(issue.externalKey, 'awaiting_approval');
+    await drained(s);
+    const t = s.app.tracker;
+    const all = [...t.comments.values()];
+    expect(all.filter((c) => c.body.includes('kind=phase'))).toEqual([]);
+    const plan = t.commentsOn(issue.externalId).filter((c) => c.body.includes('kind=plan'));
+    expect(plan).toHaveLength(1);
+    expect(plan[0]!.body).toContain('- [x] **be**');
+    // The same comment was edited while the work ran, with where each task stood.
+    const edits = t.ops.filter(
+      (o) => o.op === 'comment.upsert' && o.body.includes('kind=plan') && o.body.includes('· _running_'),
+    );
+    expect(edits.length).toBeGreaterThan(0);
+  });
+
+  it('shows sub-issues, a milestone, plan and phase comments and board status through a run', async () => {
+    stack = await startStack(scratch, [], fullRun(), { ...BOARD, sync: { phase_comments: true } });
     const s = stack;
     const issue = await s.openIssue();
     await s.reach(issue.externalKey, 'awaiting_approval');

@@ -25,7 +25,8 @@ status_mapping:                        # factory state -> provider state
 sync:
   subissues_for_tasks: true
   mirror_status: true
-  phase_comments: true
+  plan_comment: true                    # the plan as a checklist, edited in place as tasks move
+  phase_comments: false                 # a comment per task, cycle and phase (docs/decisions/0060)
   schedules_to_milestones: true
   scheduled_jobs_as_issues: true
   internal_work_as_issues: true

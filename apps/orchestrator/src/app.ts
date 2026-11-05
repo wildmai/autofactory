@@ -57,6 +57,7 @@ import {
   supervisorJob,
   verifyJob,
 } from './jobs/intake';
+import { LANED, Lanes } from './jobs/lanes';
 import { integrateJob, killJob, tickJob } from './jobs/pipeline';
 import { type JobQueue, PgBossQueue } from './jobs/queue';
 import { actJob, checksJob, harnessJob } from './jobs/work';
@@ -273,6 +274,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   const consumer = new AbortController();
   let started: Mode | null = null;
   let watchdog: Watchdog | null = null;
+  const lanes = new Lanes();
 
   async function startWorkers(): Promise<void> {
     const wrap =
@@ -285,6 +287,17 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
           throw err;
         }
       };
+    // Docs/decisions/0060: these queues run jobs of several projects at once, each project in its own lane.
+    const laned =
+      <T extends { workItemId?: string; taskId?: string }>(
+        name: keyof typeof LANED,
+        fn: (data: T) => Promise<void>,
+      ) =>
+      (data: T) =>
+        wrap(name, async (d: T) => {
+          const project = await projectOfJob(database.db, d);
+          return project ? lanes.run(`${name}:${project}`, LANED[name].perProject, () => fn(d)) : fn(d);
+        })(data);
     const claudeSlots = 4;
     await queue.work(
       'intake',
@@ -303,8 +316,8 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     );
     await queue.work(
       'analyst',
-      { concurrency: 1 },
-      wrap('analyst', (d: { workItemId: string }) => analystJob(ctx, d)),
+      { concurrency: LANED.analyst.concurrency },
+      laned('analyst', (d: { workItemId: string }) => analystJob(ctx, d)),
     );
     await queue.work(
       'learn',
@@ -323,18 +336,18 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     );
     await queue.work(
       'act',
-      { concurrency: 2 },
-      wrap('act', (d: { taskId: string; cycle: number }) => actJob(ctx, d)),
+      { concurrency: LANED.act.concurrency },
+      laned('act', (d: { taskId: string; cycle: number }) => actJob(ctx, d)),
     );
     await queue.work(
       'integrate',
-      { concurrency: 1 },
-      wrap('integrate', (d: { workItemId: string }) => integrateJob(ctx, d)),
+      { concurrency: LANED.integrate.concurrency },
+      laned('integrate', (d: { workItemId: string }) => integrateJob(ctx, d)),
     );
     await queue.work(
       'checker',
-      { concurrency: 1 },
-      wrap('checker', (d: { workItemId: string }) => checkerJob(ctx, d)),
+      { concurrency: LANED.checker.concurrency },
+      laned('checker', (d: { workItemId: string }) => checkerJob(ctx, d)),
     );
     await queue.work(
       'verify',
@@ -579,4 +592,27 @@ async function waitForEvent(
     await new Promise((r) => setTimeout(r, 500));
   }
   return false;
+}
+
+/** The project a job belongs to, from its work item or task; null when neither exists any more. */
+async function projectOfJob(
+  db: Database['db'],
+  d: { workItemId?: string; taskId?: string },
+): Promise<string | null> {
+  if (d.workItemId) {
+    const [w] = await db
+      .select({ p: workItems.projectId })
+      .from(workItems)
+      .where(eq(workItems.id, d.workItemId));
+    return w?.p ?? null;
+  }
+  if (d.taskId) {
+    const [t] = await db
+      .select({ p: workItems.projectId })
+      .from(tasks)
+      .innerJoin(workItems, eq(workItems.id, tasks.workItemId))
+      .where(eq(tasks.id, d.taskId));
+    return t?.p ?? null;
+  }
+  return null;
 }

@@ -49,9 +49,14 @@ const SYNC_RULES = [
     'Uses the status mapping above for the parent issue and every sub-issue.',
   ],
   [
+    'plan_comment',
+    'Keep the plan on the issue',
+    'One comment with the plan as a checklist, edited in place as tasks move. Edits notify nobody.',
+  ],
+  [
     'phase_comments',
-    'Post each phase as a comment',
-    'Plan, check results with Jev scores, and the Act decision, one comment per phase.',
+    'Also post each phase as a comment',
+    'Check results with Jev scores and the Act decision, one comment per task, cycle and phase. Notifies everyone watching.',
   ],
   [
     'schedules_to_milestones',

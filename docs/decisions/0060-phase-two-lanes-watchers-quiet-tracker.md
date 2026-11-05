@@ -117,6 +117,16 @@ on the tracker and `channels.feishu.allowed` still decide who may command the fa
 
 ## 6. Backups (enduring)
 
-`factory backup` writes a `pg_dump` of the factory's database to `<home>/backups/` and keeps the newest 7. `factory
-start` with the embedded database takes one every night at 03:30 local time. Restore is `pg_restore --clean -d <url>
-<file>` with the factory stopped.
+The embedded Postgres package ships `initdb`, `pg_ctl` and `postgres`, but no `pg_dump`. So the factory writes its own
+logical backup (`packages/db/src/backup.ts`): one repeatable-read snapshot of every table in the public schema, as
+gzipped JSON lines (a header with the migration count and the tables, each table's rows, an end line that proves the
+file is whole). It needs no binaries and works the same on an external database.
+
+- `factory backup` writes `<home>/backups/factory-<date>-<time>.ndjson.gz` and keeps the newest 7. It uses the
+  running embedded database, or starts it for the backup and stops it after.
+- `factory start` with the embedded database takes one every night at 03:30 local time (an external database is its
+  operator's to back up).
+- `factory restore <file>` refuses while a factory answers on its port, asks first (or `--yes`), runs the migrations,
+  then replaces every row in one transaction and moves the sequences past the restored ids. The backup's migration
+  count must match the database's: a backup goes back with the factory version that wrote it.
+- The job queue (the `pgboss` schema) is not kept: boot recovery queues what open work needs (section 6.4).

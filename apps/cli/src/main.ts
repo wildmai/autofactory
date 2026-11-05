@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { runDoctor } from '@factory/orchestrator/doctor';
 import type { LogFormat } from '@factory/orchestrator/logger';
+import { runBackup, runRestore } from './backup';
 import {
   DEFAULT_PORT,
   ENV_FILE,
@@ -28,6 +29,8 @@ Usage
   factory doctor              Check git, gh, claude, codex, docker and the database
   factory logs [-f]           Print (or follow) the log file
   factory token               Print the console admin token and sign-in link
+  factory backup              Write a backup of the factory database to ~/.factory/backups (the newest 7 stay)
+  factory restore <file>      Replace the factory database with a backup (with the factory stopped)
   factory service <action>    install | uninstall | status: run as a systemd user service that restarts itself
   factory uninstall [options] Remove the service, stop the built-in Postgres and delete ~/.factory
   factory version | help
@@ -58,6 +61,9 @@ Logs options
   --level <level>       Only this level and above
   --json                Raw JSON lines
 
+Restore options
+  --yes                 Do not ask before replacing the database
+
 Uninstall options
   --yes                 Do not ask before deleting
   --keep-data           Remove the service and stop Postgres, but keep ~/.factory
@@ -69,7 +75,7 @@ Common options
 
 One factory runs every project in its home. ~/.factory (or --home) holds
   ${ENV_FILE}                    the instance: secret key, admin token, port, database
-  postgres/  logs/
+  postgres/  logs/  backups/      the built-in database, logs, and its nightly backups (03:30)
   projects/<slug>/factory.yaml   a project's settings, applied again at start when the file changed
   projects/<slug>/project.env    its tokens (FACTORY_GITHUB_TOKEN, FACTORY_LINEAR_TOKEN; else ${ENV_FILE}'s)
   projects/<slug>/workspace/     its checkouts
@@ -113,12 +119,24 @@ function parse(argv: string[]) {
 
 export function parseCli(argv: string[]): Parsed {
   const { values, positionals } = parse(argv);
-  const max = positionals[0] === 'service' ? 2 : 1;
+  const max = positionals[0] === 'service' || positionals[0] === 'restore' ? 2 : 1;
   if (positionals.length > max) throw new Error(`Unexpected argument: ${positionals[max]}`);
   let command = positionals[0] ?? 'start';
   if (values.help) command = 'help';
   if (values.version) command = 'version';
-  const known = ['start', 'init', 'doctor', 'logs', 'token', 'service', 'uninstall', 'version', 'help'];
+  const known = [
+    'start',
+    'init',
+    'doctor',
+    'logs',
+    'token',
+    'backup',
+    'restore',
+    'service',
+    'uninstall',
+    'version',
+    'help',
+  ];
   if (!known.includes(command)) throw new Error(`Unknown command "${command}". Run \`factory help\`.`);
   for (const k of ['log-level', 'level'] as const) {
     const v = values[k];
@@ -131,6 +149,8 @@ export function parseCli(argv: string[]): Parsed {
     if (values[k] !== undefined && !/^\d+$/.test(values[k]!)) throw new Error(`--${k} must be a number`);
   if (command === 'service' && !positionals[1])
     throw new Error('`factory service` needs an action: install, uninstall or status.');
+  if (command === 'restore' && !positionals[1])
+    throw new Error('`factory restore` needs the backup file: factory restore ~/.factory/backups/<file>');
   return { command, action: positionals[1], values };
 }
 
@@ -174,6 +194,33 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'service':
       return runService(action!, { home, out });
+    case 'backup':
+      return runBackup({
+        home,
+        settings: loadSettings(home, { envFile: v['env-file'] }),
+        databaseUrl: v['database-url'],
+        pgPort: num(v['pg-port']),
+        out,
+      });
+    case 'restore': {
+      const ask = v.yes || !process.stdin.isTTY ? undefined : terminalAsk();
+      try {
+        return await runRestore({
+          home,
+          settings: loadSettings(home, { envFile: v['env-file'] }),
+          databaseUrl: v['database-url'],
+          pgPort: num(v['pg-port']),
+          port: num(v.port),
+          file: action!,
+          yes: v.yes,
+          ask,
+          migrationsDir: findAssets().migrationsDir,
+          out,
+        });
+      } finally {
+        ask?.close();
+      }
+    }
     case 'uninstall': {
       const ask = v.yes || !process.stdin.isTTY ? undefined : terminalAsk();
       try {

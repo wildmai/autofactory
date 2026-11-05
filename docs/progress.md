@@ -728,3 +728,6 @@ or rule ids.
   message's thread or the console panel, and opens the issue when the message asks for work (`action: request`).
 - One person, every channel: `people` links a GitHub login, a Linear name and a Feishu open_id to one name, used in
   the conversation, the briefings and the liaison. Settings → People. Grants nothing.
+- Backups: `factory backup` and `factory restore <file>`, a logical snapshot of every table (the embedded Postgres has
+  no pg_dump), and a nightly backup at 03:30 while `factory start` runs the embedded database. The newest 7 stay in
+  `<home>/backups`. Checked live: backup from a running scratch factory, restore with it stopped.

@@ -1,3 +1,4 @@
+export { backupDatabase, readBackup, restoreDatabase } from './backup';
 export * from './client';
 export { newId } from './ids';
 export { appendEvent, type EventInput } from './ledger';

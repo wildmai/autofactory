@@ -36,7 +36,7 @@ export function assertRemovableHome(home: string): void {
     throw new Error(`Refusing to delete ${home}: it has no ${ENV_FILE}, so it is not a factory home.`);
 }
 
-async function factoryAnswers(base: string): Promise<boolean> {
+export async function factoryAnswers(base: string): Promise<boolean> {
   return fetch(`${base}/health`, { signal: AbortSignal.timeout(3000) })
     .then((r) => r.ok)
     .catch(() => false);

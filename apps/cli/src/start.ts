@@ -8,6 +8,7 @@ import { type EnvCheck, runDoctor } from '@factory/orchestrator/doctor';
 import { loadEnv } from '@factory/orchestrator/env';
 import { type LogFormat, guardProcess } from '@factory/orchestrator/logger';
 import { type ImportResult, importProject } from '@factory/orchestrator/projects';
+import { scheduleBackups } from './backup';
 import {
   DEFAULT_PG_PORT,
   DEFAULT_PORT,
@@ -183,6 +184,8 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
   }
 
   const signInUrl = `${base}/#token=${encodeURIComponent(appEnv.FACTORY_ADMIN_TOKEN)}`;
+  // Docs/decisions/0060: the embedded database is this factory's alone, so it keeps a nightly backup of it.
+  const stopBackups = pgOptions ? scheduleBackups(app.ctx.database.pool, home, app.ctx.logger) : () => {};
   let stopped = false;
   return {
     app,
@@ -196,6 +199,7 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
     async stop() {
       if (stopped) return;
       stopped = true;
+      stopBackups();
       await app.stop();
       await pg?.stop();
     },

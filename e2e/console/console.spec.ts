@@ -90,6 +90,16 @@ test('opens an issue from the console and answers its questions on the run page 
   await expect(page.getByTestId('item-state')).toHaveText(/cancelled/i, { timeout: 60_000 });
 });
 
+test('asks the factory about the project from the Monitor (0060)', async () => {
+  await nav('Monitor');
+  const panel = page.getByTestId('ask-panel');
+  await panel.getByTestId('ask-text').fill('What is waiting on me?');
+  await panel.getByRole('button', { name: 'Ask' }).click();
+  await expect(panel.getByTestId('ask-person')).toContainText('What is waiting on me?');
+  await expect(panel.getByTestId('ask-factory')).toContainText('One item waits on you', { timeout: 30_000 });
+  await expect(panel.getByTestId('ask-text')).toHaveValue('');
+});
+
 test('edits a role, tests it on the sample task and publishes it', async () => {
   await nav('Agents');
   await page.getByTestId('role-frontend').click();

@@ -399,6 +399,18 @@ export const useConversation = (workItemId: string) =>
     queryFn: () => api<ConversationEntry[]>('GET', `/api/work-items/${workItemId}/conversation`),
   });
 
+/** Docs/decisions/0060: the project's conversation that names no work item (Ask the factory). */
+export const useProjectConversation = (projectId: string | undefined) =>
+  useQuery({
+    queryKey: ['project', projectId, 'conversation'],
+    queryFn: () => api<ConversationEntry[]>('GET', `/api/projects/${projectId}/conversation`),
+    enabled: !!projectId,
+  });
+
+/** Asks the factory about the project, or for new work, as the console's operator. */
+export const ask = (projectId: string, text: string, messageId: string) =>
+  api<{ result: 'asked' | 'duplicate' }>('POST', `/api/projects/${projectId}/messages`, { text, messageId });
+
 /** Answers the factory, or sends `/factory` commands, on a work item as the console's operator. */
 export const reply = (workItemId: string, text: string, messageId: string) =>
   api<{ result: 'comment' | 'commands' | 'duplicate' }>('POST', `/api/work-items/${workItemId}/messages`, {

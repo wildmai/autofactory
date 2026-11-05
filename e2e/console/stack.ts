@@ -39,6 +39,12 @@ const stack = await startStack(
           open_questions: ['What should greet() return for an empty name?'],
         }),
       },
+      // Docs/decisions/0060: Ask the factory on the Monitor.
+      {
+        when: { prompt_includes: 'Mode: project', role_includes: "factory's voice" },
+        times: 3,
+        report: { reply: 'One item waits on you: it needs an answer.', action: 'none', note: null },
+      },
       turns.plan(featurePlan(), 5),
       // Slow enough that the board shows the item in Do before it moves on.
       { ...turns.task('be', greetFiles), sleep_ms: 4000 },

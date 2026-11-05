@@ -225,4 +225,60 @@ describe('the console as a channel (0058)', () => {
     expect(factory).toHaveLength(2);
     await app.request('POST', `/api/work-items/${item.id}/commands`, { command: 'stop' });
   });
+
+  it('answers a question about the project and opens an issue for new work, from Ask the factory (0060)', async () => {
+    const liaison = "factory's voice";
+    stack = await startStack(scratch, [], {
+      turns: [
+        {
+          when: { prompt_includes: 'what is waiting on me', role_includes: liaison },
+          report: { reply: 'Nothing waits on you; nothing is open.', action: 'none', note: null },
+        },
+        {
+          when: { prompt_includes: 'Mode: project', role_includes: liaison },
+          report: {
+            reply: 'Opening an issue for it.',
+            action: 'request',
+            note: 'Add a greet function\ngreet(name) returns "Hello, <name>!".',
+          },
+        },
+        turns.plan(featurePlan()),
+        turns.task('be', greetFiles, {}, { sleep_ms: 1500 }),
+      ],
+    });
+    const { app, projectId } = stack;
+    const exchange = () =>
+      app.request('GET', `/api/projects/${projectId}/conversation`).then((r) => r.json as Entry[]);
+    const asked = await app.request('POST', `/api/projects/${projectId}/messages`, {
+      text: 'what is waiting on me?',
+    });
+    expect(asked.status).toBe(202);
+    expect(asked.json).toEqual({ result: 'asked' });
+    const answered = await waitFor(async () => (await exchange()).length === 2 && exchange(), {
+      what: 'the answer',
+    });
+    expect(answered).toMatchObject([
+      { from: 'person', channel: 'console', author: 'Operator', text: 'what is waiting on me?' },
+      { from: 'factory', text: 'Nothing waits on you; nothing is open.' },
+    ]);
+    expect([...app.tracker.issues.values()]).toEqual([]);
+    // The run is counted in the day's spend, with no work item.
+    const runs = await app.ctx.db.select().from(events).where(eq(events.type, 'conversation.run'));
+    expect(runs[0]!.data).toMatchObject({ role: 'liaison', status: 'succeeded' });
+
+    await app.request('POST', `/api/projects/${projectId}/messages`, {
+      text: 'Please add a greet function that says hello.',
+    });
+    const item = await itemFor(app, projectId, 'Add a greet function');
+    const issue = [...app.tracker.issues.values()].find((i) => i.title === 'Add a greet function')!;
+    expect(issue.labels).toContain('factory');
+    expect(issue.body).toContain('Requested on the factory console by Operator');
+    // The request moved to the item's conversation; the answer stays in Ask the factory.
+    await waitFor(async () => (await exchange()).length === 3, { what: 'the second answer' });
+    expect((await exchange()).at(-1)).toMatchObject({ from: 'factory', text: 'Opening an issue for it.' });
+    const itemConversation = (await app.request('GET', `/api/work-items/${item.id}/conversation`))
+      .json as Entry[];
+    expect(itemConversation[0]).toMatchObject({ from: 'person', note: 'opened an issue' });
+    await stack.reach(item.externalKey, 'in_progress');
+  });
 });

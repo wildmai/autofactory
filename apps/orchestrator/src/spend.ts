@@ -25,7 +25,7 @@ export async function spendToday(db: DbOrTx, projectId: string, timeZone: string
                      where w.project_id = ${projectId} and r.created_at >= (select t from midnight)), 0)
          + coalesce((select sum(j.cost_usd) from judgments j where j.project_id = ${projectId} and j.created_at >= (select t from midnight)), 0)
          + coalesce((select sum((e.data->>'cost_usd')::numeric) from events e where e.project_id = ${projectId}
-                     and e.type in ('role.test_run', 'role.retro') and e.created_at >= (select t from midnight)), 0) as spent`);
+                     and e.type in ('role.test_run', 'role.retro', 'conversation.run') and e.created_at >= (select t from midnight)), 0) as spent`);
   return Number(r.rows[0]?.spent ?? 0);
 }
 
@@ -49,9 +49,12 @@ export async function sessionCostBefore(db: DbOrTx, sessionId: string | null): P
  */
 export async function runCostCap(
   db: DbOrTx,
-  a: { roleCapUsd: number; workItemId: string; projectId: string; timeZone: string; dailyUsd: number },
+  a: { roleCapUsd: number; workItemId: string | null; projectId: string; timeZone: string; dailyUsd: number },
 ): Promise<CostCap> {
-  const { spent, budget } = await refreshSpent(db, a.workItemId);
+  // Docs/decisions/0060: a run for the project as a whole (the liaison answering a question) has only the day's cap.
+  const { spent, budget } = a.workItemId
+    ? await refreshSpent(db, a.workItemId)
+    : { spent: 0, budget: Number.POSITIVE_INFINITY };
   const today = await spendToday(db, a.projectId, a.timeZone);
   const itemLeft = budget - spent;
   const dayLeft = a.dailyUsd - today;

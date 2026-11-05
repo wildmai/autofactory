@@ -106,6 +106,6 @@ decision: string
 
 export interface Interaction {
 reply: (string | null)
-action: ("none" | "replan" | "pause" | "resume" | "stop" | "approve" | "retry" | "type")
+action: ("none" | "replan" | "pause" | "resume" | "stop" | "approve" | "retry" | "type" | "request")
 note: (string | null)
 }

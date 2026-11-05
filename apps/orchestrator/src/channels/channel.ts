@@ -45,6 +45,14 @@ export interface Channel {
     projectId: string,
     message: PostedMessage,
   ): Promise<boolean>;
+  /**
+   * Docs/decisions/0060: answers a message that named no work item, where it was written (a Feishu thread, the
+   * console's exchange). Records the answer in the ledger; queues any delivery.
+   */
+  answer?(
+    ctx: AppContext,
+    a: { projectId: string; origin: { message: string; root: string }; text: string; key: string },
+  ): Promise<void>;
   /** The issue a person requested on this channel became a work item: tell them, where they asked. */
   pickedUp?(
     ctx: AppContext,

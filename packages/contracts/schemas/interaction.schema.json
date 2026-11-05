@@ -8,7 +8,7 @@
     "reply": { "type": ["string", "null"] },
     "action": {
       "type": "string",
-      "enum": ["none", "replan", "pause", "resume", "stop", "approve", "retry", "type"]
+      "enum": ["none", "replan", "pause", "resume", "stop", "approve", "retry", "type", "request"]
     },
     "note": { "type": ["string", "null"] }
   }

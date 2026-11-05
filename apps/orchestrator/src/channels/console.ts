@@ -1,10 +1,10 @@
 // Docs/decisions/0058: the console as a channel. A person signed in to the console asks for work with a form and answers
 // the factory on the run page; both become the same conversation events as a Feishu message or an issue comment.
 // The console reads the ledger and the live event stream, so nothing is delivered to it.
-import { and, bindings, eq, newId } from '@factory/db';
+import { and, bindings, channelMessages, eq, newId } from '@factory/db';
 import type { Provider } from '@factory/trackers';
 import { type AppContext, issueProvider, loadProject } from '../context';
-import { type ReceiveResult, receiveMessage, requestIssue } from '../conversation';
+import { type ReceiveResult, askFactory, messageKey, receiveMessage, requestIssue } from '../conversation';
 import type { Channel } from './channel';
 
 export const CHANNEL = 'console';
@@ -12,7 +12,27 @@ export const CHANNEL = 'console';
 /** Who writes from the console: the operator signed in with the admin token (13.3). */
 export const OPERATOR = { id: 'console', name: 'Operator' } as const;
 
-export const consoleChannel: Channel = { name: CHANNEL };
+export const consoleChannel: Channel = {
+  name: CHANNEL,
+  // The console reads the ledger: the answer is a row there, shown under Ask the factory.
+  async answer(ctx, a) {
+    await ctx.db
+      .insert(channelMessages)
+      .values({
+        id: newId(),
+        projectId: a.projectId,
+        workItemId: null,
+        channel: CHANNEL,
+        direction: 'out',
+        chatId: CHANNEL,
+        rootMessageId: a.origin.root,
+        text: a.text,
+        idempotencyKey: messageKey(a.key),
+        status: 'sent',
+      })
+      .onConflictDoNothing();
+  },
+};
 
 export class ConsoleInputError extends Error {
   constructor(
@@ -78,5 +98,27 @@ export async function replyFromConsole(
     text,
     // The console is signed in with the admin token: it may do what someone with write access may (13.1).
     canCommand: async () => true,
+  });
+}
+
+/** Docs/decisions/0060: Ask the factory, on the Monitor: a question about the project, or a request for work. */
+export async function askFromConsole(
+  ctx: AppContext,
+  projectId: string,
+  input: { text: string; messageId?: string },
+): Promise<'asked' | 'duplicate'> {
+  const text = input.text.trim();
+  if (!text) throw new ConsoleInputError('the message is empty');
+  if (text.length > 20_000) throw new ConsoleInputError('the message is longer than 20000 characters');
+  return askFactory(ctx, {
+    projectId,
+    channel: CHANNEL,
+    messageId: input.messageId ?? newId(),
+    chatId: CHANNEL,
+    rootMessageId: null,
+    author: OPERATOR,
+    text,
+    // Like the new-issue form: work asked for here opens an issue when the project has a tracker for it.
+    canRequest: (await requestTarget(ctx, projectId)) !== null,
   });
 }

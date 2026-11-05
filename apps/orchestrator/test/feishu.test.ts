@@ -20,6 +20,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 vi.mock('../src/commands', () => ({
   applyCommand: vi.fn(async () => ({ id: 'c', accepted: true, reason: null, duplicate: false })),
 }));
+// Docs/decisions/0060: the liaison reads a message that names no item; here it says what each test needs.
+vi.mock('../src/strategies/role-run', () => ({
+  runRole: vi.fn(async () => ({ ok: true, output: null, runId: 'r', costUsd: 0, error: null })),
+}));
 import { channelJob, feishuChannel, handleFeishuEvent } from '../src/channels/feishu';
 import { type Lark, LarkCli, LarkError, plainText } from '../src/channels/lark';
 import { applyCommand } from '../src/commands';
@@ -33,6 +37,8 @@ import {
   postMessage,
   requestPickedUp,
 } from '../src/conversation';
+import { type InteractData, interactJob } from '../src/interaction';
+import { runRole } from '../src/strategies/role-run';
 
 const CHAT = 'oc_team';
 const ALICE = 'ou_alice';
@@ -111,6 +117,17 @@ const event = (over: Record<string, unknown> = {}) => ({
   mentions: [],
   ...over,
 });
+
+/** What the liaison answers to the next message that names no item. */
+function liaisonSays(output: { reply: string | null; action: string; note: string | null }) {
+  vi.mocked(runRole).mockResolvedValueOnce({ ok: true, output, runId: 'r', costUsd: 0, error: null });
+}
+
+/** Runs the interact job the message queued. */
+async function answer(ctx: AppContext, sent: Array<{ queue: string; data: unknown }>) {
+  const job = sent.filter((x) => x.queue === 'interact').at(-1)!;
+  await interactJob(ctx, job.data as InteractData);
+}
 
 async function thread(workItemId: string, root = 'om_root') {
   await database.db.insert(channelThreads).values({
@@ -346,23 +363,43 @@ describe('what comes from Feishu (docs/decisions/0054)', () => {
     expect(rows.map((r) => r.status)).toEqual(['ignored', 'ignored', 'ignored', 'ignored']);
   });
 
-  it('opens an issue for a top-level request that mentions the bot, and binds its item to the thread', async () => {
-    const { ctx, sent } = context();
+  it('opens an issue for a top-level request the liaison reads as work, and binds its item to the thread (0060)', async () => {
+    const { ctx, sent, lark } = context();
     const e = event({
       content: '@_user_1 Add a dark mode toggle\nIt should remember the choice.',
       mentions: [{ key: '@_user_1', name: 'Factory' }],
     });
     expect(plainText(e as never)).toBe('Add a dark mode toggle\nIt should remember the choice.');
-    expect(await handleFeishuEvent(ctx, e)).toBe('issue_requested');
+    expect(await handleFeishuEvent(ctx, e)).toBe('asked');
     expect(await handleFeishuEvent(ctx, e)).toBe('duplicate');
+    expect(sent.map((x) => x.data)).toEqual([
+      expect.objectContaining({ projectId, workItemId: null, messageId: e.message_id, canRequest: true }),
+    ]);
+    liaisonSays({
+      reply: 'Opening an issue for a dark mode toggle.',
+      action: 'request',
+      note: 'Add a dark mode toggle\nThe choice is remembered across visits.',
+    });
+    await answer(ctx, sent);
+    await answer(ctx, sent);
     const rows = await database.db.select().from(outbox);
     expect(rows).toHaveLength(1);
     const op = (rows[0]!.payload as { op: { op: string; title: string; body: string; labels: string[] } }).op;
     expect(op).toMatchObject({ op: 'issue.create', title: 'Add a dark mode toggle', labels: ['factory'] });
-    expect(op.body).toContain('It should remember the choice.');
+    expect(op.body).toContain('The choice is remembered across visits.');
     expect(op.body).toContain('Requested on Feishu by Alice');
     expect(channelRequest(op.body)).toEqual({ channel: 'feishu', chat: CHAT, message: e.message_id });
     expect(channelRequest('<!-- factory:v1 kind=status -->')).toBeNull();
+    // The answer is a reply in the message's thread.
+    const job = sent.find((x) => x.queue === 'channel')!;
+    await channelJob(ctx, job.data as never);
+    expect(lark.calls.at(-1)!.args.slice(0, 4)).toEqual([
+      'im',
+      '+messages-reply',
+      '--message-id',
+      e.message_id,
+    ]);
+    expect(lark.calls.at(-1)!.input).toBe('Opening an issue for a dark mode toggle.');
 
     const w = await item('received');
     await requestPickedUp(
@@ -372,17 +409,45 @@ describe('what comes from Feishu (docs/decisions/0054)', () => {
     );
     const [t] = await database.db.select().from(channelThreads);
     expect(t).toMatchObject({ workItemId: w, rootMessageId: e.message_id });
-    expect(sent.map((s) => s.queue)).toEqual(['channel']);
     const ledger = await database.db.select().from(channelMessages).orderBy(channelMessages.createdAt);
-    expect(ledger.map((m) => [m.direction, m.workItemId, m.text])).toEqual([
-      ['in', w, 'Add a dark mode toggle\nIt should remember the choice.'],
-      ['out', w, 'Picked up as GH #42: u'],
+    expect(ledger.map((m) => [m.direction, m.workItemId, m.note])).toEqual([
+      ['in', w, 'opened an issue'],
+      ['out', null, null],
+      ['out', w, null],
     ]);
 
     // Replies in the request's thread now reach the item.
     expect(
       await handleFeishuEvent(ctx, event({ root_id: e.message_id, content: 'Default to the system theme' })),
     ).toBe('comment');
+  });
+
+  it('answers a question about the project in its thread, and a reply there continues the exchange (0060)', async () => {
+    const { ctx, sent } = context();
+    const q = event({ content: '@_user_1 what is waiting on me?', mentions: [{ key: '@_user_1' }] });
+    expect(await handleFeishuEvent(ctx, q)).toBe('asked');
+    liaisonSays({ reply: 'Nothing waits on you right now.', action: 'none', note: null });
+    await answer(ctx, sent);
+    expect(await database.db.select().from(outbox)).toEqual([]);
+    const prompt = vi.mocked(runRole).mock.calls.at(-1)![1].prompt;
+    expect(prompt).toContain('Mode: project');
+    expect(prompt).toContain('what is waiting on me?');
+    expect(vi.mocked(runRole).mock.calls.at(-1)![1].item).toBeNull();
+
+    const more = event({ root_id: q.message_id, content: 'and tomorrow?' });
+    expect(await handleFeishuEvent(ctx, more)).toBe('asked');
+    expect(sent.filter((x) => x.queue === 'interact').at(-1)!.data).toMatchObject({
+      messageId: more.message_id,
+    });
+    liaisonSays({ reply: 'Same.', action: 'pause', note: null });
+    await answer(ctx, sent);
+    const followUp = vi.mocked(runRole).mock.calls.at(-1)![1].prompt;
+    expect(followUp).toContain('Nothing waits on you right now.');
+    const out = (await database.db.select().from(channelMessages)).filter((m) => m.direction === 'out');
+    expect(out.map((m) => [m.rootMessageId, m.text])).toEqual([
+      [q.message_id, 'Nothing waits on you right now.'],
+      [q.message_id, 'Same.\n\n_To pause work, name the work item (for example #12)._'],
+    ]);
   });
 
   it('takes a top-level message that names an item as a message to that item, not a new request (0059)', async () => {
@@ -397,7 +462,8 @@ describe('what comes from Feishu (docs/decisions/0054)', () => {
     const [m] = await database.db.select().from(channelMessages);
     expect(m).toMatchObject({ workItemId: w, status: 'handled' });
     expect(sent.map((s) => s.queue)).toEqual(['interact']);
-    // Naming nothing it knows, it is a request as before.
+    expect(sent[0]!.data).toMatchObject({ workItemId: w });
+    // Naming nothing it knows, it is for the project.
     expect(
       await handleFeishuEvent(
         ctx,
@@ -406,13 +472,15 @@ describe('what comes from Feishu (docs/decisions/0054)', () => {
           mentions: [{ key: '@_user_1', name: 'Factory' }],
         }),
       ),
-    ).toBe('issue_requested');
+    ).toBe('asked');
   });
 
-  it('takes a direct message to the bot as a request, for the one project that lists the sender', async () => {
-    const { ctx } = context();
+  it('takes a direct message to the bot, for the one project that lists the sender', async () => {
+    const { ctx, sent } = context();
     const dm = event({ chat_id: 'oc_dm_alice', chat_type: 'p2p', content: 'Fix the footer year' });
-    expect(await handleFeishuEvent(ctx, dm)).toBe('issue_requested');
+    expect(await handleFeishuEvent(ctx, dm)).toBe('asked');
+    liaisonSays({ reply: 'On it.', action: 'request', note: 'Fix the footer year' });
+    await answer(ctx, sent);
     const op = ((await database.db.select().from(outbox))[0]!.payload as { op: { body: string } }).op;
     expect(channelRequest(op.body)).toEqual({
       channel: 'feishu',
@@ -425,21 +493,26 @@ describe('what comes from Feishu (docs/decisions/0054)', () => {
     ).toBe('not_a_project_chat');
   });
 
-  it('with bot_open_id set, only a mention of the bot is a request', async () => {
+  it('with bot_open_id set, only a mention of the bot is for the factory', async () => {
     await database.db.update(projects).set({ config: config({ bot_open_id: 'ou_bot' }) });
     const { ctx } = context();
     const other = event({ content: '@_user_1 can you look?', mentions: [{ key: '@_user_1', id: 'ou_bob' }] });
     expect(await handleFeishuEvent(ctx, other)).toBe('ignored');
     const bot = event({ content: '@_user_1 add a sitemap', mentions: [{ key: '@_user_1', id: 'ou_bot' }] });
-    expect(await handleFeishuEvent(ctx, bot)).toBe('issue_requested');
+    expect(await handleFeishuEvent(ctx, bot)).toBe('asked');
   });
 
-  it('opens nothing when intake from Feishu is off', async () => {
+  it('answers but opens nothing when intake from Feishu is off', async () => {
     await database.db.update(projects).set({ config: config({ intake: false }) });
-    const { ctx } = context();
+    const { ctx, sent } = context();
     const e = event({ content: '@_user_1 do it', mentions: [{ key: '@_user_1' }] });
-    expect(await handleFeishuEvent(ctx, e)).toBe('ignored');
+    expect(await handleFeishuEvent(ctx, e)).toBe('asked');
+    expect(sent[0]!.data).toMatchObject({ canRequest: false });
+    liaisonSays({ reply: 'I would open an issue.', action: 'request', note: 'Do it' });
+    await answer(ctx, sent);
     expect(await database.db.select().from(outbox)).toEqual([]);
+    const reply = (await database.db.select().from(channelMessages)).find((m) => m.direction === 'out')!;
+    expect(reply.text).toContain('Opening issues from Feishu is not available for this project');
   });
 });
 

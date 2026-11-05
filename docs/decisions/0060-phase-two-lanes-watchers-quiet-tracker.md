@@ -82,14 +82,23 @@ Adding the trigger label starts it. One per item (`follow_ups.checked`, outbox k
 ## 4. Conversation without a work item (continuous)
 
 A top-level message that names no item (0059) was always a request for work. Now the liaison reads it first, in
-project mode: the project's open items with their state and what waits on whom, today's spend and the preferences.
-It answers ("what are you working on?", "what is waiting on me?") or returns `action: request` with the work in
-`note`, which becomes the issue as before. The `interaction` contract's `action` gains `request`.
+project mode (`Mode: project`): the project's open items with their state and what each waits on, the last week's
+finished items, today's spend against the cap, the earlier exchanges that named no item (on every channel) and the
+preferences. It answers ("what are you working on?", "what is waiting on me?") or returns `action: request` with the
+issue in `note` (the title on the first line), which opens the issue as before (`issue.requested`, the trigger label,
+the `kind=channel` marker). The `interaction` contract's `action` gains `request`. Other actions need an item: the
+reply asks the person to name it. In item mode `request` is refused the same way (new work is asked for in a new
+message).
 
-- Feishu: a top-level message to the bot. The answer is a reply in the message's thread.
-- Console: **Ask the factory** on the Monitor, with the recent exchanges.
-- The ledger keeps these with no work item. Project-mode runs are recorded with no work item and counted in the day's
-  spend (the run cap is the role's and what the day has left).
+- Feishu: a top-level message to the bot from someone on the allowed list. The answer is a reply in the message's
+  thread, and a reply in that thread continues the exchange. When the message becomes an issue, the item takes the
+  thread, as before. `channels.feishu.intake: false` still lets people ask; the liaison then answers but opens nothing.
+- Console: **Ask the factory** on the Monitor, with the recent exchanges (`GET`/`POST /api/projects/:id/conversation`,
+  `/messages`). A request opens the issue when the project has a tracker binding.
+- Channels gain `answer()`: the reply to a message that named no item, where it was written. The ledger keeps these
+  rows with no work item; a message that became an issue moves to that item's conversation.
+- A project-mode run has no `runs` row (runs belong to a work item). Like role test runs, its cost is a
+  `conversation.run` event counted in the day's spend; the run's cap is the role's and what the day has left.
 
 ## 5. One person, every channel (continuous)
 

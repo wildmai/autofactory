@@ -25,6 +25,8 @@ export type RoleRunResult = {
 /**
  * Runs a role once outside a task: supervisor modes, the Jev fallback and analyst clarify runs. The run is
  * read-only (control roles always are) in the project's clone, recorded in `runs` and counted in spend.
+ * With no work item (docs/decisions/0060: the liaison answering about the project), nothing is recorded in `runs`:
+ * a `conversation.run` event carries the cost into the day's spend, as role test runs do.
  */
 export async function runRole(
   ctx: AppContext,
@@ -55,38 +57,21 @@ export async function runRole(
     group: 'control' as const,
     permissions: { claude: { permission_mode: 'plan' as const }, codex: { sandbox: 'read-only' as const } },
   };
-  if (!a.item) throw new Error('role runs need a work item');
+  const itemId = a.item?.id ?? null;
   // Docs/decisions/0030: no more than the work item and the day have left.
   const cost = await runCostCap(ctx.db, {
     roleCapUsd: role.budget.max_cost_usd,
-    workItemId: a.item.id,
+    workItemId: itemId,
     projectId: a.project.id,
     timeZone: config.project.timezone,
     dailyUsd: config.budgets.daily_usd,
   });
   readOnly.budget = { ...role.budget, max_cost_usd: cost.capUsd };
   const runId = newId();
-  await ctx.db.insert(runs).values({
-    id: runId,
-    workItemId: a.item.id,
-    kind: a.kind,
-    roleId: role.id,
-    roleVersion: role.version,
-    harness: role.harness,
-    harnessVersion: ctx.harnessVersions[role.harness] ?? 'unknown',
-    argv: [],
-    status: 'running',
-    startedAt: new Date(),
-  });
-  await appendEvent(ctx.db, {
-    projectId: a.project.id,
-    workItemId: a.item.id,
-    runId,
-    type: 'run.started',
-    data: { role: role.id, kind: a.kind, label: a.label },
-  });
+  if (itemId)
+    await recordStart(ctx, { runId, itemId, projectId: a.project.id, kind: a.kind, role, label: a.label });
   // Docs/decisions/0032: say which CLI a run waits on, so a run that hangs shows in the log.
-  const log = ctx.logger.child({ project: a.project.slug, work_item: a.item.id, job: a.kind });
+  const log = ctx.logger.child({ project: a.project.slug, work_item: itemId ?? undefined, job: a.kind });
   log.info(
     {
       run: runId,
@@ -101,18 +86,13 @@ export async function runRole(
     },
     'run started',
   );
-  const controller = ctx.runs.register(runId, a.item.id, null);
+  const controller = ctx.runs.register(runId, itemId ?? `project:${a.project.id}`, null);
   const publish = logAgentEvents(
     log,
     runId,
     throttleEvents((e) => {
-      storeRunLog(ctx, {
-        projectId: a.project.id,
-        workItemId: a.item!.id,
-        runId,
-        type: 'run.log',
-        data: e,
-      });
+      if (itemId)
+        storeRunLog(ctx, { projectId: a.project.id, workItemId: itemId, runId, type: 'run.log', data: e });
     }),
   );
   try {
@@ -132,45 +112,23 @@ export async function runRole(
       controller.signal,
     );
     noteUsageLimit(ctx, role.harness, r);
-    await ctx.db
-      .update(runs)
-      .set({
-        status: r.error === 'cancelled' ? 'cancelled' : r.status,
-        exitCode: r.exitCode,
-        sessionId: r.sessionId,
-        endedAt: new Date(),
-        usage: {
-          input_tokens: r.usage.inputTokens,
-          output_tokens: r.usage.outputTokens,
-          cost_usd: r.usage.costUsd,
-          cost_source: r.usage.costSource,
-          ...(r.usage.sessionCostUsd !== undefined ? { session_cost_usd: r.usage.sessionCostUsd } : {}),
-        },
-        transcriptPath: r.transcriptPath,
-        argv: r.argv,
-        output: r.output as object | null,
-        outputValid: r.status === 'succeeded',
-        error: r.error ?? (r.validationErrors.length ? r.validationErrors.join('; ') : null),
-      })
-      .where(eq(runs.id, runId));
-    await refreshSpent(ctx.db, a.item.id);
     log.info(
       { run: runId, status: r.status, error: r.error ?? undefined, cost_usd: r.usage.costUsd },
       'run finished',
     );
-    await appendEvent(ctx.db, {
-      projectId: a.project.id,
-      workItemId: a.item.id,
-      runId,
-      type: 'run.finished',
-      data: {
-        status: r.status,
-        cost_usd: r.usage.costUsd,
-        label: a.label,
-        permission_denials: r.permissionDenials ?? [],
-        refusals: r.toolRefusals ?? [],
-      },
-    });
+    if (itemId) await recordEnd(ctx, { runId, itemId, projectId: a.project.id, label: a.label, r });
+    else
+      await appendEvent(ctx.db, {
+        projectId: a.project.id,
+        type: 'conversation.run',
+        data: {
+          role: role.id,
+          label: a.label,
+          status: r.status,
+          cost_usd: r.usage.costUsd,
+          error: r.error ?? null,
+        },
+      });
     ctx.notify();
     return {
       output: r.status === 'succeeded' ? r.output : null,
@@ -182,4 +140,85 @@ export async function runRole(
   } finally {
     ctx.runs.release(runId);
   }
+}
+
+async function recordStart(
+  ctx: AppContext,
+  a: {
+    runId: string;
+    itemId: string;
+    projectId: string;
+    kind: 'supervisor' | 'jev_fallback' | 'worker';
+    role: { id: string; version: number; harness: 'claude_code' | 'codex' };
+    label: string;
+  },
+): Promise<void> {
+  const { runId, role } = a;
+  await ctx.db.insert(runs).values({
+    id: runId,
+    workItemId: a.itemId,
+    kind: a.kind,
+    roleId: role.id,
+    roleVersion: role.version,
+    harness: role.harness,
+    harnessVersion: ctx.harnessVersions[role.harness] ?? 'unknown',
+    argv: [],
+    status: 'running',
+    startedAt: new Date(),
+  });
+  await appendEvent(ctx.db, {
+    projectId: a.projectId,
+    workItemId: a.itemId,
+    runId,
+    type: 'run.started',
+    data: { role: role.id, kind: a.kind, label: a.label },
+  });
+}
+
+async function recordEnd(
+  ctx: AppContext,
+  a: {
+    runId: string;
+    itemId: string;
+    projectId: string;
+    label: string;
+    r: Awaited<ReturnType<AppContext['harnesses']['claude_code']['run']>>;
+  },
+): Promise<void> {
+  const { r, runId } = a;
+  await ctx.db
+    .update(runs)
+    .set({
+      status: r.error === 'cancelled' ? 'cancelled' : r.status,
+      exitCode: r.exitCode,
+      sessionId: r.sessionId,
+      endedAt: new Date(),
+      usage: {
+        input_tokens: r.usage.inputTokens,
+        output_tokens: r.usage.outputTokens,
+        cost_usd: r.usage.costUsd,
+        cost_source: r.usage.costSource,
+        ...(r.usage.sessionCostUsd !== undefined ? { session_cost_usd: r.usage.sessionCostUsd } : {}),
+      },
+      transcriptPath: r.transcriptPath,
+      argv: r.argv,
+      output: r.output as object | null,
+      outputValid: r.status === 'succeeded',
+      error: r.error ?? (r.validationErrors.length ? r.validationErrors.join('; ') : null),
+    })
+    .where(eq(runs.id, runId));
+  await refreshSpent(ctx.db, a.itemId);
+  await appendEvent(ctx.db, {
+    projectId: a.projectId,
+    workItemId: a.itemId,
+    runId,
+    type: 'run.finished',
+    data: {
+      status: r.status,
+      cost_usd: r.usage.costUsd,
+      label: a.label,
+      permission_denials: r.permissionDenials ?? [],
+      refusals: r.toolRefusals ?? [],
+    },
+  });
 }

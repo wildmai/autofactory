@@ -59,6 +59,8 @@ function apply(e: FactoryEvent): void {
   inv(['events']);
   inv(['attention']);
   if (e.workItemId) inv(['work-item', e.workItemId]);
+  else if (e.type.startsWith('message.') || e.type === 'issue.requested')
+    inv(['project', e.projectId, 'conversation']);
   if (e.runId) inv(['run-log', e.runId]);
 }
 

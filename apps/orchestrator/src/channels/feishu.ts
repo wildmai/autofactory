@@ -6,7 +6,7 @@
 import { type Db, and, channelMessages, channelThreads, eq, newId, projects, workItems } from '@factory/db';
 import type { FactoryConfig } from '@factory/registry';
 import { type AppContext, configOf } from '../context';
-import { itemNamed, messageKey, receiveMessage, requestIssue } from '../conversation';
+import { askFactory, itemNamed, messageKey, projectExchange, receiveMessage } from '../conversation';
 import type { Channel } from './channel';
 import { FeishuEvent, type Lark, plainText } from './lark';
 
@@ -26,6 +26,10 @@ export const feishuChannel: Channel = {
     if (!f || (message.kind === 'plan' && f.forward !== 'all')) return false;
     await queueChannel(ctx, projectId, message.workItemId, message.text, message.key);
     return true;
+  },
+  // Docs/decisions/0060: the answer to a message that named no item, in that message's thread.
+  async answer(ctx, a) {
+    await queueChannel(ctx, a.projectId, null, a.text, a.key, a.origin.root);
   },
   // A work item made from a Feishu request takes the request's thread, and the requester hears where it went.
   async pickedUp(ctx, item, origin) {
@@ -51,15 +55,17 @@ export const feishuChannel: Channel = {
   },
 };
 
-export type ChannelJobData = { workItemId: string; key: string };
+/** `workItemId` null: an answer about the project, a reply to the message that rooted its thread (0060). */
+export type ChannelJobData = { workItemId: string | null; key: string };
 
 /** Records the outgoing message and queues its delivery (a job: never inline, section 3). */
 export async function queueChannel(
   ctx: AppContext,
   projectId: string,
-  workItemId: string,
+  workItemId: string | null,
   text: string,
   key: string,
+  replyTo: string | null = null,
 ): Promise<void> {
   const [project] = await ctx.db.select().from(projects).where(eq(projects.id, projectId));
   const chatId = project ? configOf(project).channels.feishu.chat_id : '';
@@ -73,6 +79,7 @@ export async function queueChannel(
       direction: 'out',
       chatId,
       text,
+      rootMessageId: replyTo,
       idempotencyKey: messageKey(key),
       status: 'queued',
     })
@@ -92,6 +99,7 @@ export async function channelJob(ctx: AppContext, d: ChannelJobData): Promise<vo
     .from(channelMessages)
     .where(and(eq(channelMessages.channel, CHANNEL), eq(channelMessages.idempotencyKey, d.key)));
   if (!msg || msg.status === 'sent') return;
+  if (!d.workItemId) return projectReply(ctx, ctx.lark, d, msg);
   const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, d.workItemId));
   if (!item) return;
   const thread = await threadOf(ctx.db, item.id);
@@ -151,6 +159,43 @@ export async function channelJob(ctx: AppContext, d: ChannelJobData): Promise<vo
   ctx.notify();
 }
 
+/** An answer about the project: a reply in the thread of the message it answers. */
+async function projectReply(
+  ctx: AppContext,
+  lark: Lark,
+  d: ChannelJobData,
+  msg: typeof channelMessages.$inferSelect,
+): Promise<void> {
+  if (!msg.rootMessageId) throw new Error('a project answer needs the message it replies to');
+  try {
+    const r = await lark.run<{ message_id?: string }>(
+      [
+        'im',
+        '+messages-reply',
+        '--message-id',
+        msg.rootMessageId,
+        '--reply-in-thread',
+        '--markdown',
+        '-',
+        '--idempotency-key',
+        d.key,
+      ],
+      msg.text,
+    );
+    await ctx.db
+      .update(channelMessages)
+      .set({ status: 'sent', messageId: r?.message_id ?? null })
+      .where(eq(channelMessages.id, msg.id));
+  } catch (err) {
+    await ctx.db
+      .update(channelMessages)
+      .set({ status: 'failed', note: String((err as Error).message).slice(0, 500) })
+      .where(eq(channelMessages.id, msg.id));
+    throw err;
+  }
+  ctx.notify();
+}
+
 export async function threadOf(db: Db, workItemId: string) {
   const [t] = await db
     .select()
@@ -168,7 +213,8 @@ export type InboundResult =
   | 'ignored'
   | 'comment'
   | 'commands'
-  | 'issue_requested';
+  | 'issue_requested'
+  | 'asked';
 
 /**
  * The project a message is for: the one whose thread it replies in; else, in a group, the project that names the chat;
@@ -242,7 +288,20 @@ export async function handleFeishuEvent(ctx: AppContext, raw: unknown): Promise<
   if (!allowed)
     return (await record('ignored', 'not on the allowed list')).length ? 'not_allowed' : 'duplicate';
 
+  const ask = (rootMessageId: string | null) =>
+    askFactory(ctx, {
+      projectId: project.id,
+      channel: CHANNEL,
+      messageId: e.message_id,
+      chatId: e.chat_id,
+      rootMessageId,
+      author: { id: e.sender_id, name: allowed.name ?? null },
+      text,
+      canRequest: f.intake,
+    });
   if (!thread) {
+    // Docs/decisions/0060: a reply in the thread of an earlier question to the factory continues that exchange.
+    if (root && text && (await projectExchange(ctx.db, project.id, CHANNEL, root))) return ask(root);
     if (root)
       return (await record('ignored', 'a thread the factory does not own')).length
         ? 'not_a_factory_thread'
@@ -264,18 +323,9 @@ export async function handleFeishuEvent(ctx: AppContext, raw: unknown): Promise<
       });
       return r === 'no_item' ? 'ignored' : r;
     }
-    if (!f.intake) return (await record('ignored', 'not a request')).length ? 'ignored' : 'duplicate';
-    // `@bot <request>`: the first line is the title; the item takes the message's thread once it exists.
-    const [first = text, ...rest] = text.split('\n');
-    const requested = await requestIssue(ctx, {
-      projectId: project.id,
-      origin: { channel: CHANNEL, chat: e.chat_id, message: e.message_id },
-      requester: { id: e.sender_id, name: allowed.name ?? null },
-      text,
-      title: first.length > 80 ? `${first.slice(0, 79)}…` : first,
-      body: rest.join('\n').trim() || text,
-    });
-    return requested ? 'issue_requested' : 'duplicate';
+    // Docs/decisions/0060: a question about the project, or a request for work: the liaison reads it first. When it is
+    // work, the issue it opens takes this message's thread.
+    return ask(null);
   }
   // Like write access on the tracker: the allowed list may answer, approve and command.
   const r = await receiveMessage(ctx, {

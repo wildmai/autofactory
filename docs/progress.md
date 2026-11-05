@@ -723,3 +723,6 @@ or rule ids.
   then goes ahead with stated assumptions through the new engine event `wait.expired`. `policies.reminders`.
 - Follow-ups: with `policies.propose_follow_ups`, reported follow-ups and open minor findings become one
   `factory:proposed` issue per item, started only when someone adds the trigger label.
+- Conversation without a work item: a top-level Feishu message, or **Ask the factory** on the Monitor, goes to the
+  liaison in project mode. It answers about the project (open work and what it waits on, today's spend) in the
+  message's thread or the console panel, and opens the issue when the message asks for work (`action: request`).

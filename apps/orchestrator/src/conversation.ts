@@ -5,6 +5,9 @@
 //   message.received   a person said something about a work item (an issue comment, a Feishu reply, a console reply)
 //   message.posted     the factory said something to people about a work item (a person-facing comment on the issue)
 //
+// Docs/decisions/0060: a message that names no work item ("what are you working on?") is `message.received` with no
+// work item. The liaison answers it about the project as a whole, and opens an issue when it asks for work.
+//
 // Channels (channels/*.ts) are adapters: they turn their own input into these calls and deliver posted messages where
 // people are. The tracker is the record: every message from elsewhere is mirrored onto the issue. Every message in or
 // out, on every channel, is a `channel_messages` row, so a work item's whole conversation is one query.
@@ -15,7 +18,9 @@ import {
   appendEvent,
   asc,
   channelMessages,
+  desc,
   eq,
+  isNull,
   newId,
   notInArray,
   or,
@@ -245,6 +250,87 @@ export async function receiveMessage(ctx: AppContext, m: IncomingMessage): Promi
   return 'comment';
 }
 
+/** A message to the factory that names no work item (docs/decisions/0060). */
+export type ProjectMessage = {
+  projectId: string;
+  channel: RequestChannel;
+  messageId: string;
+  chatId: string;
+  /** The thread it is in: the first message of an exchange, or this one. */
+  rootMessageId: string | null;
+  author: { id: string; name: string | null };
+  text: string;
+  /** Whether it may become an issue (Feishu: `channels.feishu.intake`). */
+  canRequest: boolean;
+};
+
+/**
+ * Docs/decisions/0060: the conversation without a work item. Only people who may command the factory get here (the
+ * channel checked); the liaison answers about the project and opens an issue when the message asks for work.
+ */
+export async function askFactory(ctx: AppContext, m: ProjectMessage): Promise<'asked' | 'duplicate'> {
+  const recorded = await ctx.db
+    .insert(channelMessages)
+    .values({
+      id: newId(),
+      projectId: m.projectId,
+      workItemId: null,
+      channel: m.channel,
+      direction: 'in',
+      chatId: m.chatId,
+      messageId: m.messageId,
+      rootMessageId: m.rootMessageId ?? m.messageId,
+      authorId: m.author.id,
+      authorName: m.author.name,
+      text: m.text,
+      status: 'handled',
+    })
+    .onConflictDoNothing()
+    .returning({ id: channelMessages.id });
+  if (!recorded.length) return 'duplicate';
+  const who = nameOf(m.author);
+  await appendEvent(ctx.db, {
+    projectId: m.projectId,
+    type: 'message.received',
+    data: { channel: m.channel, message: m.messageId, author: who },
+  });
+  await ctx.queue.send(
+    'interact',
+    {
+      projectId: m.projectId,
+      workItemId: null,
+      channel: m.channel,
+      messageId: m.messageId,
+      actor: `${who} (${CHANNEL_LABEL[m.channel]})`,
+      canCommand: true,
+      canRequest: m.canRequest,
+    } satisfies InteractData,
+    { singletonKey: `interact:${m.channel}:${m.messageId}` },
+  );
+  ctx.notify();
+  return 'asked';
+}
+
+/**
+ * The project-level exchange a channel message continues: the ledger row of a message to the factory that named no
+ * work item, by its id (a Feishu thread's root). Null when the message is not one.
+ */
+export async function projectExchange(db: Db, projectId: string, channel: string, messageId: string) {
+  const [row] = await db
+    .select()
+    .from(channelMessages)
+    .where(
+      and(
+        eq(channelMessages.projectId, projectId),
+        eq(channelMessages.channel, channel),
+        eq(channelMessages.messageId, messageId),
+        eq(channelMessages.direction, 'in'),
+        isNull(channelMessages.workItemId),
+      ),
+    );
+  return row && row.status === 'handled' ? row : null;
+}
+
 /**
  * The one work item of the project a message names (`#12`, `GH #12`, `STO-91`), or null when it names none or several.
  * Docs/decisions/0059: a top-level message about existing work is a message to that work, not a new request.
@@ -270,6 +356,8 @@ export type IssueRequest = {
   text: string;
   title: string;
   body: string;
+  /** The message is in the ledger already (the liaison read it first, docs/decisions/0060). */
+  recorded?: boolean;
 };
 
 /**
@@ -284,24 +372,37 @@ export async function requestIssue(
   const { config } = await loadProject(ctx.db, req.projectId);
   const provider = issueProvider(config);
   if (!provider) throw new Error('the project has no GitHub or Linear binding');
-  const recorded = await ctx.db
-    .insert(channelMessages)
-    .values({
-      id: newId(),
-      projectId: req.projectId,
-      channel: req.origin.channel,
-      direction: 'in',
-      chatId: req.origin.chat ?? req.origin.channel,
-      messageId: req.origin.message,
-      rootMessageId: req.origin.message,
-      authorId: req.requester.id,
-      authorName: req.requester.name,
-      text: req.text,
-      status: 'handled',
-      note: 'opened an issue',
-    })
-    .onConflictDoNothing()
-    .returning({ id: channelMessages.id });
+  const recorded = req.recorded
+    ? await ctx.db
+        .update(channelMessages)
+        .set({ note: 'opened an issue' })
+        .where(
+          and(
+            eq(channelMessages.projectId, req.projectId),
+            eq(channelMessages.channel, req.origin.channel),
+            eq(channelMessages.messageId, req.origin.message),
+            isNull(channelMessages.note),
+          ),
+        )
+        .returning({ id: channelMessages.id })
+    : await ctx.db
+        .insert(channelMessages)
+        .values({
+          id: newId(),
+          projectId: req.projectId,
+          channel: req.origin.channel,
+          direction: 'in',
+          chatId: req.origin.chat ?? req.origin.channel,
+          messageId: req.origin.message,
+          rootMessageId: req.origin.message,
+          authorId: req.requester.id,
+          authorName: req.requester.name,
+          text: req.text,
+          status: 'handled',
+          note: 'opened an issue',
+        })
+        .onConflictDoNothing()
+        .returning({ id: channelMessages.id });
   if (!recorded.length) return null;
   const requestId = recorded[0]!.id;
   const who = nameOf(req.requester);
@@ -430,6 +531,34 @@ export async function conversationOf(db: Db, workItemId: string): Promise<Conver
       ),
     )
     .orderBy(asc(channelMessages.createdAt));
+  return entriesOf(rows);
+}
+
+/**
+ * Docs/decisions/0060: the project's conversation that names no work item, on every channel, newest `limit` entries
+ * in time order. A message that became an issue moves to that item's conversation.
+ */
+export async function projectConversation(
+  db: Db,
+  projectId: string,
+  limit = 40,
+): Promise<ConversationEntry[]> {
+  const rows = await db
+    .select()
+    .from(channelMessages)
+    .where(
+      and(
+        eq(channelMessages.projectId, projectId),
+        isNull(channelMessages.workItemId),
+        or(eq(channelMessages.direction, 'out'), eq(channelMessages.status, 'handled')),
+      ),
+    )
+    .orderBy(desc(channelMessages.createdAt))
+    .limit(limit);
+  return entriesOf(rows.reverse());
+}
+
+function entriesOf(rows: Array<typeof channelMessages.$inferSelect>): ConversationEntry[] {
   const out: ConversationEntry[] = [];
   const byKey = new Map<string, Extract<ConversationEntry, { from: 'factory' }>>();
   for (const r of rows) {

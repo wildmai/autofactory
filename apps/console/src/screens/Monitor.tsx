@@ -16,6 +16,7 @@ import {
   useMetrics,
   useWorkItems,
 } from '../api';
+import { AskFactory } from '../components/AskFactory';
 import { useProject } from '../components/Layout';
 import { NewIssue } from '../components/NewIssue';
 import { act } from '../components/Toast';
@@ -303,6 +304,8 @@ export function Monitor() {
               <AttentionCard key={a.workItemId ?? a.harness ?? a.op ?? a.since} a={a} />
             ))}
           </section>
+
+          <AskFactory />
 
           <section aria-labelledby="cap-h" className="card">
             <h2 id="cap-h">Capacity</h2>

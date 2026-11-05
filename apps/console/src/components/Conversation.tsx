@@ -137,7 +137,8 @@ export function Conversation({ item, open }: { item: WorkItem; open: boolean }) 
           </label>
           <div className="spread" style={{ alignItems: 'center' }}>
             <span className="small muted">
-              Posted to the issue as yours. A line starting with /factory runs as a command. Ctrl+Enter sends.
+              Posted to the issue as yours. Write as you would to a colleague: the factory answers here and
+              does what you ask (change the plan, pause, stop, approve). Ctrl+Enter sends.
             </span>
             <button type="submit" className="btn primary" disabled={busy || !text.trim()}>
               {item.state === 'needs_info' ? 'Send answer' : 'Send'}

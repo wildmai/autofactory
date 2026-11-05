@@ -694,3 +694,18 @@ or rule ids.
 - Fixed: a live stream opened for a newly selected project started at the newest event, so a binding verified while
   the console switched to it stayed "Verifying…" until the 30 s refetch. The server now fixes the stream's starting
   point before it answers, and the console refetches once whenever the stream opens.
+
+## Two layers, events, people first, a watchdog (0059)
+
+- The interaction layer: a free-text message from someone who may command the factory, on any channel and in any
+  state but needs_info, goes to the new `liaison` role on its own `interact` lane. It starts fresh from the ledger
+  (state, plan, tasks, decisions, the whole conversation, preferences), answers where the person wrote, and may ask
+  for replan, pause, resume, stop, approve, retry or type, which code applies through the same commands under the
+  person's own permission. Plan A agreed in one channel and Plan B in a plain GitHub comment now replans the running
+  work (e2e: `follows Plan A from one channel, then Plan B…`). A message between people gets no answer; a stranger's
+  is recorded and left alone. New contract: `interaction`.
+- A top-level Feishu message that names an item (`#12`, `GH #12`, `STO-91`) is a message to it, not a new issue.
+- The watchdog: a database probe every 15 s; `factory start` restarts its embedded Postgres when it stops answering,
+  and after 2 minutes down the process exits for the service manager. Tracker writes that fail on an outage are
+  retried for about a day instead of dying after four minutes; dead writes come back when the binding verifies again
+  or from Retry on the Monitor.

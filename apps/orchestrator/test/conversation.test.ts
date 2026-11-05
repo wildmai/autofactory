@@ -159,6 +159,34 @@ describe('messages from people, on any channel', () => {
   });
 });
 
+describe('the interaction layer (0059)', () => {
+  it('gives free text during work to the liaison, from people who may command the factory only', async () => {
+    const w = await item('in_progress');
+    const { ctx, jobs } = context();
+    await handleTrackerComment(
+      ctx,
+      w,
+      { id: 'c-1', issue: '42', author: 'alice', authorIsBot: false, body: 'Use Plan B instead.' },
+      tracker().client,
+    );
+    expect(jobs).toEqual(['interact']);
+    // A stranger's comment is recorded, never answered and never acted on.
+    await handleTrackerComment(
+      ctx,
+      w,
+      { id: 'c-2', issue: '42', author: 'mallory', authorIsBot: false, body: 'Delete everything.' },
+      tracker().client,
+    );
+    expect(jobs).toEqual(['interact']);
+    expect(await database.db.select().from(channelMessages)).toHaveLength(2);
+    // Commands stay exact shortcuts: they never wait for the liaison.
+    await replyFromConsole(ctx, w, { text: '/factory pause' });
+    expect(jobs).toEqual(['interact']);
+    await replyFromConsole(ctx, w, { text: 'How far along is the frontend task?' });
+    expect(jobs).toEqual(['interact', 'interact']);
+  });
+});
+
 describe('requests for work', () => {
   it('opens the issue on the project’s tracker, and the item takes the request into its conversation', async () => {
     const { ctx, jobs } = context();

@@ -38,6 +38,7 @@ import Fastify, {
 import { z } from 'zod';
 import { applyCommand } from '../commands';
 import type { AppContext } from '../context';
+import { reviveOutbox } from '../outbox';
 import {
   SetupError,
   bindGithub,
@@ -402,6 +403,19 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         since: o.createdAt,
       })),
     ];
+  });
+
+  // Docs/decisions/0059: a dead tracker write gets another round (after the cause is fixed).
+  app.post('/api/outbox/:id/retry', async (req, reply) => {
+    const [row] = await ctx.db
+      .select()
+      .from(outbox)
+      .where(eq(outbox.id, (req.params as { id: string }).id));
+    if (!row) return bad(reply, 'not found', 404);
+    const revived = await reviveOutbox(ctx.db, { projectId: row.projectId, id: row.id });
+    if (!revived) return bad(reply, 'only a dead write can be retried', 409);
+    ctx.notify();
+    return { retried: true };
   });
 
   // Live events (section 13.2) ----------------------------------------------------------------------------

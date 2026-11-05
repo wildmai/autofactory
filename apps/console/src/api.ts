@@ -233,6 +233,7 @@ export type Attention = {
   state?: WorkState;
   reason: string | null;
   op?: string;
+  outboxId?: string;
   since: string;
 };
 export type RoleSpec = {

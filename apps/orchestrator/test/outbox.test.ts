@@ -1,10 +1,18 @@
 import { events, type Database, newId, outbox, projects, trackerLinks } from '@factory/db';
 import { eq } from '@factory/db';
 import { resetTestDb, truncateAll } from '@factory/db/testing';
-import { FakeTracker } from '@factory/trackers';
+import { FakeTracker, TrackerHttpError } from '@factory/trackers';
 import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { MAX_ATTEMPTS, OutboxSender, enqueueOutbox, linkRef } from '../src/outbox';
+import {
+  MAX_ATTEMPTS,
+  OUTAGE_ATTEMPTS,
+  OutboxSender,
+  enqueueOutbox,
+  isOutage,
+  linkRef,
+  reviveOutbox,
+} from '../src/outbox';
 
 let database: Database;
 let tracker: FakeTracker;
@@ -93,8 +101,9 @@ describe('outbox', () => {
     expect(tracker.issues.get(parent.externalId)!.subIssues).toEqual([l!.externalId]);
   });
 
-  it('retries with backoff and marks a row dead after 8 attempts with an attention event', async () => {
+  it('marks a refused request dead after 8 attempts with an attention event', async () => {
     tracker.failNext = 100;
+    tracker.failError = new TrackerHttpError('gh api: HTTP 422 Validation Failed', 422);
     await enqueueOutbox(database.db, {
       projectId,
       provider: 'github',
@@ -110,6 +119,42 @@ describe('outbox', () => {
     expect(row).toMatchObject({ status: 'dead', attempts: MAX_ATTEMPTS });
     const ev = await database.db.select().from(events);
     expect(ev.map((e) => e.type).sort()).toEqual(['attention.changed', 'outbox.failed']);
+  });
+
+  it('keeps retrying through an outage for a day, says so once, and revives dead writes (0059)', async () => {
+    tracker.failNext = 1_000;
+    for (const err of [new Error('connect ETIMEDOUT'), new TrackerHttpError('HTTP 502', 502)])
+      expect(isOutage(err)).toBe(true);
+    expect(isOutage(new TrackerHttpError('HTTP 404', 404))).toBe(false);
+    const issue = tracker.openIssue({ title: 'i' });
+    await enqueueOutbox(database.db, {
+      projectId,
+      provider: 'github',
+      op: { op: 'issue.close', issue: issue.externalId, reason: 'completed' },
+      idempotencyKey: 'x',
+    });
+    const s = sender();
+    const run = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        clock += 10 * 60_000;
+        await s.pass();
+      }
+    };
+    await run(20);
+    expect((await database.db.select().from(outbox))[0]).toMatchObject({ status: 'failed', attempts: 20 });
+    const said = (await database.db.select().from(events)).filter((e) => e.type === 'attention.changed');
+    expect(said).toHaveLength(1);
+    expect(String((said[0]!.data as { reason: string }).reason)).toContain('keeps retrying');
+
+    await run(OUTAGE_ATTEMPTS);
+    const [dead] = await database.db.select().from(outbox);
+    expect(dead).toMatchObject({ status: 'dead', attempts: OUTAGE_ATTEMPTS });
+
+    tracker.failNext = 0;
+    expect(await reviveOutbox(database.db, { projectId, provider: 'github' })).toBe(1);
+    expect(await reviveOutbox(database.db, { projectId, provider: 'github' })).toBe(0);
+    await run(1);
+    expect((await database.db.select().from(outbox))[0]).toMatchObject({ status: 'sent' });
   });
 
   it('recovers after a transient failure', async () => {

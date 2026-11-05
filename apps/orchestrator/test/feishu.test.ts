@@ -385,6 +385,30 @@ describe('what comes from Feishu (docs/decisions/0054)', () => {
     ).toBe('comment');
   });
 
+  it('takes a top-level message that names an item as a message to that item, not a new request (0059)', async () => {
+    const w = await item('in_progress');
+    const { ctx, sent } = context();
+    const e = event({
+      content: '@_user_1 how is GH #42 going?',
+      mentions: [{ key: '@_user_1', name: 'Factory' }],
+    });
+    expect(await handleFeishuEvent(ctx, e)).toBe('comment');
+    expect(await database.db.select().from(outbox).where(eq(outbox.op, 'issue.create'))).toEqual([]);
+    const [m] = await database.db.select().from(channelMessages);
+    expect(m).toMatchObject({ workItemId: w, status: 'handled' });
+    expect(sent.map((s) => s.queue)).toEqual(['interact']);
+    // Naming nothing it knows, it is a request as before.
+    expect(
+      await handleFeishuEvent(
+        ctx,
+        event({
+          content: '@_user_1 add a sitemap like #7',
+          mentions: [{ key: '@_user_1', name: 'Factory' }],
+        }),
+      ),
+    ).toBe('issue_requested');
+  });
+
   it('takes a direct message to the bot as a request, for the one project that lists the sender', async () => {
     const { ctx } = context();
     const dm = event({ chat_id: 'oc_dm_alice', chat_type: 'p2p', content: 'Fix the footer year' });

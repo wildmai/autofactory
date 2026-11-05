@@ -46,7 +46,7 @@ import {
 } from '../context';
 import { channelRequest, requestPickedUp } from '../conversation';
 import { duplicateCandidates, matchDuplicate } from '../duplicates';
-import { enqueueOutbox, hash } from '../outbox';
+import { enqueueOutbox, hash, reviveOutbox } from '../outbox';
 import { preferencesBriefing } from '../preferences';
 import { resumeStalled } from '../resume';
 import { sandboxCheck } from '../sandbox';
@@ -559,8 +559,11 @@ export async function verifyJob(ctx: AppContext, data: { bindingId: string }): P
     type: 'binding.verified',
     data: { binding: binding.id, ok, failed: results.filter((r) => !r.ok).map((r) => r.check) },
   });
-  if (ok)
+  if (ok) {
     await ctx.queue.send('reconcile', { bindingId: binding.id }, { singletonKey: `reconcile:${binding.id}` });
+    // Docs/decisions/0059: writes that died while the binding was broken (an expired token) get another round.
+    await reviveOutbox(ctx.db, { projectId: binding.projectId, provider: binding.provider });
+  }
   ctx.notify();
 }
 

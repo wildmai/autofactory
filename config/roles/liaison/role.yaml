@@ -1,0 +1,21 @@
+id: liaison
+name: Liaison
+group: control
+description: Answers people on every channel and turns what they ask for into factory actions. Never edits code.
+harness: claude_code
+model: null
+prompt_file: prompt.md
+workspace: readonly_checkout
+permissions:
+  claude: { permission_mode: plan }
+  codex:  { sandbox: read-only }
+tools:
+  # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
+  # A control role: write tools are always denied (docs/decisions/0035). It stays quick through its budget below:
+  # the liaison answers while the work runs (docs/decisions/0059).
+  allow: ["Read", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
+  deny:  ["Edit", "Write", "Bash(git push:*)"]
+skills: []
+mcp_servers: []
+budget: { max_minutes: 3, max_cycles: 1, max_cost_usd: 0.3, max_turns: 12 }
+output_schema: interaction

@@ -32,6 +32,7 @@ import {
 } from './channels/channel';
 import { applyCommand } from './commands';
 import { type AppContext, issueProvider, loadProject } from './context';
+import type { InteractData } from './interaction';
 import { enqueueOutbox } from './outbox';
 import { ASKING_STATES, queueLearn } from './preferences';
 
@@ -52,6 +53,7 @@ const ATTENTION = new Set([
   'paused',
   'resumed',
   'answer',
+  'reply',
 ]);
 const KINDS = new Set(['preferences', 'autonomy', 'command']);
 
@@ -213,13 +215,44 @@ export async function receiveMessage(ctx: AppContext, m: IncomingMessage): Promi
     ctx.notify();
     return 'commands';
   }
-  // A reply to a question or an escalation may decide something for later work too; only from people who may command
-  // the factory, so a stranger's comment never becomes a project preference (0048).
-  if (ASKING_STATES.has(item.state) && (await m.canCommand().catch(() => false)))
+  // Only people who may command the factory are answered or learned from: a stranger's comment never spends the
+  // project's budget or becomes a project preference (0048).
+  const trusted = await m.canCommand().catch(() => false);
+  // A reply to a question or an escalation may decide something for later work too.
+  if (ASKING_STATES.has(item.state) && trusted)
     await queueLearn(ctx, item, { commentId: sourceId, author: who, body: m.text, kind: 'reply' });
   await ctx.engine.workItem(item.id, { type: 'comment.added', authorIsBot: false });
+  // Docs/decisions/0059: needs_info takes any reply as the answer (triage runs again); anywhere else the interaction
+  // layer reads it, answers, and acts on what it asks.
+  if (trusted && item.state !== 'needs_info')
+    await ctx.queue.send(
+      'interact',
+      {
+        workItemId: item.id,
+        channel: m.channel,
+        messageId: m.messageId,
+        actor,
+        canCommand: true,
+      } satisfies InteractData,
+      { singletonKey: `interact:${m.channel}:${m.messageId}` },
+    );
   ctx.notify();
   return 'comment';
+}
+
+/**
+ * The one work item of the project a message names (`#12`, `GH #12`, `STO-91`), or null when it names none or several.
+ * Docs/decisions/0059: a top-level message about existing work is a message to that work, not a new request.
+ */
+export async function itemNamed(db: Db, projectId: string, text: string) {
+  const github = new Set([...text.matchAll(/(?:^|[^\w/])(?:GH\s*)?#(\d+)\b/gi)].map((m) => m[1]!));
+  const keys = new Set([...text.matchAll(/\b([A-Z][A-Z0-9]{1,9}-\d+)\b/g)].map((m) => m[1]!.toUpperCase()));
+  if (!github.size && !keys.size) return null;
+  const items = await db.select().from(workItems).where(eq(workItems.projectId, projectId));
+  const named = items.filter((i) =>
+    i.provider === 'github' ? github.has(i.externalId) : keys.has(i.externalKey.toUpperCase()),
+  );
+  return named.length === 1 ? named[0]! : null;
 }
 
 // Inbound: requests for work --------------------------------------------------------------------------------------

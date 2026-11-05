@@ -65,7 +65,7 @@ describe('seed content', () => {
   const skills = loadSkills(configDir);
   const mcp = loadMcpServers(configDir);
 
-  it('has the eight seed roles from section 9, and the checker (0029)', () => {
+  it('has the eight seed roles from section 9, the checker (0029) and the liaison (0059)', () => {
     expect(roles.map((r) => r.spec.id).sort()).toEqual([
       'analyst',
       'architect',
@@ -73,6 +73,7 @@ describe('seed content', () => {
       'checker',
       'deployer',
       'frontend',
+      'liaison',
       'reviewer',
       'supervisor',
       'tester',
@@ -128,7 +129,7 @@ describe('role versions', () => {
   });
 
   it('seeds once, drafts do not run, publish makes them current', async () => {
-    expect((await seedRoles(database.db, configDir)).length).toBe(9);
+    expect((await seedRoles(database.db, configDir)).length).toBe(10);
     expect(await seedRoles(database.db, configDir)).toEqual([]);
     const v1 = (await currentRoleVersion(database.db, 'backend'))!;
     expect(v1.version).toBe(1);

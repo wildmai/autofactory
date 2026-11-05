@@ -15,6 +15,9 @@ export type Database = { db: Db; pool: pg.Pool; close(): Promise<void> };
 
 export function createDb(url: string, opts: { max?: number } = {}): Database {
   const pool = new pg.Pool({ connectionString: url, max: opts.max ?? 5 });
+  // An idle connection whose server went away (a restarted database) must not end the process: the next query fails
+  // and is retried on a new connection, and the watchdog sees the outage (docs/decisions/0059).
+  pool.on('error', () => {});
   const db = drizzle(pool, { schema });
   return { db, pool, close: () => pool.end() };
 }

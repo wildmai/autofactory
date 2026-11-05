@@ -92,15 +92,17 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
 
   let pg: EmbeddedPostgres | null = null;
   let databaseUrl = externalDb;
+  let pgOptions: Parameters<typeof startEmbeddedPostgres>[0] | null = null;
   if (!databaseUrl) {
     const pgPort = o.pgPort ?? (Number(settings.FACTORY_PG_PORT) || DEFAULT_PG_PORT);
     out.step(`Starting embedded Postgres on 127.0.0.1:${pgPort}…`);
-    pg = await startEmbeddedPostgres({
+    pgOptions = {
       dataDir: join(home, 'postgres'),
       port: pgPort,
       password: settings.FACTORY_PG_PASSWORD!,
       logFile: join(home, 'logs', 'postgres.log'),
-    });
+    };
+    pg = await startEmbeddedPostgres(pgOptions);
     databaseUrl = pg.url;
   }
 
@@ -131,7 +133,19 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
 
   let app: App;
   try {
-    app = await createApp(appEnv, { migrationsFolder: assets.migrationsDir, version: assets.version });
+    app = await createApp(appEnv, {
+      migrationsFolder: assets.migrationsDir,
+      version: assets.version,
+      // Docs/decisions/0059: the embedded Postgres is this process's to bring back; it starts it again when it stops
+      // answering (a server already running is left alone). An external database is its operator's.
+      watchdog: pgOptions
+        ? {
+            healDatabase: async () => {
+              pg = await startEmbeddedPostgres(pgOptions!);
+            },
+          }
+        : {},
+    });
     if (o.guard) guardProcess(app.ctx.logger);
     await app.start('all');
   } catch (err) {

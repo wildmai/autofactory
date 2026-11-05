@@ -103,6 +103,18 @@ export function describeEvent(e: FactoryEvent): string {
       return `${s(d.by)} asked for "${s(d.title)}" on ${channelName(s(d.channel))}`;
     case 'message.received':
       return `${s(d.author)} wrote on ${channelName(s(d.channel))}`;
+    case 'message.answered':
+      return d.action && d.action !== 'none'
+        ? `factory answered and asked to ${s(d.action)}${d.accepted === false ? ' (refused)' : ''}`
+        : d.replied
+          ? 'factory answered'
+          : 'factory read a message not meant for it';
+    case 'watchdog.healed':
+      return d.probe === 'outbox'
+        ? `tracker writes retried (${s(d.revived)})`
+        : `watchdog restarted the ${s(d.probe)}`;
+    case 'watchdog.recovered':
+      return `${s(d.probe)} back after ${Math.round(Number(d.down_ms) / 1000)} s`;
     case 'message.posted':
       return `factory posted to ${((d.channels as string[] | undefined) ?? []).map(channelName).join(', ')}`;
     default:

@@ -26,6 +26,47 @@ export type OutboxLink = { entityType: string; entityId: string };
 export type OutboxPayload = { op: OutboxOp; link?: OutboxLink };
 
 export const MAX_ATTEMPTS = 8;
+/**
+ * Docs/decisions/0059: a write that fails on the network, a server error, a timeout or a rate limit is an outage, not
+ * a bad request. It keeps its place and is retried every 10 minutes for about a day (7 backoff steps, then 10-minute
+ * waits) instead of dying after four minutes; refused requests (other 4xx) still die after MAX_ATTEMPTS.
+ */
+export const OUTAGE_ATTEMPTS = 150;
+
+export function isOutage(err: unknown): boolean {
+  if (!(err instanceof TrackerHttpError)) return true;
+  const s = err.status;
+  return s === null || s >= 500 || s === 408 || s === 429;
+}
+
+/**
+ * Gives dead writes another round: from the console's Retry, or when the binding verifies again (a new token, say).
+ * Returns how many came back.
+ */
+export async function reviveOutbox(
+  db: Db,
+  where: { projectId: string; provider?: Provider; id?: string },
+): Promise<number> {
+  const rows = await db
+    .update(outbox)
+    .set({ status: 'failed', attempts: 0, nextAttemptAt: new Date() })
+    .where(
+      and(
+        eq(outbox.projectId, where.projectId),
+        eq(outbox.status, 'dead'),
+        ...(where.provider ? [eq(outbox.provider, where.provider)] : []),
+        ...(where.id ? [eq(outbox.id, where.id)] : []),
+      ),
+    )
+    .returning({ id: outbox.id });
+  if (rows.length)
+    await appendEvent(db, {
+      projectId: where.projectId,
+      type: 'watchdog.healed',
+      data: { probe: 'outbox', revived: rows.length, ...(where.id ? { outbox_id: where.id } : {}) },
+    });
+  return rows.length;
+}
 const OPS_WITH_EXISTING = new Set(['comment.upsert', 'issue.create', 'milestone.upsert', 'pr.upsert']);
 
 export const hash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -223,7 +264,8 @@ export class OutboxSender {
       const retryAfter =
         err instanceof TrackerHttpError && err.retryAfterSeconds ? err.retryAfterSeconds * 1000 : 0;
       const backoff = Math.max(retryAfter, Math.min(2 ** attempts * 1000, 10 * 60_000));
-      const dead = attempts >= MAX_ATTEMPTS;
+      const outage = isOutage(err);
+      const dead = attempts >= (outage ? OUTAGE_ATTEMPTS : MAX_ATTEMPTS);
       await this.db
         .update(outbox)
         .set({
@@ -233,7 +275,18 @@ export class OutboxSender {
           nextAttemptAt: new Date(now + backoff),
         })
         .where(eq(outbox.id, row.id));
-      log.warn({ err: message, attempts, dead }, 'outbox send failed');
+      log.warn({ err: message, attempts, dead, outage }, 'outbox send failed');
+      // A long outage is worth a person's attention once, while the factory keeps trying.
+      if (outage && attempts === MAX_ATTEMPTS)
+        await appendEvent(this.db, {
+          projectId: row.projectId,
+          type: 'attention.changed',
+          data: {
+            open: true,
+            reason: `Tracker write ${row.op} has failed ${attempts} times (${message.slice(0, 160)}); the factory keeps retrying every 10 minutes for a day.`,
+            outbox_id: row.id,
+          },
+        });
       if (dead) {
         await appendEvent(this.db, {
           projectId: row.projectId,

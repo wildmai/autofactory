@@ -34,6 +34,9 @@ export const STREAM_TYPES = [
   'issue.requested',
   'message.received',
   'message.posted',
+  'message.answered',
+  'watchdog.healed',
+  'watchdog.recovered',
 ] as const;
 
 function apply(e: FactoryEvent): void {

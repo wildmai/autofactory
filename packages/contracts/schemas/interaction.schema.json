@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Interaction",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reply", "action", "note"],
+  "properties": {
+    "reply": { "type": ["string", "null"] },
+    "action": {
+      "type": "string",
+      "enum": ["none", "replan", "pause", "resume", "stop", "approve", "retry", "type"]
+    },
+    "note": { "type": ["string", "null"] }
+  }
+}

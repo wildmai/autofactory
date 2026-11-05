@@ -44,6 +44,8 @@ export class FakeTracker implements TrackerClient {
   readonly writers = new Set<string>();
   /** Set to make apply() throw for the next n calls (outbox retry tests). */
   failNext = 0;
+  /** What those failures throw; default a plain error (an outage, to the outbox: docs/decisions/0059). */
+  failError: Error | null = null;
   private seq = 0;
   private clock = Date.parse('2026-10-23T00:00:00Z');
 
@@ -201,7 +203,7 @@ export class FakeTracker implements TrackerClient {
   async apply(op: OutboxOp): Promise<ApplyResult> {
     if (this.failNext > 0) {
       this.failNext -= 1;
-      throw new Error('fake tracker: scripted failure');
+      throw this.failError ?? new Error('fake tracker: scripted failure');
     }
     this.ops.push(structuredClone(op));
     const s = (v: unknown) => String(v);

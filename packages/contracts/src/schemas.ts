@@ -1,4 +1,5 @@
 import decision from '../schemas/decision.schema.json' with { type: 'json' };
+import interaction from '../schemas/interaction.schema.json' with { type: 'json' };
 import plan from '../schemas/plan.schema.json' with { type: 'json' };
 import preferences from '../schemas/preferences.schema.json' with { type: 'json' };
 import review from '../schemas/review.schema.json' with { type: 'json' };
@@ -15,6 +16,7 @@ export const schemas: Record<SchemaName, JsonSchema> = {
   decision,
   triage,
   preferences,
+  interaction,
 };
 
 /** Returns a deep copy so callers can never mutate the shared schema objects. */

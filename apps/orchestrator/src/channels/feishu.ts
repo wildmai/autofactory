@@ -6,7 +6,7 @@
 import { type Db, and, channelMessages, channelThreads, eq, newId, projects, workItems } from '@factory/db';
 import type { FactoryConfig } from '@factory/registry';
 import { type AppContext, configOf } from '../context';
-import { messageKey, receiveMessage, requestIssue } from '../conversation';
+import { itemNamed, messageKey, receiveMessage, requestIssue } from '../conversation';
 import type { Channel } from './channel';
 import { FeishuEvent, type Lark, plainText } from './lark';
 
@@ -247,8 +247,24 @@ export async function handleFeishuEvent(ctx: AppContext, raw: unknown): Promise<
       return (await record('ignored', 'a thread the factory does not own')).length
         ? 'not_a_factory_thread'
         : 'duplicate';
-    if (!f.intake || !text || !addressesBot(e, f.bot_open_id))
+    if (!text || !addressesBot(e, f.bot_open_id))
       return (await record('ignored', 'not a request')).length ? 'ignored' : 'duplicate';
+    // Docs/decisions/0059: "how is #12 going?" is a message to #12, not a new request.
+    const named = await itemNamed(ctx.db, project.id, text);
+    if (named) {
+      const r = await receiveMessage(ctx, {
+        workItemId: named.id,
+        channel: CHANNEL,
+        messageId: e.message_id,
+        chatId: e.chat_id,
+        rootMessageId: null,
+        author: { id: e.sender_id, name: allowed.name ?? null },
+        text,
+        canCommand: async () => true,
+      });
+      return r === 'no_item' ? 'ignored' : r;
+    }
+    if (!f.intake) return (await record('ignored', 'not a request')).length ? 'ignored' : 'duplicate';
     // `@bot <request>`: the first line is the title; the item takes the message's thread once it exists.
     const [first = text, ...rest] = text.split('\n');
     const requested = await requestIssue(ctx, {

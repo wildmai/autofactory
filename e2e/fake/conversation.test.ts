@@ -3,11 +3,12 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { events, commands, eq, like } from '@factory/db';
 import { type TestApp, waitFor } from '@factory/orchestrator/testing';
 import { FakeTracker, parseMarker } from '@factory/trackers';
 import { afterEach, describe, expect, it } from 'vitest';
 import { greetFiles, report } from './helpers';
-import { type Stack, featurePlan, startStack, turns } from './pdca';
+import { type Stack, edgeTest, featurePlan, startStack, turns } from './pdca';
 
 const scratch = mkdtempSync(join(tmpdir(), 'e2e-conversation-'));
 let stack: Stack | null = null;
@@ -149,5 +150,79 @@ describe('the console as a channel (0058)', () => {
         })
       ).status,
     ).toBe(404);
+  });
+
+  it('follows Plan A from one channel, then Plan B from a GitHub comment, answering each where it was written (0059)', async () => {
+    const liaison = "factory's voice";
+    stack = await startStack(scratch, [], {
+      turns: [
+        {
+          when: { prompt_includes: 'Switch to Plan B', role_includes: liaison },
+          report: {
+            reply: 'Switching to Plan B: replanning now; the running work stops.',
+            action: 'replan',
+            note: 'Use Plan B: a plain greet() function, no class.',
+          },
+        },
+        {
+          when: { prompt_includes: '@bob', role_includes: liaison },
+          report: { reply: null, action: 'none', note: null },
+        },
+        {
+          when: { role_includes: liaison },
+          times: 5,
+          report: { reply: 'Noted: Plan A, a Greeter class.', action: 'none', note: null },
+        },
+        turns.plan(featurePlan()),
+        turns.replan(featurePlan()),
+        turns.task('be', greetFiles, {}, { sleep_ms: 8000 }),
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    });
+    const { app } = stack;
+    const issue = await stack.openIssue();
+    await stack.reach(issue.externalKey, 'in_progress');
+    const { item } = await stack.detail(issue.externalKey);
+    const said = (text: string) =>
+      waitFor(async () => app.tracker.commentsOn(issue.externalId).some((c) => c.body.includes(text)), {
+        what: `a comment with "${text}"`,
+      });
+
+    // Plan A, from the console: another channel, the same conversation (0058).
+    const a = await app.request('POST', `/api/work-items/${item.id}/messages`, {
+      text: 'Go with Plan A: a Greeter class.',
+    });
+    expect(a.json).toEqual({ result: 'comment' });
+    await said('Noted: Plan A, a Greeter class.');
+    expect((await stack.detail(issue.externalKey)).item.state).toBe('in_progress');
+
+    // Plan B, as a plain comment on GitHub while the task runs: no command, and the factory changes course.
+    app.tracker.comment(issue.externalId, 'Switch to Plan B: a plain function is enough.', 'alice');
+    await stack.reconcile();
+    await said('Switching to Plan B');
+    await waitFor(async () => (await stack!.detail(issue.externalKey)).plan?.version === 2, {
+      what: 'plan v2',
+    });
+    const [replan] = await app.ctx.db
+      .select()
+      .from(commands)
+      .where(like(commands.sourceCommentId, 'interact:%'));
+    expect(replan).toMatchObject({ command: 'replan', actor: 'alice', accepted: true });
+    expect(JSON.stringify(replan!.args)).toContain('Plan B');
+
+    // A message between people is read and left alone.
+    app.tracker.comment(issue.externalId, '@bob can you look at the styling later?', 'alice');
+    await stack.reconcile();
+    await waitFor(
+      async () =>
+        (await app.ctx.db.select().from(events).where(eq(events.type, 'message.answered'))).some(
+          (e) => (e.data as { replied: boolean }).replied === false,
+        ),
+      { what: 'the quiet answer' },
+    );
+    const factory = app.tracker.commentsOn(issue.externalId).filter((c) => c.body.includes('step=reply'));
+    expect(factory).toHaveLength(2);
+    await app.request('POST', `/api/work-items/${item.id}/commands`, { command: 'stop' });
   });
 });

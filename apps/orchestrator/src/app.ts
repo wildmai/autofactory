@@ -46,6 +46,7 @@ import { execVersion } from './doctor';
 import { FactorySink } from './effects';
 import type { Env } from './env';
 import { buildServer } from './http/server';
+import { type InteractData, interactJob } from './interaction';
 import { checkerJob } from './jobs/checker';
 import {
   analystJob,
@@ -69,6 +70,7 @@ import { schedulesJob, syncSchedules } from './schedules';
 import { createJevJudgments, jevClientFor } from './strategies/jev';
 import { roleTestJob } from './strategies/role-test';
 import { createAgentSupervisor } from './strategies/supervisor';
+import { Watchdog, databaseProbe } from './watchdog';
 
 export type Mode = 'all' | 'api' | 'worker';
 
@@ -94,6 +96,11 @@ export type AppOverrides = {
     schedulesMs?: number;
   };
   version?: string;
+  /**
+   * Docs/decisions/0059: the watchdog. `healDatabase` is what the host can do when the database stops answering
+   * (`factory start` restarts its embedded Postgres); `false` turns the watchdog off.
+   */
+  watchdog?: false | { healDatabase?: () => Promise<void>; intervalMs?: number; giveUpAfterMs?: number };
 };
 
 export type App = {
@@ -265,6 +272,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   const timers: NodeJS.Timeout[] = [];
   const consumer = new AbortController();
   let started: Mode | null = null;
+  let watchdog: Watchdog | null = null;
 
   async function startWorkers(): Promise<void> {
     const wrap =
@@ -364,6 +372,12 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       'channel',
       { concurrency: 2 },
       wrap('channel', (d: ChannelJobData) => channelJob(ctx, d)),
+    );
+    // Docs/decisions/0059: the interaction layer's own lane, never behind the execution layer's queues.
+    await queue.work(
+      'interact',
+      { concurrency: 4 },
+      wrap('interact', (d: InteractData) => interactJob(ctx, d)),
     );
     await queue.work(
       'kill',
@@ -480,6 +494,15 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
         // Messages for chats no project names are recorded nowhere and ignored, so it runs whenever there is a bot.
         if (ctx.lark) void runFeishuConsumer(ctx, ctx.lark, consumer.signal);
       }
+      if (o.watchdog !== false) {
+        watchdog = new Watchdog(
+          [databaseProbe(database.db, o.watchdog?.healDatabase, o.watchdog?.giveUpAfterMs)],
+          logger,
+          database.db,
+          { intervalMs: o.watchdog?.intervalMs, notify: () => ctx.notify() },
+        );
+        watchdog.start();
+      }
       if (mode !== 'worker') {
         server = await buildServer({ ctx, version: o.version ?? '0.1.0', listeners });
         await server.listen({ host: env.host, port: env.port });
@@ -487,6 +510,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       started = mode;
     },
     async stop() {
+      watchdog?.stop();
       for (const t of timers) clearInterval(t);
       consumer.abort();
       ctx.runs.killAll();

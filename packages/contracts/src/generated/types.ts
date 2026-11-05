@@ -103,3 +103,9 @@ title: string
 decision: string
 }[]
 }
+
+export interface Interaction {
+reply: (string | null)
+action: ("none" | "replan" | "pause" | "resume" | "stop" | "approve" | "retry" | "type")
+note: (string | null)
+}

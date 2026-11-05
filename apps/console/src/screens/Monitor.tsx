@@ -76,10 +76,19 @@ function AttentionCard({ a }: { a: Attention }) {
     );
   if (a.kind === 'outbox')
     return (
-      <div className="card inner">
+      <div className="card inner" data-testid={`attention-outbox-${a.outboxId}`}>
         <span className="tag tone-fail">Tracker write failed</span>
         <span className="strong">{a.op}</span>
         <span className="s13 ink-2">{a.reason}</span>
+        <div className="row" style={{ marginTop: 4 }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => act('Retrying the write', () => api('POST', `/api/outbox/${a.outboxId}/retry`))}
+          >
+            Retry
+          </button>
+        </div>
       </div>
     );
   const label =

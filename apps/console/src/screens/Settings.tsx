@@ -1052,6 +1052,39 @@ export function Settings() {
                 title="Watch the default branch"
                 desc="Runs the required checks on each new head and, when one fails, opens a bug issue for the factory with the failing output."
               />
+              <Toggle
+                id="p-watch-prs"
+                checked={c.policies?.watch_pull_requests ?? true}
+                onChange={(v) => set('policies.watch_pull_requests', v)}
+                title="Watch the factory's pull requests"
+                desc="Failing CI on a pull request awaiting review is replanned (twice at most). A branch behind or conflicting with the default branch is brought up to date and pushed when the required checks pass; a conflict is reported."
+              />
+              <Toggle
+                id="p-follow-ups"
+                checked={c.policies?.propose_follow_ups ?? false}
+                onChange={(v) => set('policies.propose_follow_ups', v)}
+                title="Propose follow-ups"
+                desc="When work reaches review, the follow-ups the agents reported become one issue labelled factory:proposed. Nothing starts until someone adds the trigger label."
+              />
+              <div className="row">
+                <NumberField
+                  text="Remind after (hours, 0 = never)"
+                  value={c.policies?.reminders?.after_hours ?? 24}
+                  onChange={(v) => set('policies.reminders.after_hours', v)}
+                />
+                <NumberField
+                  text="Reminders at most"
+                  value={c.policies?.reminders?.max ?? 2}
+                  onChange={(v) => set('policies.reminders.max', v)}
+                />
+              </div>
+              <Toggle
+                id="p-proceed"
+                checked={c.policies?.reminders?.proceed_without_answer ?? true}
+                onChange={(v) => set('policies.reminders.proceed_without_answer', v)}
+                title="Go ahead when questions stay unanswered"
+                desc="After the last reminder, the factory plans with best practice and states what it assumed. Approval and escalations always wait for a person."
+              />
             </div>
 
             <div className="stack-8 divider">

@@ -115,6 +115,20 @@ export function describeEvent(e: FactoryEvent): string {
         : `watchdog restarted the ${s(d.probe)}`;
     case 'watchdog.recovered':
       return `${s(d.probe)} back after ${Math.round(Number(d.down_ms) / 1000)} s`;
+    case 'pr.refreshed':
+      return d.outcome === 'pushed'
+        ? 'pull request brought up to date with the default branch'
+        : d.outcome === 'conflict'
+          ? `pull request conflicts with the default branch (${((d.conflicts as string[] | undefined) ?? []).join(', ')})`
+          : d.outcome === 'checks_failed'
+            ? `pull request not refreshed: ${((d.failed as string[] | undefined) ?? []).join(', ')} failed`
+            : 'pull request already up to date';
+    case 'reminder.sent':
+      return `reminder ${s(d.n)} of ${s(d.of)} sent (${label(s(d.state))})`;
+    case 'follow_ups.checked':
+      return Number(d.proposed)
+        ? `proposed ${s(d.proposed)} follow-ups as an issue`
+        : 'no follow-ups to propose';
     case 'message.posted':
       return `factory posted to ${((d.channels as string[] | undefined) ?? []).map(channelName).join(', ')}`;
     default:

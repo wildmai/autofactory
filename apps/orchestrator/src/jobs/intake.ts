@@ -34,7 +34,7 @@ import {
   renderPickedUp,
 } from '@factory/trackers';
 import { itemForPr, pollPullRequests, prNumberOf, syncPullRequest } from '../autonomy';
-import { bindRequestedThread, channelRequest } from '../channels/feishu';
+import { CHANNEL_LABEL } from '../channels/channel';
 import { botLoginOf, claimIssue, recordClaim } from '../claims';
 import {
   type AppContext,
@@ -44,6 +44,7 @@ import {
   playbookFor,
   roleUnavailable,
 } from '../context';
+import { channelRequest, requestPickedUp } from '../conversation';
 import { duplicateCandidates, matchDuplicate } from '../duplicates';
 import { enqueueOutbox, hash } from '../outbox';
 import { preferencesBriefing } from '../preferences';
@@ -234,13 +235,13 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
     issue.author === botLogin && issue.labels.includes(SCHEDULED_LABEL)
       ? readScheduledMarker(issue.body)
       : null;
-  // Docs/decisions/0054: an issue the factory opened for an allowed person's Feishu request, likewise.
+  // Docs/decisions/0054, 0058: an issue the factory opened for a person's request on a channel, likewise.
   const requested = issue.author === botLogin ? channelRequest(issue.body) : null;
   if (config.policies.intake_paused && !scheduled) return void (await done('intake paused'));
   const decision = scheduled
     ? { accepted: true as const, reason: 'scheduled' }
     : requested && issue.state === 'open'
-      ? { accepted: true as const, reason: 'requested on Feishu' }
+      ? { accepted: true as const, reason: `requested on ${CHANNEL_LABEL[requested.channel]}` }
       : evaluateTrigger(issue, config.triggers, {
           botLogin,
           authorHasWriteAccess: config.triggers.require_write_access
@@ -311,7 +312,7 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
       },
     });
     if (requested)
-      await bindRequestedThread(
+      await requestPickedUp(
         ctx,
         { id, projectId: project.id, externalKey: issue.externalKey, url: issue.url },
         requested,

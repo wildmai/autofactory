@@ -21,9 +21,9 @@ import {
   readinessLevel,
 } from '@factory/jev';
 import { thresholdsFor } from '@factory/registry';
-import { peopleComments } from '../channels/feishu';
 import type { AcceptanceInput, AppContext, Judgments, ProjectRow, TriageResult } from '../context';
 import { configOf } from '../context';
+import { peopleComments } from '../conversation';
 import { runRole } from './role-run';
 
 const AREAS = ['frontend', 'backend', 'data', 'infra'] as const;

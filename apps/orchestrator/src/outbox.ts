@@ -204,8 +204,9 @@ export class OutboxSender {
         }
       });
       log.debug({ result }, 'outbox sent');
+      // With links resolved: what the tracker now shows (a comment's PR link, say), not the placeholders.
       await this.opts
-        .onSent?.(row, payload, result)
+        .onSent?.(row, { ...payload, op }, result)
         .catch((err) => log.warn({ err }, 'outbox onSent failed'));
       return true;
     } catch (err) {

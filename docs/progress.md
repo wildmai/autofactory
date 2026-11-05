@@ -676,3 +676,21 @@ refetch; every run's start log shows its role version, model and budget cap, and
 Decision 0057: one instance serves every project, each in `<home>/projects/<slug>/` with its own `factory.yaml`,
 `project.env`, checkouts and runs, and `factory init --repo` adds one. Agent prompts no longer carry decision numbers
 or rule ids.
+
+## Issues and answers from the console (0058)
+
+- The conversation is apart from its channels: `conversation.ts` raises `issue.requested`, `message.received` and
+  `message.posted` the same way for every channel, and the tracker, Feishu and the console are adapters in `channels/`
+  (one implementation of what a reply means, instead of one per channel). `channel_messages` now records the
+  tracker's side too, so a work item's whole conversation is one query.
+- Monitor: **New issue** opens the issue on the project's GitHub or Linear as the factory, and the factory picks it up
+  as soon as the tracker has it (no webhook or poll wait; Feishu requests get this too). A needs-info card offers
+  **Answer**.
+- Run detail: a **Conversation** card shows the factory's questions and reports with where each was delivered, people's
+  replies from the issue, Feishu and the console, and a reply box (answers, or `/factory` commands as the operator).
+  Replies are mirrored onto the issue.
+- Fixed: messages forwarded to Feishu carried `{{link:...}}` placeholders (a PR URL in an approval); `onSent` now gets
+  the resolved op.
+- Fixed: a live stream opened for a newly selected project started at the newest event, so a binding verified while
+  the console switched to it stayed "Verifying…" until the 30 s refetch. The server now fixes the stream's starting
+  point before it answers, and the console refetches once whenever the stream opens.

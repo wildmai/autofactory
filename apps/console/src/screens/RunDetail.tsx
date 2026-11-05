@@ -21,6 +21,7 @@ import {
   useRoles,
   useWorkItem,
 } from '../api';
+import { Conversation } from '../components/Conversation';
 import { useProject } from '../components/Layout';
 import { act } from '../components/Toast';
 import { Bar, KindPill, StateTag, label, taskTone } from '../components/ui';
@@ -404,6 +405,8 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
           )}
         </div>
       </div>
+
+      <Conversation item={item} open={isOpen} />
 
       {task && (
         <section aria-labelledby="pdca-h" className="card">

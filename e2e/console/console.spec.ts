@@ -58,6 +58,38 @@ test('watches a fake run move across the board without a reload', async () => {
   await expect(page.getByRole('row', { name: new RegExp(issue.externalKey) })).toContainText(/done/i);
 });
 
+test('opens an issue from the console and answers its questions on the run page (0058)', async () => {
+  await nav('Monitor');
+  await page.getByRole('button', { name: 'New issue' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New issue' });
+  await expect(dialog).toContainText('on GitHub with the factory label');
+  await dialog.getByLabel('Title').fill('Vague console request');
+  await dialog.getByLabel('Description').fill('Make greet nicer.');
+  await dialog.getByRole('button', { name: 'Open on GitHub' }).click();
+  await expect(dialog).toBeHidden();
+
+  const waiting = page.locator('[data-testid^="attention-"]', { hasText: 'Vague console request' });
+  await expect(waiting.getByText('Needs info')).toBeVisible({ timeout: 60_000 });
+  await waiting.getByRole('link', { name: 'Answer' }).click();
+  await expect(page.getByTestId('asking')).toBeVisible();
+  await expect(page.getByTestId('msg-person').filter({ hasText: 'Make greet nicer.' })).toContainText(
+    'asking for this work',
+  );
+  await expect(page.getByTestId('msg-factory').filter({ hasText: 'empty name?' })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  await page.getByTestId('reply').fill('An empty name gives "Hello, stranger!".');
+  await page.getByRole('button', { name: 'Send answer' }).click();
+  await expect(page.getByTestId('msg-person').filter({ hasText: 'stranger' })).toBeVisible();
+  await expect(page.getByTestId('item-state')).not.toHaveText(/needs info/i);
+
+  // Commands work from the same box.
+  await page.getByTestId('reply').fill('/factory stop');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByTestId('item-state')).toHaveText(/cancelled/i, { timeout: 60_000 });
+});
+
 test('edits a role, tests it on the sample task and publishes it', async () => {
   await nav('Agents');
   await page.getByTestId('role-frontend').click();

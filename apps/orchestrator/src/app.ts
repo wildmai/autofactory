@@ -28,9 +28,10 @@ import {
 } from '@factory/trackers';
 import { WorkspaceManager } from '@factory/workspace';
 import type { FastifyInstance } from 'fastify';
-import { type ChannelJobData, channelJob, forwardSent, runFeishuConsumer } from './channels/feishu';
+import { consoleChannel } from './channels/console';
+import { type ChannelJobData, channelJob, feishuChannel, runFeishuConsumer } from './channels/feishu';
 import { type Lark, LarkCli } from './channels/lark';
-import { handleTrackerComment } from './commands';
+import { handleTrackerComment } from './channels/tracker';
 import {
   type AppContext,
   type BindingRow,
@@ -40,6 +41,7 @@ import {
   type Supervisor,
   configOf,
 } from './context';
+import { postMessage } from './conversation';
 import { execVersion } from './doctor';
 import { FactorySink } from './effects';
 import type { Env } from './env';
@@ -242,6 +244,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     },
     handleComment: (workItemId, comment, tracker) => handleTrackerComment(ctx, workItemId, comment, tracker),
     lark: o.lark !== undefined ? o.lark : env.FACTORY_FEISHU_CLI ? new LarkCli(env.FACTORY_FEISHU_CLI) : null,
+    channels: [feishuChannel, consoleChannel],
     notify() {
       for (const l of listeners)
         try {
@@ -370,11 +373,10 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
 
     const sender = new OutboxSender(database.db, ctx.trackers.forProject, logger, {
       minIntervalMs: o.loops?.outboxIntervalMs,
-      // A scheduled job's issue becomes a work item right away instead of at the next reconcile.
       onSent: async (row, payload, result) => {
-        // Docs/decisions/0054: what asks or tells a person also goes to the project's Feishu chat.
+        // Docs/decisions/0058: a comment that asks or tells a person is a message, delivered on every channel.
         if (payload.op.op === 'comment.upsert') {
-          await forwardSent(ctx, row, payload.op.body);
+          await postMessage(ctx, row, payload.op.body);
           return;
         }
         // Docs/decisions/0024: the factory merged the PR itself, so the item is done.
@@ -387,18 +389,28 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
           ctx.notify();
           return;
         }
-        if (payload.link?.entityType !== 'schedule_run' || !result.externalId) return;
+        // A scheduled job's issue, or one a person requested on a channel (0058), becomes a work item right away
+        // instead of at the next webhook or reconcile.
+        const opened = payload.link?.entityType;
+        if ((opened !== 'schedule_run' && opened !== 'channel_request') || !result.externalId) return;
         const [b] = await database.db
           .select()
           .from(bindings)
           .where(and(eq(bindings.projectId, row.projectId), eq(bindings.provider, row.provider)));
         if (!b) return;
         const issue = await (await forBinding(b)).getIssue(result.externalId);
-        await ingest(ctx, b, `schedule:${b.id}:${issue.externalId}`, 'issue.scheduled', {
-          source: 'poll',
-          bindingId: b.id,
-          issue,
-        });
+        const scheduled = opened === 'schedule_run';
+        await ingest(
+          ctx,
+          b,
+          `${scheduled ? 'schedule' : 'request'}:${b.id}:${issue.externalId}`,
+          scheduled ? 'issue.scheduled' : 'issue.requested',
+          {
+            source: 'poll',
+            bindingId: b.id,
+            issue,
+          },
+        );
       },
     });
     const every = (ms: number, fn: () => Promise<unknown>) => {

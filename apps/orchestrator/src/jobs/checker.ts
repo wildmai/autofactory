@@ -32,7 +32,6 @@ import {
 import { throttleEvents } from '@factory/harness';
 import { currentRoleVersion, loadSkills, resolveRole, thresholdsFor } from '@factory/registry';
 import { type WorkspaceManager, diffStat } from '@factory/workspace';
-import { peopleComments } from '../channels/feishu';
 import {
   type AppContext,
   type ProjectRow,
@@ -43,6 +42,7 @@ import {
   sandboxFor,
   storeRunLog,
 } from '../context';
+import { peopleComments } from '../conversation';
 import { latestRun } from '../effects';
 import { activePreferences } from '../preferences';
 import { projectPath } from '../project-dir';

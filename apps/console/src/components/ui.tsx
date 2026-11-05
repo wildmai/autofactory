@@ -44,6 +44,15 @@ export function StateTag({ state }: { state: string }) {
 
 const s = (v: unknown) => (v === undefined || v === null ? '' : String(v));
 
+const CHANNEL_NAME: Record<string, string> = {
+  github: 'GitHub',
+  linear: 'Linear',
+  feishu: 'Feishu',
+  console: 'the console',
+};
+/** Where a message travelled (docs/decisions/0058). */
+export const channelName = (c: string): string => CHANNEL_NAME[c] ?? c;
+
 /** One line of plain text for an events row (Monitor, Run detail). */
 export function describeEvent(e: FactoryEvent): string {
   const d = e.data;
@@ -90,6 +99,12 @@ export function describeEvent(e: FactoryEvent): string {
       return `role retro: ${(d.proposed as string[] | undefined)?.length ? `proposed ${(d.proposed as string[]).join(', ')}` : 'no proposals'}`;
     case 'binding.verified':
       return `binding ${d.ok ? 'verified' : 'failed verification'}`;
+    case 'issue.requested':
+      return `${s(d.by)} asked for "${s(d.title)}" on ${channelName(s(d.channel))}`;
+    case 'message.received':
+      return `${s(d.author)} wrote on ${channelName(s(d.channel))}`;
+    case 'message.posted':
+      return `factory posted to ${((d.channels as string[] | undefined) ?? []).map(channelName).join(', ')}`;
     default:
       return e.type.replace(/[._]/g, ' ');
   }

@@ -17,6 +17,7 @@ import {
   useWorkItems,
 } from '../api';
 import { useProject } from '../components/Layout';
+import { NewIssue } from '../components/NewIssue';
 import { act } from '../components/Toast';
 import { KindPill, describeEvent } from '../components/ui';
 
@@ -122,6 +123,10 @@ function AttentionCard({ a }: { a: Attention }) {
               Review
             </Link>
           </>
+        ) : a.state === 'needs_info' ? (
+          <Link to="/runs/$workItemId" params={{ workItemId: id }} hash="conversation" className="btn dark">
+            Answer
+          </Link>
         ) : (
           <Link to="/runs/$workItemId" params={{ workItemId: id }} className="btn">
             Open run
@@ -195,6 +200,7 @@ export function Monitor() {
           <button type="button" className="btn" onClick={toggleIntake}>
             {paused ? 'Resume intake' : 'Pause intake'}
           </button>
+          <NewIssue />
         </div>
       </div>
 

@@ -15,9 +15,9 @@ import {
 } from '@factory/engine';
 import { LEVEL_P } from '@factory/jev';
 import { parseRoleSpec, thresholdsFor } from '@factory/registry';
-import { peopleComments } from '../channels/feishu';
 import type { AppContext, LearnInput, PlanOutcome, ProjectRow, Supervisor, TriageResult } from '../context';
 import { configOf, playbookFor, roleUnavailable } from '../context';
+import { peopleComments } from '../conversation';
 import { candidatesSection, duplicateCandidates } from '../duplicates';
 import { latestRun } from '../effects';
 import { preferencesBriefing } from '../preferences';

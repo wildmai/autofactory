@@ -1,6 +1,7 @@
 # 0054 — Feishu: a chat channel for everything that needs a person
 
-Status: accepted. Extends sections 7.4 (comments), 7.5 (commands) and 3 (side effects as jobs).
+Status: accepted. Extends sections 7.4 (comments), 7.5 (commands) and 3 (side effects as jobs). Generalized by 0058:
+the conversation (requests, replies, forwarding) is channel-agnostic, and Feishu is one adapter.
 
 ## Problem
 

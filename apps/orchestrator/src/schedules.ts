@@ -14,7 +14,7 @@ import {
 import type { FactoryConfig } from '@factory/registry';
 import { type Provider, marker, parseMarker } from '@factory/trackers';
 import { CronExpressionParser } from 'cron-parser';
-import { type AppContext, loadProject } from './context';
+import { type AppContext, issueProvider, loadProject } from './context';
 import { enqueueOutbox } from './outbox';
 
 export const SCHEDULED_LABEL = 'factory:scheduled';
@@ -117,7 +117,7 @@ export async function schedulesJob(ctx: AppContext, now = new Date()): Promise<n
   let opened = 0;
   for (const s of due) {
     const { project, config } = await loadProject(ctx.db, s.projectId);
-    const provider: Provider = config.bindings.github ? 'github' : 'linear';
+    const provider: Provider = issueProvider(config) ?? 'github';
     const runAt = s.nextRunAt!;
     await withTx(ctx.database.pool, async (tx) => {
       const claimed = await tx.db

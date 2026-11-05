@@ -372,6 +372,60 @@ export const useCatalog = (projectId: string | undefined) =>
       api<CatalogEntry[]>('GET', `/api/judgments/catalog${projectId ? `?project=${projectId}` : ''}`),
   });
 
+/** One message of a work item's conversation, on whichever channels it travelled (docs/decisions/0058). */
+export type ConversationEntry =
+  | {
+      id: string;
+      from: 'factory';
+      text: string;
+      at: string;
+      deliveries: Array<{ channel: string; status: string; note: string | null }>;
+    }
+  | {
+      id: string;
+      from: 'person';
+      channel: string;
+      author: string;
+      text: string;
+      at: string;
+      note: string | null;
+    };
+
+// Under the work item's key, so every live event about the item refreshes it.
+export const useConversation = (workItemId: string) =>
+  useQuery({
+    queryKey: ['work-item', workItemId, 'conversation'],
+    queryFn: () => api<ConversationEntry[]>('GET', `/api/work-items/${workItemId}/conversation`),
+  });
+
+/** Answers the factory, or sends `/factory` commands, on a work item as the console's operator. */
+export const reply = (workItemId: string, text: string, messageId: string) =>
+  api<{ result: 'comment' | 'commands' | 'duplicate' }>('POST', `/api/work-items/${workItemId}/messages`, {
+    text,
+    messageId,
+  });
+
+/** Opens an issue on the project's tracker; `requestId` makes a retry open one issue. */
+export const openIssue = (projectId: string, input: { title: string; body: string; requestId: string }) =>
+  api<{ requestId: string; provider: 'github' | 'linear'; duplicate: boolean }>(
+    'POST',
+    `/api/projects/${projectId}/issues`,
+    input,
+  );
+
+/** Where a new issue goes: GitHub when the project has it, else Linear (as the factory's own issues do). */
+export function issueTarget(
+  project: Project | null | undefined,
+): { provider: 'github' | 'linear'; name: string } | null {
+  if (!project) return null;
+  const b = project.config.bindings ?? {};
+  const provider = b.github ? 'github' : b.linear ? 'linear' : null;
+  if (!provider || !project.bindings.some((x) => x.provider === provider)) return null;
+  return provider === 'github'
+    ? { provider, name: `${b.github.owner}/${b.github.repo}` }
+    : { provider, name: `team ${b.linear.team_key}` };
+}
+
 export const command = (workItemId: string, cmd: string, args: string[] = []) =>
   api<{ id: string; accepted: boolean }>('POST', `/api/work-items/${workItemId}/commands`, {
     command: cmd,

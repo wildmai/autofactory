@@ -5,6 +5,7 @@ import {
   type Database,
   channelMessages,
   channelThreads,
+  eq,
   newId,
   outbox,
   projects,
@@ -19,20 +20,19 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 vi.mock('../src/commands', () => ({
   applyCommand: vi.fn(async () => ({ id: 'c', accepted: true, reason: null, duplicate: false })),
 }));
-import {
-  bindRequestedThread,
-  channelJob,
-  channelRequest,
-  chatText,
-  forwardSent,
-  forwardable,
-  handleFeishuEvent,
-  peopleComments,
-  sendKey,
-} from '../src/channels/feishu';
+import { channelJob, feishuChannel, handleFeishuEvent } from '../src/channels/feishu';
 import { type Lark, LarkCli, LarkError, plainText } from '../src/channels/lark';
 import { applyCommand } from '../src/commands';
 import type { AppContext } from '../src/context';
+import {
+  channelRequest,
+  chatText,
+  messageKey,
+  messageOf,
+  peopleComments,
+  postMessage,
+  requestPickedUp,
+} from '../src/conversation';
 
 const CHAT = 'oc_team';
 const ALICE = 'ou_alice';
@@ -70,6 +70,7 @@ function context(lark: Lark | null = new StubLark()) {
     db: database.db,
     logger: pino({ level: 'silent' }),
     lark,
+    channels: [feishuChannel],
     engine,
     supervisor: { learn: vi.fn() },
     queue: {
@@ -135,76 +136,79 @@ beforeEach(async () => {
   await database.db.insert(projects).values({ id: projectId, slug: 'site', name: 'Site', config: config() });
 });
 
-describe('what goes to Feishu (docs/decisions/0054)', () => {
+describe('what goes to Feishu (docs/decisions/0054, 0058)', () => {
   const id = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
-  it('forwards what asks or tells a person, not progress noise', () => {
+  const sent = (key: string) => ({ projectId, provider: 'github' as const, idempotencyKey: key });
+  it('posts what asks or tells a person as a message, not progress noise', () => {
     for (const k of [
       'comment:clarify:1',
       'comment:questions:1',
       'comment:approval:9',
       'comment:escalation:a:1:2',
-    ])
-      expect(forwardable(`${id}:${k}`, 'attention')).toEqual({ workItemId: id });
-    for (const k of [
       'command:abc',
       'preferences:c1',
       'autonomy:sha',
       'comment:done:3',
       'comment:pr_closed:3',
     ])
-      expect(forwardable(`${id}:${k}`, 'attention')).toEqual({ workItemId: id });
-    for (const k of [
-      'comment:picked_up',
-      'comment:triaged:1',
-      'labels:x:1',
-      'comment:check:1',
-      'plan-comment:h',
-    ])
-      expect(forwardable(`${id}:${k}`, 'attention')).toBeNull();
-    expect(forwardable(`${id}:plan-comment:h`, 'all')).toEqual({ workItemId: id });
-    expect(forwardable('main-health:p:sha', 'all')).toBeNull();
+      expect(messageOf(`${id}:${k}`)).toEqual({ workItemId: id, kind: 'attention' });
+    for (const k of ['comment:picked_up', 'comment:triaged:1', 'labels:x:1', 'comment:check:1', 'relay:om_1'])
+      expect(messageOf(`${id}:${k}`)).toBeNull();
+    expect(messageOf(`${id}:plan-comment:h`)).toEqual({ workItemId: id, kind: 'plan' });
+    expect(messageOf('main-health:p:sha')).toBeNull();
   });
 
   it('drops the marker and keeps idempotency keys within Feishu’s 50 characters', () => {
     expect(chatText('<!-- factory:v1 kind=status item=GH_#1 step=done -->\n**Factory** is done.')).toBe(
       '**Factory** is done.',
     );
-    expect(sendKey(`${id}:comment:escalation:task-1:2:3`).length).toBeLessThanOrEqual(50);
-    expect(sendKey('a')).toBe(sendKey('a'));
-    expect(sendKey('a')).not.toBe(sendKey('b'));
+    expect(messageKey(`${id}:comment:escalation:task-1:2:3`).length).toBeLessThanOrEqual(50);
+    expect(messageKey('a')).toBe(messageKey('a'));
+    expect(messageKey('a')).not.toBe(messageKey('b'));
   });
 
-  it('queues a sent question once, and nothing for a project without Feishu or without a bot', async () => {
+  it('queues a posted question once, and nothing for a project without Feishu or without a bot', async () => {
     const w = await item();
-    const { ctx, sent } = context();
-    const row = { projectId, idempotencyKey: `${w}:comment:clarify:1` };
-    expect(await forwardSent(ctx, row, '<!-- factory:v1 kind=status -->\nWhat colour?')).toBe(true);
-    expect(await forwardSent(ctx, row, '<!-- factory:v1 kind=status -->\nWhat colour?')).toBe(true);
-    const rows = await database.db.select().from(channelMessages);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ direction: 'out', status: 'queued', text: 'What colour?', chatId: CHAT });
-    expect(sent).toEqual([
+    const { ctx, sent: jobs } = context();
+    const row = sent(`${w}:comment:clarify:1`);
+    expect(await postMessage(ctx, row, '<!-- factory:v1 kind=status -->\nWhat colour?')).toEqual([
+      'github',
+      'feishu',
+    ]);
+    expect(await postMessage(ctx, row, '<!-- factory:v1 kind=status -->\nWhat colour?')).toBeNull();
+    const rows = await database.db.select().from(channelMessages).orderBy(channelMessages.channel);
+    expect(rows.map((r) => [r.channel, r.direction, r.status, r.text, r.idempotencyKey])).toEqual([
+      ['feishu', 'out', 'queued', 'What colour?', messageKey(row.idempotencyKey)],
+      ['github', 'out', 'sent', 'What colour?', messageKey(row.idempotencyKey)],
+    ]);
+    expect(rows[0]!.chatId).toBe(CHAT);
+    expect(jobs).toEqual([
       {
         queue: 'channel',
-        data: { workItemId: w, key: sendKey(row.idempotencyKey) },
-        key: `channel:${sendKey(row.idempotencyKey)}`,
+        data: { workItemId: w, key: messageKey(row.idempotencyKey) },
+        key: `channel:${messageKey(row.idempotencyKey)}`,
       },
     ]);
 
-    expect(await forwardSent(ctx, { projectId, idempotencyKey: `${w}:comment:picked_up` }, 'x')).toBe(false);
-    expect(await forwardSent(context(null).ctx, row, 'x')).toBe(false);
+    expect(await postMessage(ctx, sent(`${w}:comment:picked_up`), 'x')).toBeNull();
+    // A plan goes to Feishu only with `forward: all`; the tracker has it either way.
+    expect(await postMessage(ctx, sent(`${w}:plan-comment:1`), 'plan')).toEqual(['github']);
+    expect(await postMessage(context(null).ctx, sent(`${w}:comment:approval:1`), 'x')).toEqual(['github']);
     await database.db.update(projects).set({ config: config({ enabled: false }) });
-    expect(await forwardSent(ctx, { projectId, idempotencyKey: `${w}:comment:approval:2` }, 'x')).toBe(false);
+    expect(await postMessage(ctx, sent(`${w}:comment:approval:2`), 'x')).toEqual(['github']);
+    await database.db.update(projects).set({ config: config({ forward: 'all' }) });
+    expect(await postMessage(ctx, sent(`${w}:plan-comment:2`), 'plan')).toEqual(['github', 'feishu']);
   });
 
   it('starts one thread per item and replies in it after that', async () => {
     const w = await item();
     const { ctx, lark } = context();
-    await forwardSent(ctx, { projectId, idempotencyKey: `${w}:comment:clarify:1` }, 'What colour?');
-    await forwardSent(ctx, { projectId, idempotencyKey: `${w}:comment:approval:2` }, 'Ready for review.');
+    await postMessage(ctx, sent(`${w}:comment:clarify:1`), 'What colour?');
+    await postMessage(ctx, sent(`${w}:comment:approval:2`), 'Ready for review.');
     const [first, second] = await database.db
       .select()
       .from(channelMessages)
+      .where(eq(channelMessages.channel, 'feishu'))
       .orderBy(channelMessages.createdAt);
     await channelJob(ctx, { workItemId: w, key: first!.idempotencyKey! });
     await channelJob(ctx, { workItemId: w, key: second!.idempotencyKey! });
@@ -236,7 +240,11 @@ describe('what goes to Feishu (docs/decisions/0054)', () => {
     ]);
     const [t] = await database.db.select().from(channelThreads);
     expect(t).toMatchObject({ workItemId: w, chatId: CHAT, rootMessageId: 'om_1' });
-    const after = await database.db.select().from(channelMessages).orderBy(channelMessages.createdAt);
+    const after = await database.db
+      .select()
+      .from(channelMessages)
+      .where(eq(channelMessages.channel, 'feishu'))
+      .orderBy(channelMessages.createdAt);
     expect(after.map((m) => [m.status, m.messageId, m.rootMessageId])).toEqual([
       ['sent', 'om_1', 'om_1'],
       ['sent', 'om_2', 'om_1'],
@@ -246,16 +254,17 @@ describe('what goes to Feishu (docs/decisions/0054)', () => {
   it('marks a message failed and lets the job retry', async () => {
     const w = await item();
     const { ctx, lark } = context();
-    await forwardSent(ctx, { projectId, idempotencyKey: `${w}:comment:clarify:1` }, 'Q');
-    const [m] = await database.db.select().from(channelMessages);
+    await postMessage(ctx, sent(`${w}:comment:clarify:1`), 'Q');
+    const [m] = await database.db.select().from(channelMessages).where(eq(channelMessages.channel, 'feishu'));
     lark.fail = new LarkError('lark-cli im +messages-send: bot is not in the chat', 230002);
     await expect(channelJob(ctx, { workItemId: w, key: m!.idempotencyKey! })).rejects.toThrow(
       /not in the chat/,
     );
-    expect((await database.db.select().from(channelMessages))[0]).toMatchObject({ status: 'failed' });
+    const feishu = () => database.db.select().from(channelMessages).where(eq(channelMessages.id, m!.id));
+    expect((await feishu())[0]).toMatchObject({ status: 'failed' });
     lark.fail = null;
     await channelJob(ctx, { workItemId: w, key: m!.idempotencyKey! });
-    expect((await database.db.select().from(channelMessages))[0]).toMatchObject({ status: 'sent' });
+    expect((await feishu())[0]).toMatchObject({ status: 'sent' });
   });
 });
 
@@ -352,11 +361,11 @@ describe('what comes from Feishu (docs/decisions/0054)', () => {
     expect(op).toMatchObject({ op: 'issue.create', title: 'Add a dark mode toggle', labels: ['factory'] });
     expect(op.body).toContain('It should remember the choice.');
     expect(op.body).toContain('Requested on Feishu by Alice');
-    expect(channelRequest(op.body)).toEqual({ chat: CHAT, message: e.message_id });
+    expect(channelRequest(op.body)).toEqual({ channel: 'feishu', chat: CHAT, message: e.message_id });
     expect(channelRequest('<!-- factory:v1 kind=status -->')).toBeNull();
 
     const w = await item('received');
-    await bindRequestedThread(
+    await requestPickedUp(
       ctx,
       { id: w, projectId, externalKey: 'GH #42', url: 'u' },
       channelRequest(op.body)!,
@@ -381,7 +390,11 @@ describe('what comes from Feishu (docs/decisions/0054)', () => {
     const dm = event({ chat_id: 'oc_dm_alice', chat_type: 'p2p', content: 'Fix the footer year' });
     expect(await handleFeishuEvent(ctx, dm)).toBe('issue_requested');
     const op = ((await database.db.select().from(outbox))[0]!.payload as { op: { body: string } }).op;
-    expect(channelRequest(op.body)).toEqual({ chat: 'oc_dm_alice', message: dm.message_id });
+    expect(channelRequest(op.body)).toEqual({
+      channel: 'feishu',
+      chat: 'oc_dm_alice',
+      message: dm.message_id,
+    });
     // A stranger's direct message matches no project.
     expect(
       await handleFeishuEvent(ctx, event({ chat_type: 'p2p', chat_id: 'oc_dm_x', sender_id: 'ou_x' })),

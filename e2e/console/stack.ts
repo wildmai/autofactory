@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LogBuffer, createLogger } from '@factory/orchestrator/logger';
-import { greetFiles } from '../fake/helpers';
+import { greetFiles, report } from '../fake/helpers';
 import { featurePlan, startStack, turns } from '../fake/pdca';
 
 export const APP_PORT = 7399;
@@ -16,9 +16,29 @@ const consoleDir = join(import.meta.dirname, '../../apps/console/dist');
 const logs = new LogBuffer();
 const stack = await startStack(
   scratch,
-  [],
+  // An issue opened from the console with this title is too vague: the factory asks (docs/decisions/0058).
+  [
+    {
+      checkpoint: 'intake.triage',
+      state_includes: 'Vague console request',
+      times: 1,
+      answers: {
+        readiness: { score: 1, probabilities: [0.1, 0.8, 0.05, 0.03, 0.02] },
+        high_risk: { noul: 0.05 },
+      },
+    },
+  ],
   {
     turns: [
+      {
+        when: { prompt_includes: 'Mode: clarify' },
+        report: report({
+          summary: 'The greeting for an empty name is not stated.',
+          files_changed: [],
+          acceptance: [],
+          open_questions: ['What should greet() return for an empty name?'],
+        }),
+      },
       turns.plan(featurePlan(), 5),
       // Slow enough that the board shows the item in Do before it moves on.
       { ...turns.task('be', greetFiles), sleep_ms: 4000 },

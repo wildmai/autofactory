@@ -50,7 +50,6 @@ import {
   thresholdsFor,
 } from '@factory/registry';
 import { changedFiles, diffStat, integrationBranch } from '@factory/workspace';
-import { peopleComments } from '../channels/feishu';
 import {
   type AppContext,
   configOf,
@@ -60,6 +59,7 @@ import {
   sandboxFor,
   storeRunLog,
 } from '../context';
+import { peopleComments } from '../conversation';
 import { latestRun } from '../effects';
 import { activePreferences } from '../preferences';
 import { projectPath } from '../project-dir';

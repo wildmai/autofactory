@@ -20,6 +20,7 @@ import {
 } from '@factory/registry';
 import type { NormalizedComment, Provider, TrackerClient } from '@factory/trackers';
 import type { WorkspaceManager } from '@factory/workspace';
+import type { Channel } from './channels/channel';
 import type { Lark } from './channels/lark';
 import type { Env } from './env';
 import type { JobQueue } from './jobs/queue';
@@ -199,6 +200,8 @@ export type AppContext = {
   notify(): void;
   /** Docs/decisions/0054: the Feishu bot (FACTORY_FEISHU_CLI), or null when the factory has none. */
   lark: Lark | null;
+  /** Docs/decisions/0058: the channels besides the tracker that people use; each delivers what the factory posts. */
+  channels: readonly Channel[];
 };
 
 /**
@@ -229,6 +232,11 @@ export async function loadProject(
 }
 
 export const configOf = (project: ProjectRow): FactoryConfig => parseFactoryConfig(project.config);
+
+/** The tracker a project's own issues go to: requests (docs/decisions/0058), schedules, a red default branch. */
+export function issueProvider(config: FactoryConfig): Provider | null {
+  return config.bindings.github ? 'github' : config.bindings.linear ? 'linear' : null;
+}
 
 /** The playbook a work item follows: its kind's, or for scheduled items the schedule's own. */
 export function playbookFor(

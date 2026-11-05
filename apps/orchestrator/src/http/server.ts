@@ -47,6 +47,7 @@ import {
   updateProjectSettings,
 } from '../projects';
 import { boardCards, registerConsoleApi } from './console-api';
+import { registerConversationApi } from './conversation-api';
 import { serveConsole } from './static';
 import { registerSystemApi } from './system-api';
 
@@ -123,6 +124,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   registerConsoleApi(app, ctx);
+  registerConversationApi(app, ctx);
   registerSystemApi(app, ctx, deps.version);
   serveConsole(app, ctx.env.FACTORY_CONSOLE_DIR);
 
@@ -406,16 +408,18 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   app.get('/api/stream', async (req, reply) => {
     const q = req.query as { project?: string };
     const lastId = Number(req.headers['last-event-id'] ?? (req.query as { since?: string }).since ?? 0) || 0;
-    reply.raw.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
-      connection: 'keep-alive',
-    });
+    // The starting point is fixed before the browser sees the stream open: it refetches on open (stream.ts), so
+    // anything before this cursor is in that refetch and anything after it comes down the stream.
     let cursor = lastId;
     if (!cursor) {
       const [latest] = await ctx.db.select({ id: events.id }).from(events).orderBy(desc(events.id)).limit(1);
       cursor = latest?.id ?? 0;
     }
+    reply.raw.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+    });
     let closed = false;
     let pumping = false;
     const pump = async () => {

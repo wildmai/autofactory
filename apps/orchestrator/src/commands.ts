@@ -1,16 +1,10 @@
 // Section 7.5: commands from tracker comments and the console, stored in `commands` and applied through the engine.
 import { type TxContext, appendEvent, commands, eq, newId, withTx, workItems } from '@factory/db';
 import { type WorkItemEvent, type WorkItemRow, approvalState } from '@factory/engine';
-import {
-  type ParsedCommand,
-  type Provider,
-  type TrackerClient,
-  marker,
-  parseCommands,
-} from '@factory/trackers';
+import { type ParsedCommand, type Provider, marker } from '@factory/trackers';
 import { type AppContext, configOf, loadProject } from './context';
 import { enqueueOutbox } from './outbox';
-import { ASKING_STATES, forgetPreference, queueLearn } from './preferences';
+import { forgetPreference, queueLearn } from './preferences';
 import { refreshSpent, spendToday } from './spend';
 
 export type CommandResult = { id: string; accepted: boolean; reason: string | null; duplicate: boolean };
@@ -173,46 +167,4 @@ function approveRefusal(a: { blocked: string[]; unfinished: string[] }): string 
   if (a.blocked.length)
     return `a failed run or required check cannot be accepted (${list(a.blocked)}). Use \`/factory retry\` or \`/factory replan <note>\``;
   return `there is nothing to accept yet (not finished: ${list(a.unfinished)}). Use \`/factory retry\` to continue or \`/factory replan <note>\``;
-}
-
-/**
- * A human comment on a tracked issue: each `/factory` line is a command (when comment commands are on);
- * any other comment is new information (needs_info moves back to triage).
- */
-export async function handleTrackerComment(
-  ctx: AppContext,
-  workItemId: string,
-  comment: { id: string; author: string; authorIsBot: boolean; body: string },
-  tracker: TrackerClient,
-): Promise<void> {
-  if (comment.authorIsBot) return;
-  const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, workItemId));
-  if (!item) return;
-  const { project } = await loadProject(ctx.db, item.projectId);
-  const parsed = configOf(project).sync.comment_commands ? parseCommands(comment.body) : [];
-  if (!parsed.length) {
-    // Docs/decisions/0048: a reply to a question or an escalation may decide something for later work too; only
-    // from people who may command the factory, so a stranger's comment never becomes a project preference.
-    if (ASKING_STATES.has(item.state) && (await tracker.actorCanCommand(comment.author).catch(() => false)))
-      await queueLearn(ctx, item, {
-        commentId: comment.id,
-        author: comment.author,
-        body: comment.body,
-        kind: 'reply',
-      });
-    await ctx.engine.workItem(workItemId, { type: 'comment.added', authorIsBot: false });
-    return;
-  }
-  const canCommand = await tracker.actorCanCommand(comment.author).catch(() => false);
-  for (const [i, p] of parsed.entries()) {
-    const [fresh] = await ctx.db.select().from(workItems).where(eq(workItems.id, workItemId));
-    await applyCommand(ctx, {
-      item: fresh ?? item,
-      actor: comment.author,
-      sourceId: parsed.length > 1 ? `${comment.id}#${i}` : comment.id,
-      parsed: p,
-      hasWriteAccess: canCommand,
-      reply: true,
-    });
-  }
 }

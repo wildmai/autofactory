@@ -6,7 +6,7 @@ import { type CheckOutcome, commandChecks, runCommandCheck } from '@factory/chec
 import { events, and, appendEvent, desc, eq, like, workItems } from '@factory/db';
 import { type WorkState, isOpenWorkState } from '@factory/engine';
 import type { Provider } from '@factory/trackers';
-import { type AppContext, type ProjectRow, configOf } from './context';
+import { type AppContext, type ProjectRow, configOf, issueProvider } from './context';
 import { enqueueOutbox } from './outbox';
 import { projectPath } from './project-dir';
 import { SCHEDULED_LABEL, scheduledMarker } from './schedules';
@@ -72,7 +72,7 @@ export async function mainHealth(ctx: AppContext, project: ProjectRow): Promise<
   const open = mine.filter((w) => isOpenWorkState(w.state as WorkState));
   if (open.length) return 'open_already';
 
-  const provider: Provider = config.bindings.github ? 'github' : 'linear';
+  const provider: Provider = issueProvider(config) ?? 'github';
   await enqueueOutbox(ctx.db, {
     projectId: project.id,
     provider,

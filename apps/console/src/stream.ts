@@ -31,6 +31,9 @@ export const STREAM_TYPES = [
   'calibration.filled',
   'retro.finished',
   'notification.sent',
+  'issue.requested',
+  'message.received',
+  'message.posted',
 ] as const;
 
 function apply(e: FactoryEvent): void {
@@ -68,7 +71,12 @@ export function useStream(projectId: string | undefined): boolean {
     };
     for (const t of STREAM_TYPES) source.addEventListener(t, onMessage as EventListener);
     source.onmessage = onMessage;
-    source.onopen = () => setConnected(true);
+    // A new stream starts at the newest event: refetch once, so what happened before it connected (a binding verified
+    // while the console switched to its project) is not missed until the 30 s refetch.
+    source.onopen = () => {
+      setConnected(true);
+      void queryClient.invalidateQueries();
+    };
     source.onerror = () => setConnected(false);
     return () => {
       source.close();

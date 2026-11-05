@@ -738,6 +738,10 @@ Ask the factory, linked identities and backups.
   no pg_dump), and a nightly backup at 03:30 while `factory start` runs the embedded database. The newest 7 stay in
   `<home>/backups`. Checked live: backup from a running scratch factory, restore with it stopped.
 
+## autofactory 0.4.1
+
+Decision 0061: the factory pulls the item's branch before working on it and never pushes over people's commits.
+
 ## Pull the item's branch first (0061)
 
 - The factory pulls `factory/<key>` before it starts or merges a task, refreshes a pull request or pushes, so commits

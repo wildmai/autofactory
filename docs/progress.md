@@ -758,3 +758,7 @@ Decision 0061: the factory pulls the item's branch before working on it and neve
 - Run detail is in four tabs (Overview, Agent, Checks, Conversation), each fitting one screen: the agent log fills
   the window, the conversation scrolls in its own box. Agent and Checks have a task picker, the badges show the
   live run, the check result and a waiting item, and the tab is kept in the address (`#agent`).
+
+## autofactory 0.5.0
+
+Decision 0062: unrestricted roles in one click (Allow everything on Agent roles), and the run page in tabs.

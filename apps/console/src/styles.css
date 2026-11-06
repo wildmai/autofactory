@@ -852,7 +852,8 @@ td:first-child {
 .setup-row > * {
   flex: 1 1 240px;
 }
-.card > .field {
+.card > .field,
+.card > form > .field {
   flex: none;
 }
 .input[aria-invalid="true"] {
@@ -969,4 +970,102 @@ td:first-child {
 }
 .dialog .field {
   flex: none;
+}
+
+/* Run page tabs (docs/decisions/0062): one section at a time, each sized to fit the screen. */
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line-2);
+  overflow-x: auto;
+  margin-bottom: -8px;
+}
+.tabs [role="tab"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  color: var(--ink-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tabs [role="tab"]:hover {
+  color: var(--ink);
+}
+.tabs [role="tab"][aria-selected="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+.tabs .count {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--line-3);
+  color: var(--ink-2);
+}
+.tabs .count.tone-fail {
+  background: #fdecea;
+  color: #9f1f14;
+}
+.tabs .count.tone-ok {
+  background: #e6f4ec;
+  color: #1e6b3f;
+}
+.dot.warn {
+  background: #e0a43a;
+}
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.task-pick .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.task-pick .chip[aria-pressed="true"] {
+  background: var(--surface);
+  border-color: var(--accent);
+}
+/* The agent log fills the screen below the header and tabs, and scrolls on its own. */
+.log.fill {
+  height: max(320px, calc(100vh - 440px));
+  max-height: none;
+}
+.tab-panel .conversation {
+  max-height: max(220px, calc(100vh - 610px));
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.tab-panel .report {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.clamp {
+  max-height: 30vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+/* Agent roles (docs/decisions/0062): a role with every permission check off. */
+.card.inner.unrestricted {
+  background: #fff3dc;
+  border: 1px solid #f2d9a6;
+  color: #7a4a00;
 }

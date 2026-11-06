@@ -36,6 +36,7 @@ export {
   codexCommands,
   codexRulesSection,
   isToolRule,
+  isUnrestricted,
   refusalText,
   roleDenies,
   ruleCovers,

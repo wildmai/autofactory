@@ -23,12 +23,24 @@ import { act } from '../components/Toast';
 type Draft = { spec: RoleSpec; prompt: string; note: string };
 const SCHEMAS = ['work_report', 'review', 'plan', 'decision', 'triage'];
 const PERMISSIONS = {
-  claude_code: ['acceptEdits', 'plan', 'default'],
-  codex: ['workspace-write', 'read-only'],
+  claude_code: ['acceptEdits', 'plan', 'default', 'bypassPermissions'],
+  codex: ['workspace-write', 'read-only', 'danger-full-access'],
 };
+/** Docs/decisions/0062: every permission check off, on both CLIs, so a harness switch keeps it. */
+const OPEN = { claude: { permission_mode: 'bypassPermissions' }, codex: { sandbox: 'danger-full-access' } };
+const DEFAULTS = { claude: { permission_mode: 'acceptEdits' }, codex: { sandbox: 'workspace-write' } };
+
+/** A worker that runs with no permission checks on its harness (control roles are always read-only). */
+export function isUnrestricted(spec: RoleSpec): boolean {
+  if (spec.group === 'control') return false;
+  return spec.harness === 'codex'
+    ? spec.permissions.codex.sandbox === OPEN.codex.sandbox
+    : spec.permissions.claude.permission_mode === OPEN.claude.permission_mode;
+}
 
 function RoleButton({ r, selected, onPick }: { r: Role; selected: boolean; onPick: () => void }) {
-  const { harness, model } = (r.draft ?? r.current).spec;
+  const spec = (r.draft ?? r.current).spec;
+  const { harness, model } = spec;
   return (
     <button
       type="button"
@@ -41,9 +53,12 @@ function RoleButton({ r, selected, onPick }: { r: Role; selected: boolean; onPic
         <span className="strong">{r.current.spec.name}</span>
         <span className="key">{r.draft ? `draft v${r.draft.version}` : `v${r.currentVersion}`}</span>
       </span>
-      <span className="small ink-2">
-        {HARNESS_NAME[harness]}
-        {model ? ` · ${model}` : ''}
+      <span className="spread small ink-2" style={{ width: '100%', alignItems: 'center' }}>
+        <span>
+          {HARNESS_NAME[harness]}
+          {model ? ` · ${model}` : ''}
+        </span>
+        {isUnrestricted(spec) && <span className="tag tone-warn">Unrestricted</span>}
       </span>
     </button>
   );
@@ -129,6 +144,17 @@ function Editor({ role }: { role: Role }) {
   const defaultModel: string | null = project?.config?.harnesses?.[harness]?.model ?? null;
   const permission =
     harness === 'claude_code' ? d.spec.permissions.claude.permission_mode : d.spec.permissions.codex.sandbox;
+  const control = d.spec.group === 'control';
+  const open = isUnrestricted(d.spec);
+  // Turning it off goes back to what the role had before, or to the defaults if it was saved unrestricted.
+  const [before, setBefore] = useState<RoleSpec['permissions']>(
+    isUnrestricted(initial.spec) ? DEFAULTS : initial.spec.permissions,
+  );
+  const unrestrict = () => {
+    setBefore(d.spec.permissions);
+    set({ permissions: OPEN });
+  };
+  const restrict = () => set({ permissions: before });
 
   return (
     <section aria-labelledby="role-h" className="wide stack-16">
@@ -209,7 +235,42 @@ function Editor({ role }: { role: Role }) {
       </div>
 
       <div className="card" style={{ gap: 14 }}>
-        <h3 style={{ fontSize: 15 }}>Runtime</h3>
+        <div className="spread" style={{ alignItems: 'center' }}>
+          <h3 style={{ fontSize: 15 }}>Runtime</h3>
+          {!open && (
+            <button
+              type="button"
+              className="btn small"
+              disabled={control}
+              title={
+                control
+                  ? 'Control roles always run read-only'
+                  : 'Turn every permission check off, for testing'
+              }
+              onClick={unrestrict}
+              data-testid="unrestrict"
+            >
+              Allow everything
+            </button>
+          )}
+        </div>
+        {open && (
+          <div className="card inner unrestricted" data-testid="unrestricted">
+            <div className="spread" style={{ alignItems: 'center' }}>
+              <span className="s13 bold">Unrestricted: every permission check is off</span>
+              <button type="button" className="btn small" onClick={restrict} data-testid="restrict">
+                Turn off
+              </button>
+            </div>
+            <span className="s13">
+              Claude Code runs with <span className="mono">--permission-mode bypassPermissions</span> (what{' '}
+              <span className="mono">--dangerously-skip-permissions</span> sets) and Codex with{' '}
+              <span className="mono">--sandbox danger-full-access</span>: the agent may run any command, write
+              anywhere its user can and use the network. The tool rules below are kept but not applied. Meant
+              for testing; save and publish to use it.
+            </span>
+          </div>
+        )}
         <div className="row-16">
           <fieldset className="field" style={{ margin: 0, padding: 0, border: 0, flexBasis: 260 }}>
             <legend className="s13 strong" style={{ marginBottom: 6 }}>
@@ -340,7 +401,10 @@ function Editor({ role }: { role: Role }) {
       </div>
 
       <div className="card">
-        <h3 style={{ fontSize: 15 }}>Tool rules</h3>
+        <div className="spread">
+          <h3 style={{ fontSize: 15 }}>Tool rules</h3>
+          {open && <span className="tag tone-warn">Not applied while unrestricted</span>}
+        </div>
         {(['allow', 'deny'] as const).map((k) => (
           <div key={k} className="stack" style={{ gap: 6 }}>
             <span className="s13 strong">{k === 'allow' ? 'Allow' : 'Deny'}</span>

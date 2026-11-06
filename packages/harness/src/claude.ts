@@ -1,7 +1,7 @@
 import { harnessSchema } from '@factory/contracts';
 import { CliAdapter, type LineInfo, jsonFromText } from './cli-adapter';
 import { type RunPaths, type SecretResolver, materializeClaude } from './materialize';
-import { WRITE_TOOLS, ruleTool, suggestRule } from './tool-rules';
+import { WRITE_TOOLS, isUnrestricted, ruleTool, suggestRule } from './tool-rules';
 import type { HarnessEvent, RunRequest, Usage } from './types';
 
 /** Supervisor and other control roles are always read-only (section 8.1). */
@@ -96,16 +96,20 @@ export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionI
   const control = req.role.group === 'control';
   const mode = control ? 'plan' : req.role.permissions.claude.permission_mode;
   const checks = req.checkCommands ?? [];
-  const deny = control ? controlRules(req.role.tools).deny : req.role.tools.deny;
-  const allow = control
-    ? controlRules(req.role.tools).allow
-    : [
-        ...new Set([
-          ...req.role.tools.allow,
-          ...checkCommandRules(checks),
-          ...(writes(req) ? [...runtimeRules(checks), ...WORKER_UTILITIES] : []),
-        ]),
-      ];
+  // Docs/decisions/0062: no rules at all; the CLI allows every tool and asks for nothing.
+  const open = isUnrestricted(req.role, 'claude_code');
+  const deny = open ? [] : control ? controlRules(req.role.tools).deny : req.role.tools.deny;
+  const allow = open
+    ? []
+    : control
+      ? controlRules(req.role.tools).allow
+      : [
+          ...new Set([
+            ...req.role.tools.allow,
+            ...checkCommandRules(checks),
+            ...(writes(req) ? [...runtimeRules(checks), ...WORKER_UTILITIES] : []),
+          ]),
+        ];
   const scratch = writes(req)
     ? `\n\nFor scratch files outside the repository use ${paths.scratchDir} (also $TMPDIR), not /tmp.`
     : '';

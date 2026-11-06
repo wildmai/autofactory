@@ -1,8 +1,9 @@
 // Run detail (`/runs/:workItemId`): PDCA cycles, the task plan by stage with sub-issue keys, the selected task's
 // agent, session, worktree, budget and live log, check results, Jev answers, supervisor note and tracker mirror.
+// Docs/decisions/0062: in tabs (Overview, Agent, Checks, Conversation), each sized to fit one screen.
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useState } from 'react';
 import {
   type Check,
   type Decision,
@@ -18,6 +19,7 @@ import {
   command,
   money,
   since,
+  useConversation,
   useRoles,
   useWorkItem,
 } from '../api';
@@ -123,10 +125,10 @@ const FINDING_STATUS: Record<Finding['status'], string> = {
 function TaskFindings({ task, detail }: { task: Task; detail: WorkItemDetail }) {
   const keyOf = (id: string | null) => detail.tasks.find((t) => t.id === id)?.key ?? '—';
   const rows = (detail.findings ?? []).filter((f) => f.taskId === task.id || f.ownerTaskId === task.id);
-  if (rows.length === 0) return null;
   return (
-    <div className="stack-12" data-testid="task-findings">
-      <h3>Findings</h3>
+    <section aria-labelledby="find-h" className="card" data-testid="task-findings">
+      <h2 id="find-h">Findings</h2>
+      {rows.length === 0 && <span className="s13 muted">None reported for {task.key}.</span>}
       {rows.map((f) => (
         <div key={f.id} className="row" style={{ alignItems: 'baseline' }}>
           <span className={`pill ${f.severity === 'minor' ? 'tone-idle' : 'tone-warn'}`}>{f.severity}</span>
@@ -141,7 +143,7 @@ function TaskFindings({ task, detail }: { task: Task; detail: WorkItemDetail }) 
           </span>
         </div>
       ))}
-    </div>
+    </section>
   );
 }
 
@@ -165,7 +167,7 @@ function AgentLog({ run }: { run: Run | undefined }) {
               : 'No run yet'}
         </span>
       </div>
-      <div role="log" aria-label="Agent log" className="log" data-testid="agent-log">
+      <div role="log" aria-label="Agent log" className="log fill" data-testid="agent-log">
         {lines.length === 0 && <div className="line t">{run ? 'Waiting for output…' : 'Queued'}</div>}
         {lines.map((e) => {
           const d = e.data as { ts?: string; kind?: string; text?: string };
@@ -278,15 +280,48 @@ function CheckPanel({ detail, task }: { detail: WorkItemDetail; task: Task }) {
   );
 }
 
+const TABS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'agent', label: 'Agent' },
+  { id: 'checks', label: 'Checks' },
+  { id: 'conversation', label: 'Conversation' },
+] as const;
+type TabId = (typeof TABS)[number]['id'];
+const tabOfHash = (): TabId | null => {
+  const h = window.location.hash.slice(1);
+  return TABS.some((t) => t.id === h) ? (h as TabId) : null;
+};
+/** States where the factory waits for a person: the page opens on the conversation. */
+const ASKING = ['needs_info', 'awaiting_human', 'escalated'];
+
 export function RunDetail({ workItemId }: { workItemId: string }) {
   const { project } = useProject();
   const q = useWorkItem(workItemId);
   const roles = useRoles();
+  const conversation = useConversation(workItemId);
   const [sel, setSel] = useState<string | null>(null);
+  // The tab comes from the address (`#agent`, the Monitor's `#conversation`), else from the item's state once loaded.
+  const [chosen, setChosen] = useState<TabId | null>(tabOfHash);
+  const loadedState = q.data?.item.state;
+  useEffect(() => {
+    if (chosen === null && loadedState) setChosen(ASKING.includes(loadedState) ? 'conversation' : 'overview');
+  }, [chosen, loadedState]);
   if (q.isLoading) return <p className="muted">Loading…</p>;
   if (!q.data) return <p className="fail">This work item was not found.</p>;
   const d = q.data;
   const item = d.item;
+  const tab: TabId = chosen ?? (ASKING.includes(item.state) ? 'conversation' : 'overview');
+  const pick = (id: TabId) => {
+    setChosen(id);
+    window.history.replaceState(window.history.state, '', `#${id}`);
+  };
+  const onTabKey = (e: KeyboardEvent) => {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    const next = TABS[(TABS.findIndex((t) => t.id === tab) + step + TABS.length) % TABS.length]!.id;
+    pick(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  };
   const task = d.tasks.find((t) => t.id === sel) ?? d.tasks.find((t) => t.state === 'running') ?? d.tasks[0];
   const taskRuns = task ? d.runs.filter((r) => r.taskId === task.id) : [];
   const run = taskRuns[0];
@@ -301,6 +336,31 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
   const subIssues = d.trackerLinks.filter((l) => l.entityType === 'task');
   const milestone = d.trackerLinks.find((l) => l.entityType === 'milestone');
   const pr = d.trackerLinks.find((l) => l.entityType === 'pr');
+  const stages = stagesOf(d.tasks);
+  const lastCycle = task
+    ? Math.max(0, ...d.checks.filter((c) => c.taskId === task.id).map((c) => c.cycle))
+    : 0;
+  const failedChecks = task
+    ? d.checks.filter((c) => c.taskId === task.id && c.cycle === lastCycle && !c.ok).length
+    : 0;
+  const messages = conversation.data?.length ?? 0;
+  const badges: Record<TabId, ReactNode> = {
+    overview: d.tasks.length ? <span className="count">{d.tasks.length}</span> : null,
+    agent: run?.status === 'running' ? <span aria-label="running" className="dot live" /> : null,
+    checks: lastCycle ? (
+      failedChecks ? (
+        <span className="count tone-fail">{failedChecks} failed</span>
+      ) : (
+        <span className="count tone-ok">passed</span>
+      )
+    ) : null,
+    conversation: (
+      <>
+        {messages > 0 && <span className="count">{messages}</span>}
+        {ASKING.includes(item.state) && <span aria-label="waiting for you" className="dot warn" />}
+      </>
+    ),
+  };
 
   const replan = () => {
     const note = window.prompt('What should the new plan change?');
@@ -406,202 +466,267 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
         </div>
       </div>
 
-      <Conversation item={item} open={isOpen} />
-
-      {task && (
-        <section aria-labelledby="pdca-h" className="card">
-          <div className="spread">
-            <h2 id="pdca-h">PDCA cycles · {task.key}</h2>
-            <span className="small muted">
-              Each phase change is posted as a comment on {refOf(d, task.id) ?? item.externalKey}
-            </span>
-          </div>
-          {cyclesOf(task, d.runs, d.checks, d.decisions).map((phases, i) => (
-            <div key={`c${i + 1}`} className="row">
-              <span className="s13 strong ink-2" style={{ width: 72 }}>
-                Cycle {i + 1}
-              </span>
-              {phases.map((p, j) => (
-                <span key={p.name} className="row" style={{ gap: 8 }}>
-                  {j > 0 && (
-                    <span aria-hidden="true" className="arrow">
-                      →
-                    </span>
-                  )}
-                  <span
-                    className={`phase ${p.state === 'pending' ? 'pending' : p.state === 'failed' ? 'failed' : p.cls} ${p.state === 'current' ? 'current' : ''}`}
-                  >
-                    <span className="name">
-                      {p.state === 'current' && <span aria-hidden="true" className="dot" />}
-                      {p.name}
-                    </span>
-                    <span className="sub">{p.sub}</span>
-                  </span>
-                </span>
-              ))}
-            </div>
-          ))}
-          <TaskFindings task={task} detail={d} />
-        </section>
-      )}
-
-      <section aria-labelledby="plan-h" className="stack-12">
-        <div className="spread">
-          <h2 id="plan-h">Task plan{d.plan ? ` · v${d.plan.version}` : ''}</h2>
-          <span className="small muted">
-            {d.tasks.length} tasks{subIssues.length ? ', each mirrored as a sub-issue' : ''}. Select one to
-            inspect its agent.
-          </span>
-        </div>
-        {d.plan && <p className="ink-2">{d.plan.body.summary}</p>}
-        {d.tasks.length === 0 && <p className="muted">No plan yet.</p>}
-        <div className="scroll-x">
-          <div
-            className="board"
-            style={{
-              gridTemplateColumns: `repeat(${Math.max(1, stagesOf(d.tasks).length)}, minmax(220px, 1fr))`,
-              minWidth: 0,
-            }}
+      <div role="tablist" aria-label="Run sections" className="tabs" onKeyDown={onTabKey}>
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            id={`tab-${t.id}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            aria-controls={`panel-${t.id}`}
+            tabIndex={tab === t.id ? 0 : -1}
+            onClick={() => pick(t.id)}
+            data-testid={`tab-${t.id}`}
           >
-            {stagesOf(d.tasks).map((stage, i) => (
-              <div key={stage.map((t) => t.key).join()} className="lane" style={{ minHeight: 0, gap: 8 }}>
-                <span className="small bold ink-2">
-                  {i + 1} · {[...new Set(stage.map((t) => label(t.roleId)))].join(', ')}
-                </span>
-                {stage.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className="item-card"
-                    aria-pressed={t.id === task?.id}
-                    onClick={() => setSel(t.id)}
-                    data-testid={`task-${t.key}`}
+            {t.label}
+            {badges[t.id]}
+          </button>
+        ))}
+      </div>
+
+      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="tab-panel">
+        {tab === 'overview' && (
+          <div className="columns">
+            <div className="wide stack-16">
+              {task && (
+                <section aria-labelledby="pdca-h" className="card">
+                  <div className="spread">
+                    <h2 id="pdca-h">PDCA cycles · {task.key}</h2>
+                    <span className="small muted">
+                      Each phase change is posted as a comment on {refOf(d, task.id) ?? item.externalKey}
+                    </span>
+                  </div>
+                  {cyclesOf(task, d.runs, d.checks, d.decisions).map((phases, i) => (
+                    <div key={`c${i + 1}`} className="row">
+                      <span className="s13 strong ink-2" style={{ width: 72 }}>
+                        Cycle {i + 1}
+                      </span>
+                      {phases.map((p, j) => (
+                        <span key={p.name} className="row" style={{ gap: 8 }}>
+                          {j > 0 && (
+                            <span aria-hidden="true" className="arrow">
+                              →
+                            </span>
+                          )}
+                          <span
+                            className={`phase ${p.state === 'pending' ? 'pending' : p.state === 'failed' ? 'failed' : p.cls} ${p.state === 'current' ? 'current' : ''}`}
+                          >
+                            <span className="name">
+                              {p.state === 'current' && <span aria-hidden="true" className="dot" />}
+                              {p.name}
+                            </span>
+                            <span className="sub">{p.sub}</span>
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  ))}
+                </section>
+              )}
+
+              <section aria-labelledby="plan-h" className="card">
+                <div className="spread">
+                  <h2 id="plan-h">Task plan{d.plan ? ` · v${d.plan.version}` : ''}</h2>
+                  <span className="small muted">
+                    {d.tasks.length} tasks{subIssues.length ? ', each mirrored as a sub-issue' : ''}. Select
+                    one to inspect its agent and checks.
+                  </span>
+                </div>
+                {d.plan && <p className="ink-2">{d.plan.body.summary}</p>}
+                {d.tasks.length === 0 && <p className="muted">No plan yet.</p>}
+                <div className="scroll-x">
+                  <div
+                    className="board"
+                    style={{
+                      gridTemplateColumns: `repeat(${Math.max(1, stages.length)}, minmax(220px, 1fr))`,
+                      minWidth: 0,
+                    }}
                   >
-                    <span className="spread" style={{ width: '100%', alignItems: 'center' }}>
-                      <span className="key">{refOf(d, t.id) ?? t.key}</span>
-                      <span className={`tag ${taskTone(t.state)}`}>{label(t.state)}</span>
-                    </span>
-                    <span className="title">
-                      {t.key}: {t.title}
-                    </span>
-                    <span className="small ink-2">
-                      {label(t.roleId)} · {HARNESS_NAME[t.harness]}
-                    </span>
-                    <span className="small ink-2">
-                      Cycle {t.cycle} of {t.maxCycles}
-                    </span>
-                  </button>
-                ))}
-              </div>
+                    {stages.map((stage, i) => (
+                      <div
+                        key={stage.map((t) => t.key).join()}
+                        className="lane"
+                        style={{ minHeight: 0, gap: 8 }}
+                      >
+                        <span className="small bold ink-2">
+                          {i + 1} · {[...new Set(stage.map((t) => label(t.roleId)))].join(', ')}
+                        </span>
+                        {stage.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            className="item-card"
+                            aria-pressed={t.id === task?.id}
+                            onClick={() => setSel(t.id)}
+                            data-testid={`task-${t.key}`}
+                          >
+                            <span className="spread" style={{ width: '100%', alignItems: 'center' }}>
+                              <span className="key">{refOf(d, t.id) ?? t.key}</span>
+                              <span className={`tag ${taskTone(t.state)}`}>{label(t.state)}</span>
+                            </span>
+                            <span className="title">
+                              {t.key}: {t.title}
+                            </span>
+                            <span className="small ink-2">
+                              {label(t.roleId)} · {HARNESS_NAME[t.harness]} · cycle {t.cycle} of {t.maxCycles}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <aside className="side" style={{ flexBasis: 340 }}>
+              <section aria-labelledby="sup-h" className="card" style={{ gap: 8 }}>
+                <h2 id="sup-h">Supervisor note</h2>
+                <p className="clamp">{supervisorNote?.reason ?? d.plan?.body.summary ?? 'No note yet.'}</p>
+                {d.plan && (
+                  <span className="small muted">
+                    plan.json v{d.plan.version} · {clock(d.plan.createdAt)}
+                  </span>
+                )}
+              </section>
+              <section aria-labelledby="sync-h" className="card" style={{ gap: 8 }}>
+                <h2 id="sync-h">Tracker mirror</h2>
+                <div className="spread s13">
+                  <span className="ink-2">Sub-issues</span>
+                  <span>
+                    {subIssues.length
+                      ? `${subIssues.length} · ${d.tasks.filter((t) => ['accepted', 'failed', 'cancelled', 'superseded'].includes(t.state)).length} closed`
+                      : 'none'}
+                  </span>
+                </div>
+                <div className="spread s13">
+                  <span className="ink-2">Milestone</span>
+                  <span>
+                    {milestone ? (
+                      milestone.url ? (
+                        <a href={milestone.url}>{milestone.externalId}</a>
+                      ) : (
+                        milestone.externalId
+                      )
+                    ) : (
+                      'none'
+                    )}
+                  </span>
+                </div>
+                <div className="spread s13">
+                  <span className="ink-2">Pull request</span>
+                  <span>
+                    {pr?.url ? <a href={pr.url}>#{pr.externalNumber ?? pr.externalId}</a> : 'not opened'}
+                  </span>
+                </div>
+                <div className="spread s13">
+                  <span className="ink-2">State</span>
+                  <span>{label(item.state)}</span>
+                </div>
+              </section>
+            </aside>
+          </div>
+        )}
+
+        {(tab === 'agent' || tab === 'checks') && !task && <p className="muted">No plan yet.</p>}
+
+        {(tab === 'agent' || tab === 'checks') && task && d.tasks.length > 1 && (
+          <div className="row task-pick">
+            <span className="small bold ink-2">Task</span>
+            {d.tasks.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className="chip"
+                aria-pressed={t.id === task.id}
+                onClick={() => setSel(t.id)}
+                title={t.title}
+                data-testid={`pick-${t.key}`}
+              >
+                <span className="mono">{t.key}</span>
+                <span className={`tag ${taskTone(t.state)}`}>{label(t.state)}</span>
+              </button>
             ))}
           </div>
-        </div>
-      </section>
+        )}
 
-      {task && (
-        <div className="columns">
-          <section aria-labelledby="task-h" className="wide stack-16">
-            <div className="card" style={{ gap: 14 }}>
-              <div className="row" style={{ gap: 10 }}>
-                <h2 id="task-h" style={{ fontSize: 18 }}>
-                  {role?.current.spec.name ?? label(task.roleId)}
-                </h2>
-                <span className="pill tone-dark">{HARNESS_NAME[task.harness]}</span>
-                <StateTag state={task.state} />
-              </div>
-              <p className="ink-2">{task.title}</p>
-              <div className="facts">
-                <div className="fact">
-                  <span>Tracker item</span>
-                  <span className="mono s13">{refOf(d, task.id) ?? '–'}</span>
-                </div>
-                <div className="fact">
-                  <span>Session</span>
-                  <span className="mono s13">{run?.sessionId?.slice(0, 13) ?? 'not started'}</span>
-                </div>
-                <div className="fact" style={{ flexBasis: 200 }}>
-                  <span>Worktree</span>
-                  <span className="mono s13">{task.branch ?? 'not created'}</span>
-                </div>
-                <div className="fact" style={{ flexBasis: 110 }}>
-                  <span>Cycle</span>
-                  <span className="s13">
-                    Cycle {task.cycle} of {task.maxCycles}
-                  </span>
-                </div>
-                <div className="fact" style={{ flexBasis: 110 }}>
-                  <span>Spend</span>
-                  <span className="s13">{money(spend)}</span>
-                </div>
-              </div>
-              <div className="stack" style={{ gap: 6 }}>
-                <div className="spread small muted">
-                  <span>Time budget</span>
-                  <span>
-                    {ranMin}m of {budgetMin}m
-                  </span>
-                </div>
-                <Bar pct={(ranMin / budgetMin) * 100} />
-              </div>
+        {tab === 'agent' && task && (
+          <div className="columns">
+            <div className="wide">
+              <AgentLog run={run} />
             </div>
-            <AgentLog run={run} />
-            <div className="card" style={{ gap: 8 }}>
-              <h3>Latest work report</h3>
-              <p className="ink-2">
-                {(run?.output as { summary?: string } | null)?.summary ?? run?.error ?? 'No report yet.'}
-              </p>
-            </div>
-          </section>
+            <aside className="side" style={{ flexBasis: 360 }}>
+              <section aria-labelledby="task-h" className="card" style={{ gap: 12 }}>
+                <div className="row" style={{ gap: 10 }}>
+                  <h2 id="task-h" style={{ fontSize: 18 }}>
+                    {role?.current.spec.name ?? label(task.roleId)}
+                  </h2>
+                  <span className="pill tone-dark">{HARNESS_NAME[task.harness]}</span>
+                  <StateTag state={task.state} />
+                </div>
+                <p className="ink-2">
+                  {task.key}: {task.title}
+                </p>
+                <div className="facts">
+                  <div className="fact">
+                    <span>Tracker item</span>
+                    <span className="mono s13">{refOf(d, task.id) ?? '–'}</span>
+                  </div>
+                  <div className="fact">
+                    <span>Session</span>
+                    <span className="mono s13">{run?.sessionId?.slice(0, 13) ?? 'not started'}</span>
+                  </div>
+                  <div className="fact">
+                    <span>Cycle</span>
+                    <span className="s13">
+                      {task.cycle} of {task.maxCycles}
+                    </span>
+                  </div>
+                  <div className="fact">
+                    <span>Spend</span>
+                    <span className="s13">{money(spend)}</span>
+                  </div>
+                  <div className="fact" style={{ flexBasis: '100%' }}>
+                    <span>Worktree</span>
+                    <span className="mono s13" style={{ overflowWrap: 'anywhere' }}>
+                      {task.branch ?? 'not created'}
+                    </span>
+                  </div>
+                </div>
+                <div className="stack" style={{ gap: 6 }}>
+                  <div className="spread small muted">
+                    <span>Time budget</span>
+                    <span>
+                      {ranMin}m of {budgetMin}m
+                    </span>
+                  </div>
+                  <Bar pct={(ranMin / budgetMin) * 100} />
+                </div>
+              </section>
+              <section aria-labelledby="report-h" className="card" style={{ gap: 8 }}>
+                <h2 id="report-h">Latest work report</h2>
+                <p className="ink-2 report">
+                  {(run?.output as { summary?: string } | null)?.summary ?? run?.error ?? 'No report yet.'}
+                </p>
+              </section>
+            </aside>
+          </div>
+        )}
 
-          <aside className="side" style={{ flexBasis: 380 }}>
-            <CheckPanel detail={d} task={task} />
-            <section aria-labelledby="sup-h" className="card" style={{ gap: 8 }}>
-              <h2 id="sup-h">Supervisor note</h2>
-              <p>{supervisorNote?.reason ?? d.plan?.body.summary ?? 'No note yet.'}</p>
-              {d.plan && (
-                <span className="small muted">
-                  plan.json v{d.plan.version} · {clock(d.plan.createdAt)}
-                </span>
-              )}
-            </section>
-            <section aria-labelledby="sync-h" className="card" style={{ gap: 8 }}>
-              <h2 id="sync-h">Tracker mirror</h2>
-              <div className="spread s13">
-                <span className="ink-2">Sub-issues</span>
-                <span>
-                  {subIssues.length
-                    ? `${subIssues.length} · ${d.tasks.filter((t) => ['accepted', 'failed', 'cancelled', 'superseded'].includes(t.state)).length} closed`
-                    : 'none'}
-                </span>
-              </div>
-              <div className="spread s13">
-                <span className="ink-2">Milestone</span>
-                <span>
-                  {milestone ? (
-                    milestone.url ? (
-                      <a href={milestone.url}>{milestone.externalId}</a>
-                    ) : (
-                      milestone.externalId
-                    )
-                  ) : (
-                    'none'
-                  )}
-                </span>
-              </div>
-              <div className="spread s13">
-                <span className="ink-2">Pull request</span>
-                <span>
-                  {pr?.url ? <a href={pr.url}>#{pr.externalNumber ?? pr.externalId}</a> : 'not opened'}
-                </span>
-              </div>
-              <div className="spread s13">
-                <span className="ink-2">State</span>
-                <span>{label(item.state)}</span>
-              </div>
-            </section>
-          </aside>
-        </div>
-      )}
+        {tab === 'checks' && task && (
+          <div className="columns">
+            <div className="wide">
+              <CheckPanel detail={d} task={task} />
+            </div>
+            <aside className="side" style={{ flexBasis: 360 }}>
+              <TaskFindings task={task} detail={d} />
+            </aside>
+          </div>
+        )}
+
+        {tab === 'conversation' && <Conversation item={item} open={isOpen} />}
+      </div>
     </>
   );
 }

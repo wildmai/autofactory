@@ -22,7 +22,7 @@ export const RoleSpecSchema = z.object({
         .object({ permission_mode: z.enum(['acceptEdits', 'plan', 'default', 'bypassPermissions']) })
         .prefault({ permission_mode: 'acceptEdits' }),
       codex: z
-        .object({ sandbox: z.enum(['read-only', 'workspace-write']) })
+        .object({ sandbox: z.enum(['read-only', 'workspace-write', 'danger-full-access']) })
         .prefault({ sandbox: 'workspace-write' }),
     })
     .prefault({}),

@@ -748,3 +748,13 @@ Decision 0061: the factory pulls the item's branch before working on it and neve
   people push to the branch are kept and reach the agents. The push's lease names the remote commit it pulled.
 - A conflicting push in the last moments before the factory's push escalates the item: the factory's work goes to
   `factory/<key>-unmerged` for a person to merge, then `/factory approve` publishes it.
+
+## Unrestricted roles and the run page in tabs (0062)
+
+- Agent roles: **Allow everything** turns every permission check off for a worker role in one click, for testing.
+  Claude Code runs with `--permission-mode bypassPermissions` (what `--dangerously-skip-permissions` sets) and no tool
+  rules; Codex with the new `sandbox: danger-full-access`, without its role rules in the prompt or checked after the
+  run. **Turn off** restores what the role had. Control roles stay read-only, as do Codex reviewers.
+- Run detail is in four tabs (Overview, Agent, Checks, Conversation), each fitting one screen: the agent log fills
+  the window, the conversation scrolls in its own box. Agent and Checks have a task picker, the badges show the
+  live run, the check result and a waiting item, and the tab is kept in the address (`#agent`).

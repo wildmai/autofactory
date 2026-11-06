@@ -43,6 +43,29 @@ describe('buildCodexArgv', () => {
   });
 });
 
+describe('unrestricted Codex roles (docs/decisions/0062)', () => {
+  const open = {
+    claude: { permission_mode: 'bypassPermissions' as const },
+    codex: { sandbox: 'danger-full-access' as const },
+  };
+  it('runs with full access and leaves the role rules out of the prompt', () => {
+    const r = role({ harness: 'codex', permissions: open, tools: { allow: [], deny: ['Bash(git push:*)'] } });
+    const argv = buildCodexArgv(request('/w', { role: r }), paths, null);
+    expect(argv[argv.indexOf('--sandbox') + 1]).toBe('danger-full-access');
+    expect(parseToml(codexConfigToml(r, [], null)).sandbox_mode).toBe('danger-full-access');
+    expect(codexPromptHeader(r)).not.toContain('Role rules');
+    expect(
+      codexPromptHeader({ ...r, permissions: { ...open, codex: { sandbox: 'workspace-write' } } }),
+    ).toContain('Role rules');
+  });
+
+  it('keeps reviewers read-only', () => {
+    const r = role({ harness: 'codex', permissions: open, outputSchema: 'review' });
+    const argv = buildCodexArgv(request('/w', { role: r }), paths, null);
+    expect(argv[argv.indexOf('--sandbox') + 1]).toBe('read-only');
+  });
+});
+
 describe('codex config and prompt', () => {
   it('keeps network off and writes MCP servers as TOML tables', () => {
     const toml = codexConfigToml(

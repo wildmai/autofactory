@@ -134,6 +134,30 @@ describe('buildClaudeArgv', () => {
     expect(argv).not.toContain('--add-dir');
   });
 
+  it('runs an unrestricted worker with bypassPermissions and no tool rules (0062)', () => {
+    const open = {
+      claude: { permission_mode: 'bypassPermissions' as const },
+      codex: { sandbox: 'danger-full-access' as const },
+    };
+    const argv = buildClaudeArgv(
+      request('/w', { checkCommands: ['npm test'], role: role({ permissions: open }) }),
+      paths,
+      null,
+    );
+    expect(argv[argv.indexOf('--permission-mode') + 1]).toBe('bypassPermissions');
+    expect(argv).not.toContain('--allowedTools');
+    expect(argv).not.toContain('--disallowedTools');
+    expect(argv).toContain('--add-dir');
+    // A control role stays read-only whatever its permissions say.
+    const control = buildClaudeArgv(
+      request('/w', { role: role({ group: 'control', permissions: open }) }),
+      paths,
+      null,
+    );
+    expect(control[control.indexOf('--permission-mode') + 1]).toBe('plan');
+    expect(control[control.indexOf('--disallowedTools') + 1]).toContain('Edit');
+  });
+
   it('adds --model and --resume when given', () => {
     const argv = buildClaudeArgv(request('/w', { role: role({ model: 'opus' }) }), paths, 'sess-1');
     expect(argv[argv.indexOf('--model') + 1]).toBe('opus');

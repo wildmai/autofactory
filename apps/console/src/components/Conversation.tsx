@@ -1,7 +1,7 @@
 // Docs/decisions/0058: a work item's conversation on its run page. What the factory asked or reported and what people
 // answered, on every channel (the issue, Feishu, this console), with a reply box: an answer to needs_info, or
 // `/factory` commands, as the operator. The reply is mirrored onto the issue, like a Feishu reply.
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { type ConversationEntry, type WorkItem, clock, reply, useConversation } from '../api';
 import { act } from './Toast';
 import { channelName, label } from './ui';
@@ -49,13 +49,13 @@ export function Conversation({ item, open }: { item: WorkItem; open: boolean }) 
   const entries = q.data ?? [];
   const asking = ASKING[item.state];
 
-  // The Monitor's "Answer" opens the run page at the conversation.
+  // The list scrolls on its own (the run page's Conversation tab fits one screen); keep the newest message in view.
+  const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
-    if (window.location.hash === '#conversation')
-      document.getElementById('conversation')?.scrollIntoView({ block: 'start' });
-  }, []);
+    if (entries.length && list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [entries.length]);
 
-  if (!entries.length && !open) return null;
+  if (!entries.length && !open) return <p className="muted">No messages for this work item.</p>;
 
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -97,7 +97,7 @@ export function Conversation({ item, open }: { item: WorkItem; open: boolean }) 
         </p>
       </details>
       {entries.length === 0 && <p className="s13 muted">No messages yet.</p>}
-      <ol className="conversation">
+      <ol className="conversation" ref={list}>
         {entries.map((e) => (
           <li key={e.id} className={`msg ${e.from}`} data-testid={`msg-${e.from}`}>
             <div className="spread" style={{ alignItems: 'center' }}>

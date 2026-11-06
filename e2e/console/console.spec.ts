@@ -48,7 +48,13 @@ test('watches a fake run move across the board without a reload', async () => {
   await expect(page.getByTestId('item-state')).toHaveText(/awaiting approval/i);
   for (const key of ['be', 'qa', 'rv']) await expect(page.getByTestId(`task-${key}`)).toBeVisible();
   await page.getByTestId('task-be').click();
+  // Docs/decisions/0062: the selected task's checks and agent log are tabs; the task stays selected.
+  await page.getByRole('tab', { name: /Checks/ }).click();
   await expect(page.getByTestId('check-diff_size')).toBeVisible();
+  await expect(page.getByTestId('pick-be')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('tab', { name: /Agent/ }).click();
+  await expect(page.getByTestId('agent-log')).toBeVisible();
+  await expect(page.getByTestId('check-diff_size')).toHaveCount(0);
 
   // Approve from the Monitor's attention queue; the card leaves the board when the item is done.
   await nav('Monitor');
@@ -138,6 +144,32 @@ test('edits a role, tests it on the sample task and publishes it', async () => {
   expect(role.currentVersion).toBe(2);
   expect(role.current.prompt).toContain('under five lines');
   expect(role.current.spec.model).toBe('claude-sonnet-5-5');
+});
+
+test('turns every permission check off for a role in one click (0062)', async () => {
+  await nav('Agents');
+  await page.getByTestId('role-tester').click();
+  await expect(page.getByTestId('role-status')).toHaveText(/Published v1/);
+  await page.getByTestId('unrestrict').click();
+  await expect(page.getByTestId('unrestricted')).toContainText('every permission check is off');
+  await expect(page.getByLabel('Permissions')).toHaveValue('bypassPermissions');
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByTestId('role-status')).toHaveText('Draft v2');
+  await expect(page.getByTestId('role-tester')).toContainText('Unrestricted');
+  const roles = await page.evaluate(async () => (await fetch('/api/roles')).json());
+  const tester = (roles as Array<{ id: string; draft: { spec: { permissions: unknown } } | null }>).find(
+    (r) => r.id === 'tester',
+  )!;
+  expect(tester.draft?.spec.permissions).toEqual({
+    claude: { permission_mode: 'bypassPermissions' },
+    codex: { sandbox: 'danger-full-access' },
+  });
+  // Turning it off puts back the defaults; discarding drops the draft.
+  await page.getByTestId('restrict').click();
+  await expect(page.getByLabel('Permissions')).toHaveValue('acceptEdits');
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await expect(page.getByTestId('role-status')).toHaveText(/Published v1/);
+  await expect(page.getByTestId('unrestrict')).toBeVisible();
 });
 
 test('changes a Jev threshold and saves the settings', async () => {

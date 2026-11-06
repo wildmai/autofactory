@@ -19,7 +19,7 @@ export type ResolvedRole = {
   workspace: 'worktree' | 'readonly_checkout' | 'container';
   permissions: {
     claude: { permission_mode: 'acceptEdits' | 'plan' | 'default' | 'bypassPermissions' };
-    codex: { sandbox: 'read-only' | 'workspace-write' };
+    codex: { sandbox: 'read-only' | 'workspace-write' | 'danger-full-access' };
   };
   tools: { allow: string[]; deny: string[] };
   skills: SkillBundle[];

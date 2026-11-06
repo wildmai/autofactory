@@ -32,6 +32,26 @@ export const COMMON_TOOLS = [
   'Skill',
 ];
 
+/**
+ * Docs/decisions/0062: a worker whose owner turned every permission check off, for testing. Claude Code runs it
+ * with `--permission-mode bypassPermissions` (what `--dangerously-skip-permissions` sets) and Codex with
+ * `--sandbox danger-full-access`; the role's tool rules are kept but not applied. Control roles never are.
+ */
+export function isUnrestricted(
+  role: {
+    group: 'control' | 'worker';
+    harness: 'claude_code' | 'codex';
+    permissions: { claude: { permission_mode: string }; codex: { sandbox: string } };
+  },
+  /** The CLI the run uses, which can differ from the role's (a harness fallback). */
+  harness: 'claude_code' | 'codex' = role.harness,
+): boolean {
+  if (role.group === 'control') return false;
+  return harness === 'codex'
+    ? role.permissions.codex.sandbox === 'danger-full-access'
+    : role.permissions.claude.permission_mode === 'bypassPermissions';
+}
+
 /** A tool call the CLI refused, with the rule that would allow it (docs/decisions/0037). */
 export type ToolRefusal = { tool: string; detail: string; rule: string };
 

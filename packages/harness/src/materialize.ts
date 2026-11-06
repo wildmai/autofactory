@@ -20,7 +20,7 @@ import {
   readCodexConfig,
   writeBackLogin,
 } from './local-config';
-import { codexRulesSection } from './tool-rules';
+import { codexRulesSection, isUnrestricted } from './tool-rules';
 import type { McpServerSpec, ResolvedRole, RunRequest } from './types';
 
 export type SecretResolver = (name: string) => Promise<string>;
@@ -185,7 +185,7 @@ export async function materializeClaude(
  */
 export function codexPromptHeader(role: ResolvedRole): string {
   const parts = [role.prompt.trim()];
-  const rules = codexRulesSection(role.tools.deny);
+  const rules = isUnrestricted(role, 'codex') ? '' : codexRulesSection(role.tools.deny);
   if (rules) parts.push(rules);
   let budget = MAX_INLINED_SKILLS_CHARS;
   for (const skill of role.skills) {
@@ -223,7 +223,7 @@ function skillDescription(content: string): string | null {
  */
 export function codexResumeHeader(role: ResolvedRole): string {
   const parts = [role.prompt.trim()];
-  const rules = codexRulesSection(role.tools.deny);
+  const rules = isUnrestricted(role, 'codex') ? '' : codexRulesSection(role.tools.deny);
   if (rules) parts.push(rules);
   if (role.skills.length) {
     const lines = [

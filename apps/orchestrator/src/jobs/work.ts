@@ -35,6 +35,7 @@ import {
   type HarnessKind,
   type ToolRefusal,
   codexCommands,
+  isUnrestricted,
   namedEnv,
   refusalText,
   roleDenies,
@@ -466,8 +467,9 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
   const now = await currentRoleVersion(ctx.db, task.roleId);
   const denyRules = (now ? parseRoleSpec(now.spec) : spec)?.tools.deny ?? [];
   const transcript = run?.transcriptPath && existsSync(run.transcriptPath) ? run.transcriptPath : null;
+  // An unrestricted role (docs/decisions/0062) had no rules to break.
   const roleRules =
-    task.harness === 'codex' && spec
+    task.harness === 'codex' && spec && !isUnrestricted(spec, 'codex')
       ? {
           denies: roleDenies(denyRules),
           commands: transcript ? codexCommands(readFileSync(transcript, 'utf8')) : [],

@@ -4,6 +4,7 @@ import {
   codexPromptHeader,
   codexRulesSection,
   isToolRule,
+  isUnrestricted,
   roleDenies,
   ruleCovers,
   suggestRule,
@@ -105,5 +106,18 @@ describe('refused calls and the rules that allow them (decision 0037)', () => {
     expect(isToolRule('Bash(a, b)')).toBe(false);
     expect(isToolRule('Bash(\nx)')).toBe(false);
     expect(isToolRule('rm -rf /')).toBe(false);
+  });
+});
+
+describe('isUnrestricted (docs/decisions/0062)', () => {
+  const open = {
+    claude: { permission_mode: 'bypassPermissions' as const },
+    codex: { sandbox: 'workspace-write' as const },
+  };
+  it('reads the permission of the CLI the run uses, and never frees a control role', () => {
+    expect(isUnrestricted(role({ permissions: open }))).toBe(true);
+    expect(isUnrestricted(role({ permissions: open }), 'codex')).toBe(false);
+    expect(isUnrestricted(role({ group: 'control', permissions: open }))).toBe(false);
+    expect(isUnrestricted(role())).toBe(false);
   });
 });

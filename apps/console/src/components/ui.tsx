@@ -154,6 +154,7 @@ export function CostField({
   fallback,
   onChange,
   step = 1,
+  min = 0,
   hint,
   testId,
 }: {
@@ -162,6 +163,7 @@ export function CostField({
   fallback: number;
   onChange: (v: number | null) => void;
   step?: number;
+  min?: number;
   hint?: string;
   testId?: string;
 }) {
@@ -173,7 +175,7 @@ export function CostField({
         <input
           className="input"
           type="number"
-          min={0}
+          min={min}
           step={step}
           disabled={unlimited}
           value={unlimited ? '' : value}

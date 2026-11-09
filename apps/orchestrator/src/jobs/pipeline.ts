@@ -28,7 +28,7 @@ export async function integrateJob(ctx: AppContext, data: { workItemId: string }
   const results = await runChecks({
     cwd: checkout,
     baseRef: `origin/${config.project.default_branch}`,
-    config: { ...config.checks, max_diff_lines: Number.MAX_SAFE_INTEGER, custom: config.checks.custom },
+    config: { ...config.checks, max_diff_lines: -1, custom: config.checks.custom },
     allowedPaths: [],
     forbiddenPaths: config.policies.forbidden_paths,
     logDir: projectPath(ctx, project, 'runs', `integrate-${item.id}`),

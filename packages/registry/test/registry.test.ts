@@ -39,7 +39,18 @@ describe('factory config', () => {
     expect(c.triggers.label).toBe('factory');
     expect(c.policies.max_parallel_tasks).toBe(3);
     expect(c.budgets.per_work_item_usd).toBe(40);
+    expect(c.checks.max_diff_lines).toBe(-1);
     expect(thresholdsFor(c, 'intake.triage')).toEqual({ auto: 0.8, supervisor: 0.5 });
+  });
+
+  it('takes -1 or a positive number of lines for max_diff_lines (0065)', () => {
+    const at = (max_diff_lines: number) =>
+      parseFactoryConfig({ project: { slug: 'demo', name: 'Demo' }, checks: { max_diff_lines } }).checks
+        .max_diff_lines;
+    expect(at(-1)).toBe(-1);
+    expect(at(300)).toBe(300);
+    expect(() => at(0)).toThrow();
+    expect(() => at(-2)).toThrow();
   });
 
   it('lists host variables for agents, never factory secrets (0035)', () => {

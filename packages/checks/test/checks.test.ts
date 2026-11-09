@@ -101,7 +101,7 @@ describe('runChecks', () => {
         test: null,
         lint: null,
         typecheck: null,
-        max_diff_lines: Number.MAX_SAFE_INTEGER,
+        max_diff_lines: -1,
         custom: [],
       },
       allowedPaths: [],

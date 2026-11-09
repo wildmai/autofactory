@@ -783,3 +783,12 @@ Decision 0062: unrestricted roles in one click (Allow everything on Agent roles)
 
 Decisions 0063 and 0064: cost is the only limit on the loops, each agent has a quota per task ($20 by default), every
 cost limit can be unlimited, and the default budgets are $40 per issue and $150 per day.
+
+## The diff size limit in Settings (0065)
+
+- `checks.max_diff_lines` defaults to `-1`, no limit; a number (at least 1) still fails `diff_size` above it. The
+  console edits it in Settings → Policies and budgets → Change size, with an Unlimited switch that saves `-1`.
+
+## autofactory 0.7.0
+
+Decision 0065: the diff size limit is edited in Settings → Policies and budgets, and has no limit by default (`-1`).

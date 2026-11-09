@@ -188,6 +188,10 @@ test('changes a Jev threshold and saves the settings', async () => {
   await expect(page.getByText('At or above 0.90 the orchestrator routes on its own.')).toBeVisible();
   await page.getByLabel('Daily spend cap (USD)').fill('75');
   await page.getByTestId('budget-item').getByLabel('Unlimited').check();
+  // The fake project limits diffs to 800 lines; Unlimited saves -1.
+  await expect(page.getByLabel('Max changed lines per task')).toHaveValue('800');
+  await page.getByTestId('max-diff-lines').getByLabel('Unlimited').check();
+  await expect(page.getByLabel('Max changed lines per task')).toBeDisabled();
   await page.getByTestId('harness-model-claude_code').fill('claude-haiku-5-5');
   await page.getByTestId('settings-save').click();
   await expect(page.getByText('Settings saved; new runs use them')).toBeVisible();
@@ -199,6 +203,7 @@ test('changes a Jev threshold and saves the settings', async () => {
       config: {
         jev: { thresholds: { auto: number } };
         budgets: { daily_usd: number | null; per_work_item_usd: number | null };
+        checks: { max_diff_lines: number };
         harnesses: { claude_code: { model: string | null } };
       };
     }>
@@ -206,6 +211,7 @@ test('changes a Jev threshold and saves the settings', async () => {
   expect(config.jev.thresholds.auto).toBe(0.9);
   expect(config.budgets.daily_usd).toBe(75);
   expect(config.budgets.per_work_item_usd).toBeNull();
+  expect(config.checks.max_diff_lines).toBe(-1);
   expect(config.harnesses.claude_code.model).toBe('claude-haiku-5-5');
 
   // Re-verify goes through the verify job and comes back verified.

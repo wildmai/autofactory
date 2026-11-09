@@ -28,6 +28,7 @@ export type ChecksConfig = {
   test?: string | null;
   lint?: string | null;
   typecheck?: string | null;
+  /** -1: no limit (docs/decisions/0065). */
   max_diff_lines: number;
   custom: Array<{ id: string; command: string; required: boolean }>;
 };
@@ -172,14 +173,12 @@ export async function runChecks(input: ChecksInput): Promise<CheckOutcome[]> {
     });
   }
   const lines = stat.added + stat.removed;
+  const max = input.config.max_diff_lines;
+  const limited = max >= 0;
   out.push({
     name: 'diff_size',
-    ok: lines <= input.config.max_diff_lines,
-    summary: `${lines} changed lines (${
-      Number.isSafeInteger(input.config.max_diff_lines + 1)
-        ? `max ${input.config.max_diff_lines}`
-        : 'no limit'
-    }) in ${stat.files} file(s)`,
+    ok: !limited || lines <= max,
+    summary: `${lines} changed lines (${limited ? `max ${max}` : 'no limit'}) in ${stat.files} file(s)`,
     detail: { ...stat },
     logPath: null,
     required: true,

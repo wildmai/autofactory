@@ -214,7 +214,15 @@ export const FactoryConfigSchema = z.object({
       test: nullableString,
       lint: nullableString,
       typecheck: nullableString,
-      max_diff_lines: z.number().int().min(1).default(800),
+      /** Docs/decisions/0065: the diff_size check's limit on added plus removed lines; -1 (the default) for none. */
+      max_diff_lines: z
+        .number()
+        .int()
+        .refine(
+          (n) => n === -1 || n >= 1,
+          'max_diff_lines is a number of lines, at least 1, or -1 for no limit',
+        )
+        .default(-1),
       custom: z
         .array(z.object({ id: z.string(), command: z.string(), required: z.boolean().default(true) }))
         .default([]),

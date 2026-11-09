@@ -774,6 +774,12 @@ Decision 0062: unrestricted roles in one click (Allow everything on Agent roles)
   spent nothing (a CLI that crashes on start, unpriced Codex or Jev), since cost could not end that.
 - Each agent's `budget.max_cost_usd` is its quota per task (per issue for the supervisor and checker), $20 for every
   seed role. A used-up quota stops the next round with R1 and waits for a person; work that passes is still accepted.
-- The totals are separate (`budgets.per_work_item_usd`, `budgets.daily_usd`). Every cost limit accepts `unlimited`
+- The totals are separate (`budgets.per_work_item_usd`, `budgets.daily_usd`), and their defaults rise to $40 and
+  $150. Every cost limit accepts `unlimited`
   (console: an Unlimited switch; `/factory budget unlimited` for one issue). `work_items.budget_usd` may be null
   (migration 0007).
+
+## autofactory 0.6.0
+
+Decisions 0063 and 0064: cost is the only limit on the loops, each agent has a quota per task ($20 by default), every
+cost limit can be unlimited, and the default budgets are $40 per issue and $150 per day.

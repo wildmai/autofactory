@@ -38,7 +38,7 @@ describe('factory config', () => {
     const c = parseFactoryConfig({ project: { slug: 'demo', name: 'Demo' } });
     expect(c.triggers.label).toBe('factory');
     expect(c.policies.max_parallel_tasks).toBe(3);
-    expect(c.budgets.per_work_item_usd).toBe(15);
+    expect(c.budgets.per_work_item_usd).toBe(40);
     expect(thresholdsFor(c, 'intake.triage')).toEqual({ auto: 0.8, supervisor: 0.5 });
   });
 
@@ -86,7 +86,7 @@ describe('cost limits (docs/decisions/0064)', () => {
 
   it('lets the totals be unlimited, and keeps their defaults', () => {
     const project = { slug: 'p', name: 'P' };
-    expect(parseFactoryConfig({ project }).budgets).toMatchObject({ daily_usd: 60, per_work_item_usd: 15 });
+    expect(parseFactoryConfig({ project }).budgets).toMatchObject({ daily_usd: 150, per_work_item_usd: 40 });
     expect(
       parseFactoryConfig({ project, budgets: { daily_usd: 'unlimited', per_work_item_usd: null } }).budgets,
     ).toMatchObject({ daily_usd: null, per_work_item_usd: null });

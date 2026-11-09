@@ -199,9 +199,10 @@ export const FactoryConfigSchema = z.object({
     .prefault({}),
   budgets: z
     .object({
-      // Docs/decisions/0064: the totals, for every agent together; `unlimited` (or null) switches one off.
-      daily_usd: costLimit(60),
-      per_work_item_usd: costLimit(15),
+      // Docs/decisions/0064: the totals, for every agent together; `unlimited` (or null) switches one off. An issue's
+      // default is two agents' quotas ($20 each), the day's a few issues.
+      daily_usd: costLimit(150),
+      per_work_item_usd: costLimit(40),
       task_wall_clock_minutes: z.number().min(1).default(30),
       /** Section 11.1 "work item budget in minutes"; not in the section 16 example (docs/decisions/0004). */
       per_work_item_minutes: z.number().min(1).default(480),

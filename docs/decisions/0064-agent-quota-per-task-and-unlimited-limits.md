@@ -31,7 +31,9 @@ liaison answering in the project conversation) counts that run alone.
 
 **The totals (`budgets` in factory.yaml, Settings → Budgets).** They are not set per agent; they count every agent
 together: `per_work_item_usd` (all agents on one issue; `/factory budget <usd>` changes it for one issue) and
-`daily_usd` (all issues in the project, per day). Their defaults stay $15 and $60.
+`daily_usd` (all issues in the project, per day). Their defaults rise from $15 and $60 to $40 (two agents' full
+quotas) and $150 (a few issues a day), so the default issue budget no longer runs out before a single agent's
+quota.
 
 **Unlimited.** Every one of these limits accepts `unlimited` (or `null`) instead of a number: the role's
 `max_cost_usd`, `budgets.per_work_item_usd` and `budgets.daily_usd`. The console shows an Unlimited switch next to
@@ -43,8 +45,8 @@ unlimited.
 
 ## Consequences
 
-- With the shipped defaults, the work item's $15 budget is reached before any one agent's $20 quota. The quota bites
-  when the per-issue budget is raised or unlimited, or when several agents share an issue. Raise
-  `budgets.per_work_item_usd` to let agents use their quota.
+- With the shipped defaults one agent can use its whole $20 on a task and the issue still has $20 for the rest.
+  Projects that set `budgets` explicitly keep their values; raise `per_work_item_usd` there to let agents use their
+  quota.
 - With every limit unlimited, nothing ends a loop that spends money except a person (`/factory stop`, pause) or the
   work being done. A round that spends nothing still stops (R15, 0063), and runs still have their time limit.

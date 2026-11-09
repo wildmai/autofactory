@@ -1215,16 +1215,16 @@ export function Settings() {
               <div className="row-16">
                 <CostField
                   text="Daily spend cap (USD)"
-                  value={c.budgets?.daily_usd === undefined ? 60 : c.budgets.daily_usd}
-                  fallback={60}
+                  value={c.budgets?.daily_usd === undefined ? 150 : c.budgets.daily_usd}
+                  fallback={150}
                   testId="budget-daily"
                   hint="Every issue in the project, per day."
                   onChange={(v) => set('budgets.daily_usd', v)}
                 />
                 <CostField
                   text="Per-issue cap (USD)"
-                  value={c.budgets?.per_work_item_usd === undefined ? 15 : c.budgets.per_work_item_usd}
-                  fallback={15}
+                  value={c.budgets?.per_work_item_usd === undefined ? 40 : c.budgets.per_work_item_usd}
+                  fallback={40}
                   testId="budget-item"
                   hint="Every agent on one issue. /factory budget changes it for one issue."
                   onChange={(v) => set('budgets.per_work_item_usd', v)}

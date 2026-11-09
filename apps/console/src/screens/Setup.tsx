@@ -128,8 +128,8 @@ export function Setup() {
     branch: 'main',
     label: 'factory',
     checks: { build: '', test: '', lint: '', typecheck: '' },
-    dailyUsd: 60,
-    perItemUsd: 15,
+    dailyUsd: 150,
+    perItemUsd: 40,
   });
   const set = (patch: Partial<Draft>) => setD((x) => ({ ...x, ...patch }));
   const setTarget = (patch: Partial<Draft>) =>

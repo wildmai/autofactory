@@ -66,8 +66,8 @@ policies:
   propose_follow_ups: false            # reported follow-ups become one issue labelled factory:proposed
 
 budgets:                               # what ends the work: no cycle, retry or turn counts (docs/decisions/0063)
-  daily_usd: 60                         # all issues in the project, per day; `unlimited` for none (0064)
-  per_work_item_usd: 15                 # all agents on one issue; `unlimited` for none. Each agent's own spend per
+  daily_usd: 150                        # all issues in the project, per day; `unlimited` for none (0064)
+  per_work_item_usd: 40                 # all agents on one issue; `unlimited` for none. Each agent's own spend per
                                         # task is its role's budget.max_cost_usd ($20 by default)
   task_wall_clock_minutes: 30
 

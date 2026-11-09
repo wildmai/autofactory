@@ -16,7 +16,6 @@ export type WorkerBriefingInput = {
     title: string;
     goal: string;
     cycle: number;
-    maxCycles: number;
     criteria: Criterion[];
     allowedPaths: string[];
   };
@@ -169,7 +168,7 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
   const nonce = i.nonce ?? newNonce();
   const t = i.task;
   const sections: string[] = [
-    `# Task ${t.key}: ${t.title}\n\nWork item ${i.workItemKey} · cycle ${t.cycle} of ${t.maxCycles}`,
+    `# Task ${t.key}: ${t.title}\n\nWork item ${i.workItemKey} · cycle ${t.cycle}`,
     `## Goal\n\n${t.goal}\n\n## Acceptance criteria\n\n${list(t.criteria.map((c) => `${c.id}: ${c.text}`))}`,
     `## Paths\n\nYou may change only:\n${list(t.allowedPaths, '- (no files: this task is read-only)')}\n\nNever change:\n${list(i.forbiddenPaths)}\n\n${FINDINGS_RULE}`,
   ];

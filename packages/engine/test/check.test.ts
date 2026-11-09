@@ -22,7 +22,7 @@ const base = (over: Partial<ItemCheckInput> = {}): ItemCheckInput => ({
   checksOk: true,
   brokenBase: [],
   unplacedChecks: [],
-  checker: { status: 'succeeded', error: null, retried: false },
+  checker: { status: 'succeeded', error: null },
   report: report(),
   acceptance: [
     { id: 'be/AC1', p: 0.95 },
@@ -31,7 +31,6 @@ const base = (over: Partial<ItemCheckInput> = {}): ItemCheckInput => ({
   thresholds: { auto: 0.8, supervisor: 0.5 },
   routed: [],
   unrouted: [],
-  reopensLeft: 3,
   ...over,
 });
 const failedChecks = (over: Partial<ItemCheckInput> = {}) =>
@@ -47,7 +46,6 @@ it('C0L names when the usage limit resets', () => {
       checker: {
         status: 'failed',
         error: "usage_limit: the agent's usage limit is reached; it resets at 2026-11-04T05:30:00.000Z",
-        retried: false,
       },
     }),
   );
@@ -59,24 +57,25 @@ it('C0L names when the usage limit resets', () => {
 describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
   const rows: Array<[string, ItemCheckInput, string]> = [
     ['C1 everything passed', base(), 'C1:pass'],
+    ['C0 the checker crashed', base({ checker: { status: 'failed', error: 'boom' } }), 'C0:retry'],
     [
-      'C0 the checker crashed',
-      base({ checker: { status: 'failed', error: 'boom', retried: false } }),
+      'C0 the checker crashed again: no retry limit (0063)',
+      base({ checker: { status: 'invalid_output', error: null } }),
       'C0:retry',
     ],
     [
-      'C4 the checker crashed again',
-      base({ checker: { status: 'invalid_output', error: null, retried: true } }),
+      'C4 the checker crashed after a round that spent nothing (0063)',
+      base({ checker: { status: 'failed', error: 'boom' }, freeRound: true }),
       'C4:escalate',
     ],
     [
-      'C0L the agent is out of usage, even after a retry (docs/decisions/0055)',
+      'C0L the agent is out of usage, even after a free round (docs/decisions/0055, 0063)',
       base({
         checker: {
           status: 'failed',
           error: "usage_limit: the agent's usage limit is reached; it resets at 2026-11-04T05:30:00.000Z",
-          retried: true,
         },
+        freeRound: true,
       }),
       'C0L:retry',
     ],
@@ -121,19 +120,20 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
     ['C3 a check bisect could not place', failedChecks({ unplacedChecks: ['lint'] }), 'C3:replan'],
     ['C3 the checker is blocked', base({ report: report({ status: 'blocked' }) }), 'C3:replan'],
     [
-      'C4 reopens used up',
-      base({ routed: [{ owner: 'be', file: 'src/a.js', title: 't' }], reopensLeft: 0 }),
+      'C4 a reopen after a round that spent nothing (0063)',
+      base({ routed: [{ owner: 'be', file: 'src/a.js', title: 't' }], freeRound: true }),
       'C4:escalate',
     ],
     [
-      'C4 replans used up',
+      'C4 a replan after a round that spent nothing (0063)',
       base({
         report: report({ acceptance: [{ id: 'ISSUE', met: false, evidence: 'no' }] }),
         acceptance: [{ id: 'ISSUE', p: 0.1 }],
-        reopensLeft: 0,
+        freeRound: true,
       }),
       'C4:escalate',
     ],
+    ['C1 passes after a free round', base({ freeRound: true }), 'C1:pass'],
     [
       'report_consistent in the supervisor band passes',
       base({

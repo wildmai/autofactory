@@ -762,3 +762,18 @@ Decision 0061: the factory pulls the item's branch before working on it and neve
 ## autofactory 0.5.0
 
 Decision 0062: unrestricted roles in one click (Allow everything on Agent roles), and the run page in tabs.
+
+## Cost is the only limit (0063), and agent quotas per task (0064)
+
+- No count ends the work any more: no PDCA cycle limit, no `--max-turns`, no "retry once" (R2, R3, R12, the
+  checker's C0), no repeated-failure escalation (R6), and no limits on supervisor recoveries, reopens, plan repairs or
+  CI replans. Removed settings: the role's `max_cycles` and `max_turns`; `policies.max_cycles_per_task`,
+  `escalate_on_repeated_failure`, `auto_recoveries` and `max_reopens` (older files still load). `tasks.max_cycles`
+  is dropped (migration 0006).
+- What ends a loop: the budgets (R1, checked before every task, checker and planning run), and R15/C4 when a round
+  spent nothing (a CLI that crashes on start, unpriced Codex or Jev), since cost could not end that.
+- Each agent's `budget.max_cost_usd` is its quota per task (per issue for the supervisor and checker), $20 for every
+  seed role. A used-up quota stops the next round with R1 and waits for a person; work that passes is still accepted.
+- The totals are separate (`budgets.per_work_item_usd`, `budgets.daily_usd`). Every cost limit accepts `unlimited`
+  (console: an Unlimited switch; `/factory budget unlimited` for one issue). `work_items.budget_usd` may be null
+  (migration 0007).

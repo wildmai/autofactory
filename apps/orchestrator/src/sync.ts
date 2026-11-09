@@ -230,7 +230,6 @@ export class TrackerSync {
       taskKey: task.key,
       taskTitle: task.title,
       cycle: task.cycle,
-      maxCycles: task.maxCycles,
       phase,
       lines,
     });

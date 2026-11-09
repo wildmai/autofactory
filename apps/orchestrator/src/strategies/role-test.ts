@@ -72,7 +72,6 @@ export async function roleTestJob(
         prompt: sampleTaskPrompt(data.task),
         outputSchema: getSchema(role.outputSchema),
         timeoutMs: role.budget.max_minutes * 60_000,
-        maxTurns: role.budget.max_turns,
         env: agentEnv(ctx, config),
         container: sandboxFor(ctx.env, config, role),
       },

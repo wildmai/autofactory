@@ -89,7 +89,7 @@ export function consistencyState(i: {
 }
 
 export function failureClassState(i: {
-  task: { key: string; title: string; cycle: number; maxCycles: number };
+  task: { key: string; title: string; cycle: number };
   failedChecks: CheckSummary[];
   unmetCriteria: Array<{ id: string; text: string; p: number }>;
   report: unknown;

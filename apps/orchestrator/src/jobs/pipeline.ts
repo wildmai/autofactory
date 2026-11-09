@@ -9,7 +9,7 @@ import { latestRun } from '../effects';
 import { enqueueOutbox, linkRef, linkText } from '../outbox';
 import { projectPath } from '../project-dir';
 import { openInternalIssue } from '../schedules';
-import { spendToday } from '../spend';
+import { dailyCapReached, limitText } from '../spend';
 import { checkerOn, placeFailedChecks } from './checker';
 import { markReady, publishPr } from './pr';
 
@@ -134,9 +134,7 @@ export async function tickJob(ctx: AppContext): Promise<void> {
     let p = projectCache.get(t.project_id);
     if (!p) {
       const loaded = await loadProject(ctx.db, t.project_id);
-      const capReached =
-        (await spendToday(ctx.db, t.project_id, loaded.config.project.timezone)) >=
-        loaded.config.budgets.daily_usd;
+      const capReached = await dailyCapReached(ctx.db, t.project_id, loaded.config);
       p = { ...loaded, capReached };
       projectCache.set(t.project_id, p);
       if (capReached) {
@@ -152,7 +150,7 @@ export async function tickJob(ctx: AppContext): Promise<void> {
             config: loaded.config,
             key: `daily-cap:${day}`,
             title: `Daily budget reached for ${loaded.project.name} (${day})`,
-            body: `Spend today reached the daily cap of $${loaded.config.budgets.daily_usd.toFixed(2)}. Ready tasks wait until tomorrow, or raise \`budgets.daily_usd\` in Settings.`,
+            body: `Spend today reached the daily cap of ${limitText(loaded.config.budgets.daily_usd)}. Ready tasks wait until tomorrow, or raise \`budgets.daily_usd\` in Settings.`,
           },
         );
       }

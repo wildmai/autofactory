@@ -1069,3 +1069,9 @@ td:first-child {
   border: 1px solid #f2d9a6;
   color: #7a4a00;
 }
+.cost-field {
+  flex: 1 1 180px;
+}
+.cost-field .input:disabled {
+  background: var(--well);
+}

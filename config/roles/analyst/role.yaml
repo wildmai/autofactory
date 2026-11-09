@@ -16,5 +16,5 @@ tools:
 skills: ["spec-writing", "acceptance-criteria", "clarifying-questions"]
 # Suggested in the console design: tracker-readonly, docs-search. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []
-budget: { max_minutes: 10, max_cycles: 2, max_cost_usd: 1, max_turns: 80 }
+budget: { max_minutes: 10, max_cost_usd: 20 }       # spend per task; `unlimited` for none (docs/decisions/0064)
 output_schema: work_report

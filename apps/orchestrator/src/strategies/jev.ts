@@ -275,7 +275,7 @@ export function createJevJudgments(
       workItemId: i.item.id,
       taskId: i.task.id,
       state: failureClassState({
-        task: { key: i.task.key, title: i.task.title, cycle: i.cycle, maxCycles: i.task.maxCycles },
+        task: { key: i.task.key, title: i.task.title, cycle: i.cycle },
         failedChecks: i.checks.filter((c) => !c.ok),
         unmetCriteria: accepted
           .filter((a) => a.p < auto)

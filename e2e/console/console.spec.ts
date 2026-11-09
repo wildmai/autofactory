@@ -115,7 +115,11 @@ test('edits a role, tests it on the sample task and publishes it', async () => {
   const prompt = page.getByLabel('System prompt');
   await prompt.fill(`${await prompt.inputValue()}\nKeep every README change under five lines.`);
   await page.getByLabel('Change note').fill('Shorter README edits');
-  await page.getByLabel('Max minutes per cycle').fill('12');
+  await page.getByLabel('Max minutes per run').fill('12');
+  // Docs/decisions/0064: the quota per task starts at $20 and can be made unlimited.
+  await expect(page.getByLabel('Max spend per task (USD)')).toHaveValue('20');
+  await page.getByTestId('role-cost').getByLabel('Unlimited').check();
+  await expect(page.getByLabel('Max spend per task (USD)')).toBeDisabled();
   await page.getByTestId('role-model').fill('claude-sonnet-5-5');
   await expect(page.getByTestId('role-status')).toHaveText('Unsaved changes');
 
@@ -138,12 +142,13 @@ test('edits a role, tests it on the sample task and publishes it', async () => {
     roles as Array<{
       id: string;
       currentVersion: number;
-      current: { prompt: string; spec: { model: string | null } };
+      current: { prompt: string; spec: { model: string | null; budget: { max_cost_usd: number | null } } };
     }>
   ).find((r) => r.id === 'frontend')!;
   expect(role.currentVersion).toBe(2);
   expect(role.current.prompt).toContain('under five lines');
   expect(role.current.spec.model).toBe('claude-sonnet-5-5');
+  expect(role.current.spec.budget.max_cost_usd).toBeNull();
 });
 
 test('turns every permission check off for a role in one click (0062)', async () => {
@@ -182,6 +187,7 @@ test('changes a Jev threshold and saves the settings', async () => {
   await expect(page.getByTestId('auto-value')).toHaveText('0.90');
   await expect(page.getByText('At or above 0.90 the orchestrator routes on its own.')).toBeVisible();
   await page.getByLabel('Daily spend cap (USD)').fill('75');
+  await page.getByTestId('budget-item').getByLabel('Unlimited').check();
   await page.getByTestId('harness-model-claude_code').fill('claude-haiku-5-5');
   await page.getByTestId('settings-save').click();
   await expect(page.getByText('Settings saved; new runs use them')).toBeVisible();
@@ -192,13 +198,14 @@ test('changes a Jev threshold and saves the settings', async () => {
     projects as Array<{
       config: {
         jev: { thresholds: { auto: number } };
-        budgets: { daily_usd: number };
+        budgets: { daily_usd: number | null; per_work_item_usd: number | null };
         harnesses: { claude_code: { model: string | null } };
       };
     }>
   )[0]!.config;
   expect(config.jev.thresholds.auto).toBe(0.9);
   expect(config.budgets.daily_usd).toBe(75);
+  expect(config.budgets.per_work_item_usd).toBeNull();
   expect(config.harnesses.claude_code.model).toBe('claude-haiku-5-5');
 
   // Re-verify goes through the verify job and comes back verified.

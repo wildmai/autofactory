@@ -51,9 +51,11 @@ import { preferencesBriefing } from '../preferences';
 import { resumeStalled } from '../resume';
 import { sandboxCheck } from '../sandbox';
 import { SCHEDULED_LABEL, readScheduledMarker } from '../schedules';
+import { overBudget, quotaUsedUp, spentSince } from '../spend';
 import { runRole } from '../strategies/role-run';
 import { issueSection } from '../strategies/supervisor';
 import { TrackerSync } from '../sync';
+import { roleQuotaUsd } from './work';
 
 /** Payload stored in inbound_events by the reconcile poll; webhooks store the provider's raw body. */
 export type PolledPayload = {
@@ -283,7 +285,8 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
       body: issue.body,
       author: issue.author,
       labels: issue.labels,
-      budgetUsd: config.budgets.per_work_item_usd.toFixed(4),
+      budgetUsd:
+        config.budgets.per_work_item_usd === null ? null : config.budgets.per_work_item_usd.toFixed(4),
       ...(scheduled ? { kind: 'scheduled' as const, triage: { playbook: scheduled.playbook } } : {}),
     })
     .onConflictDoNothing()
@@ -668,24 +671,63 @@ export async function supervisorJob(
     );
     return { ...o, plan: { ...o.plan, tasks: w.tasks, assumptions: [...o.plan.assumptions, ...notes] } };
   };
-  let outcome = widen(await ctx.supervisor.plan(project, item, data.mode, data.note, data.attempt));
-  let finalErrors = await errorsOf(outcome);
-  if (finalErrors.length && data.attempt === 1) {
-    // One repair turn with the errors fed back (section 11.1).
-    const note = `${data.note ? `${data.note}\n\n` : ''}Your last plan was rejected:\n${finalErrors.join('\n')}`;
-    outcome = widen(await ctx.supervisor.plan(project, item, data.mode, note, 2));
+  // Section 11.1 with docs/decisions/0063: a rejected plan goes back to the supervisor with the errors, as often as
+  // the budget allows. Planning stops when the budget is used up (a person raises it), when the item is no longer
+  // being planned (paused, stopped), or when an attempt spent nothing, which the budget could never stop.
+  let attempt = data.attempt;
+  let note = data.note;
+  let outcome: Awaited<ReturnType<typeof ctx.supervisor.plan>>;
+  let finalErrors: string[];
+  for (;;) {
+    if (await overBudget(ctx.db, item.id, project.id, config)) {
+      await ctx.engine.workItem(item.id, {
+        type: 'budget.exceeded',
+        reason:
+          'The budget is used up while planning; raise it with `/factory budget <usd>`, then `/factory retry`.',
+      });
+      return;
+    }
+    // Docs/decisions/0064: the supervisor's quota counts everything it spent on this work item.
+    const quota = await quotaUsedUp(ctx.db, {
+      roleId: 'supervisor',
+      capUsd: await roleQuotaUsd(ctx.db, 'supervisor'),
+      workItemId: item.id,
+      taskId: null,
+    });
+    if (quota.used) {
+      await ctx.engine.workItem(item.id, {
+        type: 'budget.exceeded',
+        reason: `The supervisor has spent $${quota.spent.toFixed(2)}, its whole spend for this issue, while planning. Raise its spend per task (or make it unlimited) in Agent roles and publish, then \`/factory retry\`.`,
+      });
+      return;
+    }
+    const started = new Date();
+    outcome = widen(await ctx.supervisor.plan(project, item, data.mode, note, attempt));
     finalErrors = await errorsOf(outcome);
-  }
-  if (!outcome.ok || finalErrors.length) {
+    if (outcome.ok && !finalErrors.length) break;
     await appendEvent(ctx.db, {
       projectId: project.id,
       workItemId: item.id,
       type: 'plan.rejected',
-      data: { errors: finalErrors },
+      data: { errors: finalErrors, attempt },
     });
-    ctx.logger.warn({ work_item: item.id, errors: finalErrors }, 'plan rejected');
-    await ctx.engine.workItem(item.id, { type: 'plan.invalid', attempt: 2, errors: finalErrors });
-    return;
+    ctx.logger.warn({ work_item: item.id, errors: finalErrors, attempt }, 'plan rejected');
+    const free = (await spentSince(ctx.db, { workItemId: item.id, since: started })) <= 0;
+    const [now] = await ctx.db
+      .select({ state: workItems.state })
+      .from(workItems)
+      .where(eq(workItems.id, item.id));
+    if (now?.state !== expected) return;
+    if (free) {
+      const errors = [
+        ...finalErrors,
+        'the last attempt spent nothing, so the budget cannot stop another: check that the supervisor CLI is signed in and that factory.yaml prices its runs',
+      ];
+      await ctx.engine.workItem(item.id, { type: 'plan.invalid', attempt, errors });
+      return;
+    }
+    note = `${data.note ? `${data.note}\n\n` : ''}Your last plan was rejected:\n${finalErrors.join('\n')}`;
+    attempt += 1;
   }
   const [last] = await ctx.db
     .select({ v: plans.version })

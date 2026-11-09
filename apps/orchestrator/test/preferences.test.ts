@@ -199,7 +199,6 @@ describe('preferences in prompts (docs/decisions/0048)', () => {
         title: 't',
         goal: 'g',
         cycle: 1,
-        maxCycles: 3,
         criteria: [],
         allowedPaths: ['site/**'],
       },

@@ -41,7 +41,9 @@ describe('buildClaudeArgv', () => {
     expect(at('--mcp-config')).toBe('/fh/runs/r1/mcp.json');
     expect(argv).toContain('--strict-mcp-config');
     expect(at('--settings')).toBe('/fh/runs/r1/settings.json');
-    expect(at('--max-turns')).toBe('10');
+    // Docs/decisions/0063: no turn limit; the run ends by time (the timeout) or cost (--max-budget-usd).
+    expect(argv).not.toContain('--max-turns');
+    expect(at('--max-budget-usd')).toBe('5');
     expect(at('--add-dir')).toBe('/fh/runs/r1/scratch');
     expect(at('--append-system-prompt')).toContain('use /fh/runs/r1/scratch (also $TMPDIR), not /tmp');
     expect(argv).not.toContain('--resume');

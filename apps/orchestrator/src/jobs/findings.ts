@@ -85,16 +85,7 @@ export async function recordFindings(
     }));
 }
 
-/** Decisions that findings started on this work item: F1, F2, C2 and C3 (policies.max_reopens). */
-export async function reopensUsed(db: Db, workItemId: string): Promise<number> {
-  const r = await db.execute<{ n: number }>(
-    sql`select count(*)::int as n from decisions
-        where work_item_id = ${workItemId} and rule_id in ('F1', 'F2', 'C2', 'C3', 'P1')`,
-  );
-  return r.rows[0]?.n ?? 0;
-}
-
-/** F1 did not apply (its limit is used up): the run's findings were not sent back, so they stay with the reporter. */
+/** F1 did not apply (another rule came first, such as the budget): the findings stay with the reporter. */
 export async function unrouteRun(db: Db, runId: string): Promise<void> {
   await db
     .update(findings)

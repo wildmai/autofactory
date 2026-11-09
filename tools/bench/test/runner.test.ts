@@ -9,7 +9,7 @@ import { loadTask } from '../src/tasks';
 
 const role = (dir: string, id: string) =>
   parse(readFileSync(join(dir, 'roles', id, 'role.yaml'), 'utf8')) as {
-    budget: { max_cost_usd: number; max_minutes: number; max_turns: number };
+    budget: { max_cost_usd: number; max_minutes: number };
   };
 
 describe('bench runner setup (docs/decisions/0043)', () => {
@@ -20,7 +20,7 @@ describe('bench runner setup (docs/decisions/0043)', () => {
     const scaled = role(dir, 'backend');
     expect(scaled.budget.max_cost_usd).toBeCloseTo(seed.budget.max_cost_usd * 3);
     expect(scaled.budget.max_minutes).toBe(seed.budget.max_minutes * 3);
-    expect(scaled.budget.max_turns).toBe(seed.budget.max_turns);
+    expect(Object.keys(scaled.budget).sort()).toEqual(Object.keys(seed.budget).sort());
     // Comments survive, so the copy still reads like the seed.
     expect(readFileSync(join(dir, 'roles', 'backend', 'role.yaml'), 'utf8')).toContain('# The common tools');
     // The source is untouched.

@@ -60,6 +60,42 @@ describe('factory config', () => {
   });
 });
 
+describe('cost limits (docs/decisions/0064)', () => {
+  const role = (budget: object) =>
+    parseRoleSpec({
+      id: 'x',
+      name: 'X',
+      group: 'worker',
+      harness: 'claude_code',
+      output_schema: 'work_report',
+      budget,
+    }).budget;
+
+  it('defaults a role quota to $20 and reads unlimited, null and the old 0 as unlimited', () => {
+    expect(role({ max_minutes: 5 }).max_cost_usd).toBe(20);
+    expect(role({ max_minutes: 5, max_cost_usd: 35 }).max_cost_usd).toBe(35);
+    expect(role({ max_minutes: 5, max_cost_usd: 'unlimited' }).max_cost_usd).toBeNull();
+    expect(role({ max_minutes: 5, max_cost_usd: null }).max_cost_usd).toBeNull();
+    expect(role({ max_minutes: 5, max_cost_usd: 0 }).max_cost_usd).toBeNull();
+    // Older role.yaml files may still carry the 0063 counts; they are dropped.
+    expect(role({ max_minutes: 5, max_cycles: 3, max_turns: 80 })).toEqual({
+      max_minutes: 5,
+      max_cost_usd: 20,
+    });
+  });
+
+  it('lets the totals be unlimited, and keeps their defaults', () => {
+    const project = { slug: 'p', name: 'P' };
+    expect(parseFactoryConfig({ project }).budgets).toMatchObject({ daily_usd: 60, per_work_item_usd: 15 });
+    expect(
+      parseFactoryConfig({ project, budgets: { daily_usd: 'unlimited', per_work_item_usd: null } }).budgets,
+    ).toMatchObject({ daily_usd: null, per_work_item_usd: null });
+    // Removed count policies (0063) still load and are dropped.
+    const c = parseFactoryConfig({ project, policies: { max_cycles_per_task: 3, auto_recoveries: 2 } });
+    expect(c.policies).not.toHaveProperty('max_cycles_per_task');
+  });
+});
+
 describe('seed content', () => {
   const roles = loadRoles(configDir);
   const skills = loadSkills(configDir);
@@ -78,6 +114,10 @@ describe('seed content', () => {
       'supervisor',
       'tester',
     ]);
+  });
+
+  it('gives every role a quota of at least $20 per task (0064)', () => {
+    for (const { spec } of roles) expect(spec.budget.max_cost_usd, spec.id).toBeGreaterThanOrEqual(20);
   });
 
   it('lets every role use the common tools; a role that writes nothing lists no write tool (0037)', () => {

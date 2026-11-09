@@ -33,7 +33,7 @@ const approve = { verdict: 'approve', summary: 'Fixed.', findings: [] };
 
 type Full = {
   item: { id: string };
-  tasks: Array<{ id: string; key: string; state: string; cycle: number; maxCycles: number }>;
+  tasks: Array<{ id: string; key: string; state: string; cycle: number }>;
   runs: Array<{ taskId: string; cycle: number; sessionId: string | null; status: string }>;
   decisions: Array<{ taskId: string; ruleId: string | null; action: string; reason: string }>;
   findings: Array<{ taskId: string; ownerTaskId: string | null; status: string; title: string }>;
@@ -71,8 +71,6 @@ describe('findings reopen the task that owns the work (0028)', () => {
       ['qa', 'accepted', 1],
       ['rv', 'accepted', 2],
     ]);
-    // The reopen and the recheck each added the cycle they used (backend allows 3 cycles, the reviewer 1).
-    expect([task('be').maxCycles, task('rv').maxCycles]).toEqual([4, 2]);
     expect(d.decisions.filter((x) => x.ruleId === 'F1').map((x) => [x.taskId, x.action])).toEqual([
       [task('rv').id, 'recheck'],
     ]);
@@ -142,7 +140,7 @@ describe('findings reopen the task that owns the work (0028)', () => {
     expect(remoteFile(s.remote, branch, 'tests/greet-edge.test.js')).toContain('empty name');
   });
 
-  it('stops reopening after policies.max_reopens and escalates as before', async () => {
+  it('reopens with no count limit until the budget is used up, then waits for a person (0063)', async () => {
     stack = await startStack(
       scratch,
       [],
@@ -158,19 +156,15 @@ describe('findings reopen the task that owns the work (0028)', () => {
           },
         ],
       },
-      { policies: { max_reopens: 1, auto_recoveries: 0 } },
+      { budgets: { per_work_item_usd: 0.12 } },
     );
     const s = stack;
     const issue = await s.openIssue();
     await s.reach(issue.externalKey, 'escalated');
     const d = await full(s, issue.externalKey);
-    expect(d.decisions.filter((x) => x.ruleId === 'F1')).toHaveLength(1);
-    // After the one reopen, the repeated finding goes through the Act rules and ends in an escalation.
-    expect(d.decisions.at(-1)).toMatchObject({ action: 'escalate' });
-    // The first finding was sent back and its owner accepted again; the repeats were not sent back.
-    const [first, ...repeats] = d.findings.map((f) => f.status);
-    expect(first).toBe('fixed');
-    expect(repeats.length).toBeGreaterThan(0);
-    expect(repeats.every((x) => x === 'unrouted')).toBe(true);
+    // The reviewer kept finding the problem and sent it back each time: more than one reopen, no reopen limit.
+    expect(d.decisions.filter((x) => x.ruleId === 'F1').length).toBeGreaterThan(1);
+    // The budget ended it, and that waits for a person rather than the supervisor.
+    expect(d.decisions.at(-1)).toMatchObject({ ruleId: 'R1', action: 'escalate' });
   });
 });

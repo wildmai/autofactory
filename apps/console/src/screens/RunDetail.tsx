@@ -26,7 +26,7 @@ import {
 import { Conversation } from '../components/Conversation';
 import { useProject } from '../components/Layout';
 import { act } from '../components/Toast';
-import { Bar, KindPill, StateTag, label, taskTone } from '../components/ui';
+import { Bar, KindPill, StateTag, label, limitText, taskTone } from '../components/ui';
 
 const PAUSABLE = ['triaging', 'planning', 'in_progress', 'replanning', 'needs_info', 'awaiting_human'];
 const OPEN = [...PAUSABLE, 'received', 'accepting', 'awaiting_approval', 'escalated', 'paused'];
@@ -401,7 +401,7 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
               {label(item.state)}
             </span>
             <span className="s13 muted">
-              {since(item.createdAt)} · {money(item.spentUsd)} of {money(item.budgetUsd)} issue cap
+              {since(item.createdAt)} · {money(item.spentUsd)} of {limitText(item.budgetUsd)} issue cap
             </span>
           </div>
         </div>
@@ -569,7 +569,7 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
                               {t.key}: {t.title}
                             </span>
                             <span className="small ink-2">
-                              {label(t.roleId)} · {HARNESS_NAME[t.harness]} · cycle {t.cycle} of {t.maxCycles}
+                              {label(t.roleId)} · {HARNESS_NAME[t.harness]} · cycle {t.cycle}
                             </span>
                           </button>
                         ))}
@@ -679,9 +679,7 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
                   </div>
                   <div className="fact">
                     <span>Cycle</span>
-                    <span className="s13">
-                      {task.cycle} of {task.maxCycles}
-                    </span>
+                    <span className="s13">{task.cycle}</span>
                   </div>
                   <div className="fact">
                     <span>Spend</span>

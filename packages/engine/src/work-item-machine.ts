@@ -315,16 +315,15 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
       // Docs/decisions/0045: nothing to change. Rejected, so `/factory replan <note>` overrules it (0036).
       if (event.type === 'plan.no_change')
         return { next: 'rejected', effects: [comment('no_change', event.reason), { type: 'status.sync' }] };
+      // Docs/decisions/0063: the supervisor job repairs a rejected plan until the budget ends it; it sends plan.invalid
+      // only when it stops (an attempt that spent nothing).
       if (event.type === 'plan.invalid') {
-        if (event.attempt >= 2) {
-          const reason = `The plan failed validation twice: ${event.errors.slice(0, 3).join('; ')}`;
-          return {
-            next: 'escalated',
-            pausedFrom: 'planning',
-            effects: [{ type: 'attention', reason }, comment('escalation', reason), { type: 'status.sync' }],
-          };
-        }
-        return { next: 'planning', effects: [{ type: 'supervisor', mode: 'plan' }] };
+        const reason = `The plan was rejected after ${event.attempt} attempt(s): ${event.errors.slice(0, 3).join('; ')}`;
+        return {
+          next: 'escalated',
+          pausedFrom: 'planning',
+          effects: [{ type: 'attention', reason }, comment('escalation', reason), { type: 'status.sync' }],
+        };
       }
       return null;
 
@@ -373,16 +372,15 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
             { type: 'status.sync' },
           ],
         };
+      // Docs/decisions/0063: the supervisor job repairs a rejected plan until the budget ends it; it sends plan.invalid
+      // only when it stops (an attempt that spent nothing).
       if (event.type === 'plan.invalid') {
-        if (event.attempt >= 2) {
-          const reason = `The new plan failed validation twice: ${event.errors.slice(0, 3).join('; ')}`;
-          return {
-            next: 'escalated',
-            pausedFrom: 'replanning',
-            effects: [{ type: 'attention', reason }, comment('escalation', reason), { type: 'status.sync' }],
-          };
-        }
-        return { next: 'replanning', effects: [{ type: 'supervisor', mode: 'replan' }] };
+        const reason = `The new plan was rejected after ${event.attempt} attempt(s): ${event.errors.slice(0, 3).join('; ')}`;
+        return {
+          next: 'escalated',
+          pausedFrom: 'replanning',
+          effects: [{ type: 'attention', reason }, comment('escalation', reason), { type: 'status.sync' }],
+        };
       }
       return null;
 

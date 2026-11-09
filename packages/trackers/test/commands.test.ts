@@ -11,6 +11,12 @@ describe('parseCommands', () => {
     ]);
   });
 
+  it('reads `budget unlimited` (0064)', () => {
+    expect(parseCommands('/factory budget unlimited')).toEqual([
+      { ok: true, command: 'budget', args: ['unlimited'] },
+    ]);
+  });
+
   it('rejects unknown commands and bad arguments with a reason', () => {
     const [a, b, c] = parseCommands('/factory deploy\n/factory type nonsense\n/factory budget -3');
     expect(a).toMatchObject({ ok: false, command: 'deploy' });

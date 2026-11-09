@@ -19,6 +19,7 @@ import {
 } from '../api';
 import { useProject } from '../components/Layout';
 import { act } from '../components/Toast';
+import { CostField } from '../components/ui';
 
 type Draft = { spec: RoleSpec; prompt: string; note: string };
 const SCHEMAS = ['work_report', 'review', 'plan', 'decision', 'triage'];
@@ -28,6 +29,8 @@ const PERMISSIONS = {
 };
 /** Docs/decisions/0062: every permission check off, on both CLIs, so a harness switch keeps it. */
 const OPEN = { claude: { permission_mode: 'bypassPermissions' }, codex: { sandbox: 'danger-full-access' } };
+/** Docs/decisions/0064: the shipped per-task quota of every role. */
+const DEFAULT_ROLE_USD = 20;
 const DEFAULTS = { claude: { permission_mode: 'acceptEdits' }, codex: { sandbox: 'workspace-write' } };
 
 /** A worker that runs with no permission checks on its harness (control roles are always read-only). */
@@ -191,12 +194,13 @@ function Editor({ role }: { role: Role }) {
             className="btn"
             disabled={!dirty && !role.draft}
             onClick={async () => {
-              if (role.draft)
-                await act('Draft discarded', () =>
-                  api('DELETE', `/api/roles/${role.id}/versions/${role.draft!.version}`),
-                );
+              // Unsaved edits only: back to what is stored. A stored draft is deleted, and the refetch moves the
+              // editor to the published version (the effect on `initial`); `initial` here is still the draft's.
+              if (!role.draft) return setD(initial);
+              await act('Draft discarded', () =>
+                api('DELETE', `/api/roles/${role.id}/versions/${role.draft!.version}`),
+              );
               await refresh();
-              setD(initial);
             }}
           >
             Discard
@@ -478,27 +482,37 @@ function Editor({ role }: { role: Role }) {
 
       <div className="card">
         <h3 style={{ fontSize: 15 }}>Budget and output</h3>
+        <span className="small muted">
+          No cycle or turn limit: the agent works on a task until it is accepted, a person is needed, or a
+          cost limit is reached: its own spend on the task (below), the issue's total or the day's total
+          (Settings → Budgets).
+        </span>
         <div className="row-16">
-          {(
-            [
-              ['max_minutes', 'Max minutes per cycle', 1],
-              ['max_cycles', 'Max PDCA cycles', 1],
-              ['max_cost_usd', 'Max spend per task (USD)', 0.5],
-            ] as const
-          ).map(([k, text, step]) => (
-            <label key={k} className="field" style={{ flexBasis: 150 }}>
-              {text}
-              <input
-                className="input"
-                type="number"
-                min={k === 'max_cost_usd' ? 0 : 1}
-                step={step}
-                value={d.spec.budget[k]}
-                onChange={(e) => set({ budget: { ...d.spec.budget, [k]: Number(e.target.value) } })}
-                aria-label={text}
-              />
-            </label>
-          ))}
+          <CostField
+            text="Max spend per task (USD)"
+            value={d.spec.budget.max_cost_usd}
+            fallback={DEFAULT_ROLE_USD}
+            step={1}
+            testId="role-cost"
+            hint={
+              d.spec.group === 'control'
+                ? 'Everything this agent spends on one issue.'
+                : 'Everything this agent spends on one task, across all its runs.'
+            }
+            onChange={(v) => set({ budget: { ...d.spec.budget, max_cost_usd: v } })}
+          />
+          <label className="field" style={{ flexBasis: 150 }}>
+            Max minutes per run
+            <input
+              className="input"
+              type="number"
+              min={1}
+              step={1}
+              value={d.spec.budget.max_minutes}
+              onChange={(e) => set({ budget: { ...d.spec.budget, max_minutes: Number(e.target.value) } })}
+              aria-label="Max minutes per run"
+            />
+          </label>
           <label className="field" style={{ flexBasis: 200 }}>
             Output schema
             <select

@@ -170,14 +170,13 @@ export class Engine {
       const [task] = await tx.db.select().from(tasks).where(eq(tasks.id, id)).for('update');
       if (!task) throw new Error(`task ${id} not found`);
       const from = task.state as TaskState;
-      const t = transitionTask({ state: from, cycle: task.cycle, maxCycles: task.maxCycles }, event);
+      const t = transitionTask({ state: from, cycle: task.cycle }, event);
       if (!t) {
         this.log?.debug({ task: id, state: from, event: event.type }, 'event ignored');
         return null;
       }
       const set: Partial<typeof tasks.$inferInsert> = { state: t.next, updatedAt: new Date() };
       if (t.cycle !== undefined) set.cycle = t.cycle;
-      if (t.maxCycles !== undefined) set.maxCycles = t.maxCycles;
       if (t.addDependsOn?.length) set.dependsOn = [...new Set([...task.dependsOn, ...t.addDependsOn])];
       if (t.clearSession) set.sessionId = null;
       const updated = await tx.db

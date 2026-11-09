@@ -315,7 +315,7 @@ describe('the work item Check phase (0029)', () => {
             { id: 'ci', command: 'case "$PWD" in */worktrees/*) exit 0;; esac; exit 1', required: true },
           ],
         },
-        policies: { checker: true, auto_recoveries: 0 },
+        policies: { checker: true },
       },
     );
     const s = stack;
@@ -343,7 +343,7 @@ describe('the work item Check phase (0029)', () => {
           checkTurn(),
         ],
       },
-      { ...checkerOn, policies: { checker: true, auto_recoveries: 0 } },
+      { ...checkerOn, policies: { checker: true } },
     );
     const s = stack;
     const issue = await s.openIssue();

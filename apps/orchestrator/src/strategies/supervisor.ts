@@ -22,6 +22,7 @@ import { candidatesSection, duplicateCandidates } from '../duplicates';
 import { latestRun } from '../effects';
 import { preferencesBriefing } from '../preferences';
 import { projectMap } from '../project-map';
+import { limitText } from '../spend';
 import { runRole } from './role-run';
 
 export async function issueSection(
@@ -82,7 +83,7 @@ async function roleCatalog(ctx: AppContext): Promise<string> {
     const unavailable = roleUnavailable(ctx, s);
     if (unavailable)
       return `- ${s.id} (${s.name}): not available on this host (${unavailable}); do not assign it.`;
-    return `- ${s.id} (${s.name}, ${s.harness}, ${writes ? 'writes files' : 'read-only'}): ${s.description} Budget ${s.budget.max_minutes} min, ${s.budget.max_cycles} cycles.`;
+    return `- ${s.id} (${s.name}, ${s.harness}, ${writes ? 'writes files' : 'read-only'}): ${s.description} Up to ${s.budget.max_minutes} min a run.`;
   });
   return `## Roles you can assign\n\n${lines.join('\n')}`;
 }
@@ -197,7 +198,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
         name: 'limits',
         full: [
           '## Budget and limits',
-          `- Budget: $${Number(item.budgetUsd).toFixed(2)} (spent $${Number(item.spentUsd).toFixed(2)}) and ${config.budgets.per_work_item_minutes} minutes; estimates must add up to at most 80% of the minutes.`,
+          `- Budget: ${limitText(item.budgetUsd)} (spent $${Number(item.spentUsd).toFixed(2)}) and ${config.budgets.per_work_item_minutes} minutes; estimates must add up to at most 80% of the minutes.`,
           `- At most ${config.policies.max_parallel_tasks} tasks run at once. Tasks that can run at the same time must not share allowed_paths.`,
           `- Default allowed paths: ${config.policies.allowed_paths_default.join(', ')}. Never allowed: ${config.policies.forbidden_paths.join(', ')}.`,
           `- Installed harnesses: ${installed.join(', ') || 'none'}. Set harness to null to use the role's default.`,

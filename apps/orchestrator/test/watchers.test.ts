@@ -173,7 +173,6 @@ describe('follow-up proposals (0060)', () => {
         roleVersion: 1,
         harness: 'claude_code',
         acceptance: [],
-        maxCycles: 3,
         state,
       } as typeof tasks.$inferInsert);
       await database.db.insert(runs).values({

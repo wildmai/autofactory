@@ -169,13 +169,12 @@ export function renderPhaseComment(p: {
   taskKey: string;
   taskTitle: string;
   cycle: number;
-  maxCycles: number;
   phase: Phase;
   lines: string[];
 }): string {
   return [
     marker('phase', { task: p.taskKey, cycle: p.cycle, phase: p.phase }),
-    `**${p.taskKey} · ${p.taskTitle}** — cycle ${p.cycle} of ${p.maxCycles} · ${PHASE_LABEL[p.phase]}`,
+    `**${p.taskKey} · ${p.taskTitle}** — cycle ${p.cycle} · ${PHASE_LABEL[p.phase]}`,
     '',
     ...p.lines,
   ].join('\n');

@@ -26,15 +26,12 @@ const base = (over: Partial<ActInput> = {}): ActInput => ({
   budgetUsd: 15,
   dailyCapReached: false,
   run: { status: 'succeeded', error: null },
-  rulesThisCycle: [],
   report: report(),
   review: null,
   checks: [{ name: 'test', ok: true, required: true }],
   acceptance: [{ id: 'AC1', p: 0.95 }],
   thresholds: { auto: 0.8, supervisor: 0.5 },
   cycle: 1,
-  maxCycles: 3,
-  sameFailureStreak: 0,
   ...over,
 });
 const failing = (over: Partial<ActInput> = {}) =>
@@ -50,9 +47,14 @@ describe('Act rules (section 6.3)', () => {
     ['R1 daily cap', base({ dailyCapReached: true }), 'R1:escalate'],
     ['R2 crash, first time', base({ run: { status: 'failed', error: 'boom' } }), 'R2:retry'],
     [
-      'R2 crash, again in the cycle',
-      base({ run: { status: 'failed', error: 'boom' }, rulesThisCycle: ['R2'] }),
-      'R2:escalate',
+      'R2 crash, again: no retry limit (0063)',
+      base({ run: { status: 'failed', error: 'boom' }, cycle: 7 }),
+      'R2:retry',
+    ],
+    [
+      'R15 a crash after a round that spent nothing (0063)',
+      base({ run: { status: 'failed', error: 'boom' }, freeRound: true }),
+      'R15:escalate',
     ],
     ['R2 timeout', base({ run: { status: 'timeout', error: null } }), 'R2:retry'],
     [
@@ -62,15 +64,20 @@ describe('Act rules (section 6.3)', () => {
           status: 'failed',
           error: 'usage_limit: the limit is reached; it resets at 2026-10-26T05:40:00.000Z',
         },
-        rulesThisCycle: ['R2', 'R2L'],
+        freeRound: true,
       }),
       'R2L:retry',
     ],
     ['R3 invalid output', base({ run: { status: 'invalid_output', error: null } }), 'R3:retry'],
     [
-      'R3 invalid output again',
-      base({ run: { status: 'invalid_output', error: null }, rulesThisCycle: ['R3'] }),
-      'R3:escalate',
+      'R3 invalid output again: no retry limit (0063)',
+      base({ run: { status: 'invalid_output', error: null }, cycle: 5 }),
+      'R3:retry',
+    ],
+    [
+      'R15 invalid output after a free round',
+      base({ run: { status: 'invalid_output', error: null }, freeRound: true }),
+      'R15:escalate',
     ],
     [
       'R4 blocked with questions',
@@ -83,7 +90,6 @@ describe('Act rules (section 6.3)', () => {
       base({
         review: { verdict: 'request_changes', summary: 's', findings: [] },
         routedFindings: [{ owner: 'be', file: 'src/greet.js', title: 'Empty name crashes' }],
-        reopensLeft: 3,
       }),
       'F1:recheck',
     ],
@@ -92,7 +98,6 @@ describe('Act rules (section 6.3)', () => {
       base({
         report: report({ status: 'blocked', open_questions: ['which API?'] }),
         routedFindings: [{ owner: 'be', file: 'src/a.js', title: 't' }],
-        reopensLeft: 1,
       }),
       'F1:recheck',
     ],
@@ -101,14 +106,13 @@ describe('Act rules (section 6.3)', () => {
       base({
         run: { status: 'failed', error: 'boom' },
         routedFindings: [{ owner: 'be', file: 'src/a.js', title: 't' }],
-        reopensLeft: 1,
       }),
       'R2:retry',
     ],
     [
-      'F1 used up: the Act rules as before',
-      failing({ routedFindings: [{ owner: 'be', file: 'src/a.js', title: 't' }], reopensLeft: 0 }),
-      'need:failure_class',
+      'F1 has no reopen limit (0063)',
+      failing({ routedFindings: [{ owner: 'be', file: 'src/a.js', title: 't' }], cycle: 9 }),
+      'F1:recheck',
     ],
     [
       'F2 a read-only task with an unplaced finding replans (0029)',
@@ -121,7 +125,6 @@ describe('Act rules (section 6.3)', () => {
           ],
         },
         readOnly: true,
-        reopensLeft: 2,
       }),
       'F2:replan',
     ],
@@ -131,7 +134,6 @@ describe('Act rules (section 6.3)', () => {
         review: { verdict: 'request_changes', summary: 's', findings: [] },
         routedFindings: [{ owner: 'be', file: 'src/a.js', title: 't' }],
         readOnly: true,
-        reopensLeft: 2,
       }),
       'F1:recheck',
     ],
@@ -139,11 +141,10 @@ describe('Act rules (section 6.3)', () => {
       'F2 not for a task that can change files: the failure class decides',
       base({
         review: { verdict: 'request_changes', summary: 's', findings: [] },
-        reopensLeft: 2,
       }),
       'need:failure_class',
     ],
-    ['F2 not when the read-only task found nothing', base({ readOnly: true, reopensLeft: 2 }), 'R5:accept'],
+    ['F2 not when the read-only task found nothing', base({ readOnly: true }), 'R5:accept'],
     [
       'F2 not for low acceptance answers alone: an approving review goes to the supervisor (0039)',
       base({
@@ -153,7 +154,6 @@ describe('Act rules (section 6.3)', () => {
           { id: 'report_consistent', p: 0.48 },
         ],
         readOnly: true,
-        reopensLeft: 2,
       }),
       'need:supervisor',
     ],
@@ -176,7 +176,11 @@ describe('Act rules (section 6.3)', () => {
       'need:failure_class',
     ],
     ['no R5 with a partial report', base({ report: report({ status: 'partial' }) }), 'need:failure_class'],
-    ['R6 repeated failure', failing({ sameFailureStreak: 2 }), 'R6:escalate'],
+    [
+      'no R6: a repeated failure class reworks again (0063)',
+      failing({ cycle: 6, failureClass: { implementation_bug: 0.9 } }),
+      'R9:rework',
+    ],
     ['R7 needs the failure class', failing(), 'need:failure_class'],
     [
       'R7 unclear class',
@@ -208,17 +212,23 @@ describe('Act rules (section 6.3)', () => {
     ],
     ['R9 implementation bug', failing({ failureClass: { implementation_bug: 0.9 } }), 'R9:rework'],
     [
-      'R9 does not apply at max cycles → R13',
-      failing({ cycle: 3, failureClass: { implementation_bug: 0.9 } }),
-      'R13:escalate',
+      'R9 has no cycle limit (0063)',
+      failing({ cycle: 40, failureClass: { implementation_bug: 0.9 } }),
+      'R9:rework',
     ],
+    [
+      'R15 stops a rework when the last round spent nothing',
+      failing({ failureClass: { implementation_bug: 0.9 }, freeRound: true }),
+      'R15:escalate',
+    ],
+    ['R15 does not stop an accept', base({ freeRound: true }), 'R5:accept'],
     ['R10 wrong plan', failing({ failureClass: { wrong_plan: 0.85 } }), 'R10:replan'],
     ['R11 missing info', failing({ failureClass: { missing_info: 0.9 } }), 'R11:escalate'],
     ['R12 flaky environment', failing({ failureClass: { flaky_environment: 0.9 } }), 'R12:retry'],
     [
-      'R12 only once per cycle → R13',
-      failing({ failureClass: { flaky_environment: 0.9 }, rulesThisCycle: ['R12'] }),
-      'R13:escalate',
+      'R12 again: no retry limit (0063)',
+      failing({ failureClass: { flaky_environment: 0.9 }, cycle: 4 }),
+      'R12:retry',
     ],
     ['R13 out of scope', failing({ failureClass: { out_of_scope: 0.9 } }), 'R13:escalate'],
   ];
@@ -236,9 +246,10 @@ describe('Act rules (section 6.3)', () => {
     expect(rule(failing({ failureClass: { implementation_bug: 0.7 }, supervisorDecision: decision }))).toBe(
       'R8:rework',
     );
+    // No cycle limit (0063): a late cycle reworks too.
     expect(
-      rule(failing({ cycle: 3, failureClass: { implementation_bug: 0.7 }, supervisorDecision: decision })),
-    ).toBe('R8:escalate');
+      rule(failing({ cycle: 30, failureClass: { implementation_bug: 0.7 }, supervisorDecision: decision })),
+    ).toBe('R8:rework');
     const ok = base({
       acceptance: [{ id: 'AC1', p: 0.6 }],
       failureClass: { implementation_bug: 0.9 },
@@ -307,13 +318,14 @@ describe('recovering from an escalation (docs/decisions/0022)', () => {
     return { ...o, ruleId, questions };
   };
 
-  it('only the budget and a supervisor question for the author wait for a person', () => {
+  it('only the budget, a free round and a supervisor question for the author wait for a person', () => {
     expect(waitsForPerson(escalation('R1'))).toBe(true);
+    expect(waitsForPerson(escalation('R15'))).toBe(true);
     expect(waitsForPerson(escalation('R8', ['Which locale?']))).toBe(true);
     expect(waitsForPerson(escalation('R8'))).toBe(false);
     expect(waitsForPerson(escalation('R4', ['q']))).toBe(false);
     expect(waitsForPerson(escalation('R11', ['q']))).toBe(false);
-    for (const r of ['R2', 'R3', 'R6', 'R7', 'R13']) expect(waitsForPerson(escalation(r))).toBe(false);
+    for (const r of ['R2', 'R3', 'R7', 'R13']) expect(waitsForPerson(escalation(r))).toBe(false);
   });
 
   it('applies the recovery as R14, with rework instructions in the reason the agent reads', () => {
@@ -346,8 +358,49 @@ describe('recovering from an escalation (docs/decisions/0022)', () => {
   });
 
   it('R8 rework carries the supervisor instructions in its reason', () => {
-    const o = applySupervisorDecision(dec({ rework_instructions: 'Add a test.' }), true, 1, 3);
+    const o = applySupervisorDecision(dec({ rework_instructions: 'Add a test.' }), true);
     expect(o).toMatchObject({ action: 'rework', reason: 'r Instructions: Add a test.' });
+  });
+});
+
+describe("R1 for the agent's quota per task (docs/decisions/0064)", () => {
+  const quota = (spentUsd: number, capUsd: number | null = 20) => ({ role: 'backend', spentUsd, capUsd });
+
+  it('stops the next round once the agent has spent its quota on the task', () => {
+    const o = decideAct(failing({ failureClass: { implementation_bug: 0.9 }, quota: quota(20.5) }));
+    expect(o).toMatchObject({ kind: 'decision', action: 'escalate', ruleId: 'R1' });
+    expect(o.kind === 'decision' && o.reason).toMatch(/backend agent has spent \$20\.50 of its \$20\.00/);
+    expect(o.kind === 'decision' && waitsForPerson(o)).toBe(true);
+  });
+
+  it('still accepts work that passes, and lets rounds go on under the quota or when it is unlimited', () => {
+    expect(rule(base({ quota: quota(25) }))).toBe('R5:accept');
+    expect(rule(failing({ failureClass: { implementation_bug: 0.9 }, quota: quota(19) }))).toBe('R9:rework');
+    expect(rule(failing({ failureClass: { implementation_bug: 0.9 }, quota: quota(500, null) }))).toBe(
+      'R9:rework',
+    );
+  });
+
+  it('turns a run the quota stopped into R1, not a crash retry', () => {
+    expect(rule(base({ run: { status: 'failed', error: 'role_budget_exceeded' }, quota: quota(20) }))).toBe(
+      'R1:escalate',
+    );
+  });
+});
+
+describe('R15: a round that spent nothing (docs/decisions/0063)', () => {
+  it('says why it stopped and what to check', () => {
+    const o = decideAct(failing({ failureClass: { implementation_bug: 0.9 }, freeRound: true }));
+    expect(o).toMatchObject({ kind: 'decision', action: 'escalate', ruleId: 'R15' });
+    expect(o.kind === 'decision' && o.reason).toMatch(/spent nothing/);
+    expect(o.kind === 'decision' && o.reason).toMatch(/pricing\.codex/);
+  });
+
+  it('leaves escalations and accepts alone', () => {
+    expect(
+      rule(base({ freeRound: true, report: report({ status: 'blocked', open_questions: ['q'] }) })),
+    ).toBe('R4:escalate');
+    expect(rule(failing({ freeRound: true, failureClass: { out_of_scope: 0.9 } }))).toBe('R13:escalate');
   });
 });
 
@@ -360,7 +413,6 @@ describe('F1 (docs/decisions/0028)', () => {
           { owner: 'be', file: 'src/b.js', title: 'B' },
           { owner: 'fe', file: 'web/x.html', title: 'X' },
         ],
-        reopensLeft: 2,
       }),
     );
     expect(o).toMatchObject({ kind: 'decision', action: 'recheck', ruleId: 'F1', owners: ['be', 'fe'] });
@@ -378,8 +430,6 @@ describe('P1 (docs/decisions/0049)', () => {
         { name: 'test', ok: true, required: true },
       ],
       outsidePlan: ['tests/public-repo-links.test.mjs'],
-      reopensLeft: 3,
-      sameFailureStreak: 1,
       ...over,
     });
 
@@ -406,7 +456,8 @@ describe('P1 (docs/decisions/0049)', () => {
     expect(rule(outside({ report: report({ status: 'blocked' }) }))).not.toBe('P1:replan');
   });
 
-  it('stops replanning when the reopen limit is used up', () => {
-    expect(rule(outside({ reopensLeft: 0 }))).not.toBe('P1:replan');
+  it('has no reopen limit, but stops when the last round spent nothing (0063)', () => {
+    expect(rule(outside({ cycle: 12 }))).toBe('P1:replan');
+    expect(rule(outside({ freeRound: true }))).toBe('R15:escalate');
   });
 });

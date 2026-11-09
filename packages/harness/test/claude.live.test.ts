@@ -29,7 +29,7 @@ describe.skipIf(!live || !installed)(
       group: 'control',
       model,
       prompt: 'Answer exactly as asked. Do not use tools other than the structured output.',
-      budget: { max_minutes: 3, max_cycles: 1, max_cost_usd: 1, max_turns: 4 },
+      budget: { max_minutes: 3, max_cost_usd: 1 },
     });
 
     it('reports a version', async () => {
@@ -43,7 +43,6 @@ describe.skipIf(!live || !installed)(
           role: supervisor,
           outputSchema: getSchema('decision'),
           prompt: 'Return action "accept", reason "contract test", and null for the other two fields.',
-          maxTurns: 4,
           timeoutMs: 180_000,
         }),
         () => {},
@@ -62,7 +61,6 @@ describe.skipIf(!live || !installed)(
           prompt:
             'Return kind {value:"bug",level:"high"}, size {value:"S",level:"medium"}, readiness {value:4,level:"high"}, high_risk {value:false,level:"high"}, areas ["backend"], duplicate_of null, rationale "test".',
           resumeSessionId: first.sessionId!,
-          maxTurns: 4,
           timeoutMs: 180_000,
         }),
         () => {},

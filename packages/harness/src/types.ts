@@ -24,7 +24,8 @@ export type ResolvedRole = {
   tools: { allow: string[]; deny: string[] };
   skills: SkillBundle[];
   mcpServers: McpServerSpec[];
-  budget: { max_minutes: number; max_cycles: number; max_cost_usd: number; max_turns: number };
+  /** max_cost_usd: this run's cap (docs/decisions/0030, 0064); null: none. */
+  budget: { max_minutes: number; max_cost_usd: number | null };
   outputSchema: SchemaName;
 };
 
@@ -43,7 +44,6 @@ export type RunRequest = {
   /** What the resumed session had cost before this run (its last run's usage.sessionCostUsd), docs/decisions/0030. */
   resumeSessionCostUsd?: number;
   timeoutMs: number;
-  maxTurns: number;
   env: Record<string, string>;
   /** The project's check commands, which a worker may run as they are (docs/decisions/0014). */
   checkCommands?: string[];

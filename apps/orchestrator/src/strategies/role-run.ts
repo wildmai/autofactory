@@ -58,10 +58,12 @@ export async function runRole(
     permissions: { claude: { permission_mode: 'plan' as const }, codex: { sandbox: 'read-only' as const } },
   };
   const itemId = a.item?.id ?? null;
-  // Docs/decisions/0030: no more than the work item and the day have left.
+  // Docs/decisions/0030, 0064: no more than the role's quota on this work item, the work item and the day have left.
   const cost = await runCostCap(ctx.db, {
+    roleId: a.roleId,
     roleCapUsd: role.budget.max_cost_usd,
     workItemId: itemId,
+    taskId: null,
     projectId: a.project.id,
     timeZone: config.project.timezone,
     dailyUsd: config.budgets.daily_usd,
@@ -80,7 +82,6 @@ export async function runRole(
       harness: role.harness,
       model: role.model ?? null,
       label: a.label,
-      max_turns: role.budget.max_turns,
       max_minutes: role.budget.max_minutes,
       ...costCapFields(cost),
     },
@@ -105,7 +106,6 @@ export async function runRole(
         prompt: a.prompt,
         outputSchema: a.schema,
         timeoutMs: role.budget.max_minutes * 60_000,
-        maxTurns: role.budget.max_turns,
         env: agentEnv(ctx, config),
       },
       publish,

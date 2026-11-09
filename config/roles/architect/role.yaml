@@ -16,5 +16,5 @@ tools:
 skills: ["api-contracts", "adr-writing", "module-boundaries"]
 # Suggested in the console design: docs-search, postgres-readonly. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []
-budget: { max_minutes: 15, max_cycles: 2, max_cost_usd: 1.5, max_turns: 80 }
+budget: { max_minutes: 15, max_cost_usd: 20 }       # spend per task; `unlimited` for none (docs/decisions/0064)
 output_schema: work_report

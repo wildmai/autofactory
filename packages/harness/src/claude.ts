@@ -129,8 +129,8 @@ export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionI
   if (deny.length > 0) argv.push('--disallowedTools', deny.join(','));
   argv.push('--mcp-config', paths.mcpPath, '--strict-mcp-config', '--settings', paths.settingsPath);
   if (writes(req)) argv.push('--add-dir', paths.scratchDir);
-  argv.push('--max-turns', String(req.maxTurns));
-  if (req.role.budget.max_cost_usd > 0) argv.push('--max-budget-usd', String(req.role.budget.max_cost_usd));
+  const cap = req.role.budget.max_cost_usd;
+  if (cap !== null && cap > 0) argv.push('--max-budget-usd', String(cap));
   if (req.role.model) argv.push('--model', req.role.model);
   if (resumeSessionId) argv.push('--resume', resumeSessionId);
   return argv;

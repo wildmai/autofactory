@@ -61,7 +61,7 @@ export type TaskEffect =
   | { type: 'schedule' }
   | { type: 'run.kill' };
 
-export type TaskContext = { state: TaskState; cycle: number; maxCycles: number };
+export type TaskContext = { state: TaskState; cycle: number };
 export type TaskTransition = {
   next: TaskState;
   effects: TaskEffect[];
@@ -69,8 +69,6 @@ export type TaskTransition = {
   cycle?: number;
   /** Clear the stored session so the next run starts fresh (retry). */
   clearSession?: boolean;
-  /** New max_cycles: a reopen or a recheck adds the cycle it uses (docs/decisions/0028). */
-  maxCycles?: number;
   /** Keys added to depends_on (a recheck waits for the tasks it reopened). */
   addDependsOn?: string[];
 };
@@ -113,17 +111,7 @@ export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransiti
         : null;
     case 'deciding':
       if (event.type === 'merge.conflict') {
-        // Section 11.3: a merge conflict on accept sends the task back as rework.
-        if (ctx.cycle >= ctx.maxCycles) {
-          const reason = `Merge conflict in ${event.files.join(', ')} and no cycles left`;
-          return {
-            next: 'escalated',
-            effects: [
-              { type: 'comment.escalation', reason },
-              { type: 'workitem.escalate', reason },
-            ],
-          };
-        }
+        // Section 11.3: a merge conflict on accept sends the task back as rework (no cycle limit, 0063).
         return {
           next: 'ready',
           cycle: ctx.cycle + 1,
@@ -177,7 +165,6 @@ export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransiti
           return {
             next: 'pending',
             cycle: ctx.cycle + 1,
-            maxCycles: ctx.maxCycles + 1,
             addDependsOn: event.owners ?? [],
             effects: [{ type: 'comment.phase', phase: 'act' }],
           };
@@ -192,13 +179,11 @@ export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransiti
       }
       return null;
     case 'accepted':
-      // Docs/decisions/0028: another task found a problem in this work. Its session resumes with the findings, and
-      // the cycle it uses does not count against the ones its accepted work used.
+      // Docs/decisions/0028: another task found a problem in this work. Its session resumes with the findings.
       if (event.type === 'findings.reopen')
         return {
           next: 'ready',
           cycle: ctx.cycle + 1,
-          maxCycles: ctx.maxCycles + 1,
           effects: [{ type: 'subissue.reopen' }, { type: 'dependents.hold' }, { type: 'schedule' }],
         };
       return null;

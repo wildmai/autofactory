@@ -1,0 +1,1 @@
+ALTER TABLE "work_items" ALTER COLUMN "budget_usd" DROP NOT NULL;

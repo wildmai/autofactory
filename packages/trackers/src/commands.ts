@@ -35,13 +35,15 @@ export function checkCommand(command: string, args: string[]): ParsedCommand {
     return { ok: true, command: c, args: [kind] };
   }
   if (c === 'budget') {
+    // Docs/decisions/0064: `/factory budget unlimited` lifts the work item's budget.
+    if ((args[0] ?? '').toLowerCase() === 'unlimited') return { ok: true, command: c, args: ['unlimited'] };
     const usd = Number((args[0] ?? '').replace(/^\$/, ''));
     if (!Number.isFinite(usd) || usd <= 0)
       return {
         ok: false,
         command: c,
         args,
-        reason: '`budget` needs an amount in USD, like `/factory budget 25`',
+        reason: '`budget` needs an amount in USD, like `/factory budget 25`, or `unlimited`',
       };
     return { ok: true, command: c, args: [String(usd)] };
   }

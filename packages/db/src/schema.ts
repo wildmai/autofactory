@@ -157,7 +157,8 @@ export const workItems = pgTable(
     size: text('size'),
     parentWorkItemId: uuid('parent_work_item_id').references((): AnyPgColumn => workItems.id),
     triage: jsonb('triage'),
-    budgetUsd: money('budget_usd').notNull(),
+    // Docs/decisions/0064: null is unlimited.
+    budgetUsd: money('budget_usd'),
     spentUsd: money('spent_usd').notNull().default('0'),
     pausedFrom: workState('paused_from'),
     createdAt: tstz('created_at').notNull().defaultNow(),
@@ -205,7 +206,6 @@ export const tasks = pgTable(
     allowedPaths: text('allowed_paths').array().notNull().default(sql`'{}'`),
     state: taskState('state').notNull().default('pending'),
     cycle: integer('cycle').notNull().default(1),
-    maxCycles: integer('max_cycles').notNull(),
     sessionId: text('session_id'),
     branch: text('branch'),
     worktreePath: text('worktree_path'),

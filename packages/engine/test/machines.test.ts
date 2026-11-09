@@ -120,16 +120,15 @@ describe('work item transitions (section 6.1)', () => {
       ['plan.apply', 'schedule', 'status.sync'],
     ],
     [
-      'planning + first invalid plan',
+      'planning + invalid plan: the supervisor job gave up, so it escalates (0063)',
       w('planning'),
       { type: 'plan.invalid', attempt: 1, errors: ['x'] },
-      'planning',
-      ['supervisor:plan'],
+      'escalated',
     ],
     [
-      'planning + second invalid plan',
+      'planning + invalid plan after many attempts',
       w('planning'),
-      { type: 'plan.invalid', attempt: 2, errors: ['x'] },
+      { type: 'plan.invalid', attempt: 9, errors: ['x'] },
       'escalated',
     ],
     [
@@ -364,11 +363,7 @@ describe('work item transitions (section 6.1)', () => {
 });
 
 describe('task transitions (section 6.2)', () => {
-  const t = (state: TaskContext['state'], cycle = 1, maxCycles = 3): TaskContext => ({
-    state,
-    cycle,
-    maxCycles,
-  });
+  const t = (state: TaskContext['state'], cycle = 1): TaskContext => ({ state, cycle });
   const act = (action: Extract<TaskEvent, { type: 'act' }>['action']): TaskEvent => ({
     type: 'act',
     action,
@@ -407,7 +402,12 @@ describe('task transitions (section 6.2)', () => {
     ],
     ['abort', t('deciding'), act('abort'), 'failed'],
     ['merge conflict → rework', t('deciding', 1), { type: 'merge.conflict', files: ['a'] }, 'ready'],
-    ['merge conflict at max cycles', t('deciding', 3), { type: 'merge.conflict', files: ['a'] }, 'escalated'],
+    [
+      'merge conflict in a late cycle → rework (0063)',
+      t('deciding', 30),
+      { type: 'merge.conflict', files: ['a'] },
+      'ready',
+    ],
     ['escalated + retry', t('escalated'), { type: 'command.retry' }, 'ready'],
     [
       'escalated + approve → deciding (0021)',
@@ -444,17 +444,17 @@ describe('task transitions (section 6.2)', () => {
     expect(transitionTask(t('deciding', 2), act('retry'))!.cycle).toBeUndefined();
   });
 
-  it('a reopen and a recheck each add the cycle they use and keep the session (0028)', () => {
-    const reopen = transitionTask(t('accepted', 3, 3), { type: 'findings.reopen' })!;
-    expect(reopen).toMatchObject({ cycle: 4, maxCycles: 4 });
+  it('a reopen and a recheck each start a new cycle and keep the session (0028)', () => {
+    const reopen = transitionTask(t('accepted', 3), { type: 'findings.reopen' })!;
+    expect(reopen).toMatchObject({ cycle: 4 });
     expect(reopen.clearSession).toBeUndefined();
-    const recheck = transitionTask(t('deciding', 1, 3), {
+    const recheck = transitionTask(t('deciding', 1), {
       type: 'act',
       action: 'recheck',
       reason: 'r',
       owners: ['be'],
     })!;
-    expect(recheck).toMatchObject({ cycle: 2, maxCycles: 4, addDependsOn: ['be'] });
+    expect(recheck).toMatchObject({ cycle: 2, addDependsOn: ['be'] });
     expect(recheck.clearSession).toBeUndefined();
   });
 

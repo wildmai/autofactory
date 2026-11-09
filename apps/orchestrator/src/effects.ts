@@ -478,7 +478,6 @@ export class FactorySink implements EffectSink {
         dependsOn: t.depends_on,
         acceptance: t.acceptance,
         allowedPaths: t.allowed_paths,
-        maxCycles: Math.min(spec.budget.max_cycles, config.policies.max_cycles_per_task),
         createdAt: new Date(base + index),
       });
     }

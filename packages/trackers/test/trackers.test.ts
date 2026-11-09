@@ -136,7 +136,6 @@ describe('labels and renderers', () => {
       taskKey: 'be',
       taskTitle: 'API',
       cycle: 2,
-      maxCycles: 3,
       phase: 'check',
       lines: ['- build ok'],
     });

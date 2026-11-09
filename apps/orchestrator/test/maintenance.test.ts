@@ -120,7 +120,6 @@ async function task(workItemId: string, roleId: string, state: string, cycle = 1
     acceptance: [],
     state: state as 'accepted',
     cycle,
-    maxCycles: 3,
   });
   return id;
 }

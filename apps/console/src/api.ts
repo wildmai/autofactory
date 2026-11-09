@@ -90,7 +90,8 @@ export type WorkItem = {
   state: WorkState;
   size: string | null;
   riskFlags: string[];
-  budgetUsd: string;
+  /** Null: unlimited (docs/decisions/0064). */
+  budgetUsd: string | null;
   spentUsd: string;
   triage: { reason?: string; readiness?: number } | null;
   createdAt: string;
@@ -106,7 +107,6 @@ export type Task = {
   harness: 'claude_code' | 'codex';
   state: string;
   cycle: number;
-  maxCycles: number;
   dependsOn: string[];
   acceptance: Array<{ id: string; text: string }>;
   branch: string | null;
@@ -211,7 +211,8 @@ export type Metrics = {
   agents: Record<'claude_code' | 'codex', { running: number; slots: number; version: string | null }>;
   awaiting: { total: number; approvals: number; decisions: number };
   spendToday: number;
-  dailyCap: number;
+  /** Null: unlimited (docs/decisions/0064). */
+  dailyCap: number | null;
   firstPass: { accepted: number; total: number; pct: number | null };
   jev: { today: number; fallbacks: number; p50Ms: number | null };
   intakePaused: boolean;
@@ -249,7 +250,8 @@ export type RoleSpec = {
   tools: { allow: string[]; deny: string[] };
   skills: string[];
   mcp_servers: string[];
-  budget: { max_minutes: number; max_cycles: number; max_cost_usd: number; max_turns: number };
+  /** max_cost_usd: what the role's agent may spend on one task; null is unlimited (docs/decisions/0064). */
+  budget: { max_minutes: number; max_cost_usd: number | null };
   output_schema: string;
 };
 export type RoleVersion = {

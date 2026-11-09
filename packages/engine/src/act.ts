@@ -1,4 +1,5 @@
-// Section 6.3 (normative): Act rules, first match wins.
+// Section 6.3 (normative): Act rules, first match wins. Docs/decisions/0063: no count ends a task's loop (cycles,
+// retries, reopens, a repeated failure class); the budget does (R1), and R15 stops a round that spent nothing.
 import type { Decision, Review, WorkReport } from '@factory/contracts';
 import type { ActAction } from './task-machine';
 
@@ -16,8 +17,6 @@ export type ActInput = {
   budgetUsd: number;
   dailyCapReached: boolean;
   run: { status: 'succeeded' | 'failed' | 'timeout' | 'invalid_output' | 'cancelled'; error: string | null };
-  /** Decisions already taken in this cycle, by rule id (for "once per cycle" limits). */
-  rulesThisCycle: string[];
   report: WorkReport | null;
   review: Review | null;
   checks: Array<{ name: string; ok: boolean; required: boolean }>;
@@ -25,16 +24,22 @@ export type ActInput = {
   acceptance: Array<{ id: string; p: number }>;
   thresholds: { auto: number; supervisor: number };
   cycle: number;
-  maxCycles: number;
-  sameFailureStreak: number;
+  /**
+   * Docs/decisions/0064: the task's agent quota: what its role has spent on this task, against the role's
+   * `budget.max_cost_usd` (null: unlimited). Used up, it ends the task's next round with R1.
+   */
+  quota?: { role: string; spentUsd: number; capUsd: number | null };
+  /**
+   * R15 (docs/decisions/0063): the previous decision on this task started another round (retry, rework, recheck,
+   * replan) and nothing was spent since. Cost cannot end such a loop, so it stops here.
+   */
+  freeRound?: boolean;
   /** act.failure_class probabilities, once the caller has run that checkpoint. */
   failureClass?: Partial<Record<FailureClass, number>>;
   /** The supervisor's decide output, once the caller has run it (R8). */
   supervisorDecision?: Decision;
   /** F1 (docs/decisions/0028): this run's findings that code routed to another task, by owner key. */
   routedFindings?: Array<{ owner: string; file: string; title: string }>;
-  /** F1, F2, C2 and C3 decisions left on this work item (policies.max_reopens). */
-  reopensLeft?: number;
   /** F2 (docs/decisions/0029): the task has no allowed paths, so a rework cannot fix what it found. */
   readOnly?: boolean;
   /**
@@ -85,9 +90,41 @@ export function topClass(probs: Partial<Record<FailureClass, number>>): { cls: F
   return best;
 }
 
+/** Decisions that start another round of work on a task, which R15 stops when the last one spent nothing. */
+export const ROUND_ACTIONS: readonly ActAction[] = ['retry', 'rework', 'recheck', 'replan'];
+
+/** R15 (docs/decisions/0063): a round that spent nothing goes to a person instead of round again. */
+export function stopFreeRound(o: ActOutcome, freeRound: boolean | undefined): ActOutcome {
+  if (!freeRound || o.kind !== 'decision' || !ROUND_ACTIONS.includes(o.action) || o.ruleId === 'R2L')
+    return o;
+  return decide(
+    'escalate',
+    'R15',
+    `The last round of this task spent nothing, so the budget cannot stop it going round again (it would ${o.action}: ${o.reason}). Check that the agent CLI is signed in and that factory.yaml prices its runs (pricing.codex, pricing.jev), then \`/factory retry\`.`,
+  );
+}
+
+/**
+ * R1 for the agent's quota (docs/decisions/0064): the task's agent has spent its quota, so another round (or the run
+ * the quota already stopped) waits for a person. Work that passes is still accepted.
+ */
+export function stopAtQuota(o: ActOutcome, i: Pick<ActInput, 'quota' | 'run'>): ActOutcome {
+  const q = i.quota;
+  if (!q || q.capUsd === null || q.spentUsd < q.capUsd || o.kind !== 'decision') return o;
+  if (!ROUND_ACTIONS.includes(o.action) && i.run.error !== 'role_budget_exceeded') return o;
+  return decide(
+    'escalate',
+    'R1',
+    `Budget: the ${q.role} agent has spent $${q.spentUsd.toFixed(2)} of its $${q.capUsd.toFixed(2)} for this task. Raise the role's spend per task (or make it unlimited) in Agent roles and publish, then \`/factory retry\`.`,
+  );
+}
+
 export function decideAct(i: ActInput): ActOutcome {
+  return stopFreeRound(stopAtQuota(decideRules(i), i), i.freeRound);
+}
+
+function decideRules(i: ActInput): ActOutcome {
   const { auto, supervisor } = i.thresholds;
-  const once = (rule: string) => !i.rulesThisCycle.includes(rule);
 
   // R1 budget
   if (i.spentUsd >= i.budgetUsd || i.dailyCapReached) {
@@ -109,20 +146,16 @@ export function decideAct(i: ActInput): ActOutcome {
   // R2 timeout or crash
   if (i.run.status === 'timeout' || i.run.status === 'failed' || i.run.status === 'cancelled') {
     const what = i.run.status === 'timeout' ? 'timed out' : `crashed (${i.run.error ?? 'no error text'})`;
-    return once('R2')
-      ? decide('retry', 'R2', `The run ${what}; retrying once with a fresh session.`)
-      : decide('escalate', 'R2', `The run ${what} again after a retry.`);
+    return decide('retry', 'R2', `The run ${what}; retrying with a fresh session.`);
   }
   // R3 invalid output (the adapter already spent its one repair turn)
   if (i.run.status === 'invalid_output') {
-    return once('R3')
-      ? decide('retry', 'R3', 'The report did not match the schema after a repair turn; retrying once.')
-      : decide('escalate', 'R3', 'The report is still invalid after a retry.');
+    return decide('retry', 'R3', 'The report did not match the schema after a repair turn; retrying.');
   }
   // F1 (docs/decisions/0028): the problem is in another task's work. Reopen it and check again afterwards, instead of
   // reworking this task, which may not change those files.
   const routed = i.routedFindings ?? [];
-  if (routed.length && (i.reopensLeft ?? 0) > 0) {
+  if (routed.length) {
     const owners = [...new Set(routed.map((f) => f.owner))];
     const problems = routed.map((f) => `${f.title} (${f.owner}: ${f.file})`).join('; ');
     return decide(
@@ -135,7 +168,7 @@ export function decideAct(i: ActInput): ActOutcome {
   // F2 (docs/decisions/0029): a task that may not change files found problems nothing could place. Reworking it
   // cannot help, so the supervisor replans with what it found. Low acceptance answers are not something it found:
   // they fall through to the supervisor like any task's (docs/decisions/0039).
-  if (i.readOnly && (i.reopensLeft ?? 0) > 0) {
+  if (i.readOnly) {
     const severe = [...(i.review?.findings ?? []), ...(i.review ? [] : (i.report?.findings ?? []))].filter(
       (f) => f.severity === 'blocker' || f.severity === 'major',
     );
@@ -168,8 +201,7 @@ export function decideAct(i: ActInput): ActOutcome {
     i.outsidePlan?.length &&
     failedRequired.length === 1 &&
     failedRequired[0] === 'forbidden_paths' &&
-    i.report?.status === 'done' &&
-    (i.reopensLeft ?? 0) > 0
+    i.report?.status === 'done'
   ) {
     const files = i.outsidePlan.slice(0, 10).join(', ');
     return decide(
@@ -193,15 +225,12 @@ export function decideAct(i: ActInput): ActOutcome {
       `All checks passed and all ${i.acceptance.length} acceptance answers are at or above ${auto}.`,
     );
   }
-  // R6 repeated failure
-  if (i.sameFailureStreak >= 2) {
-    return decide('escalate', 'R6', `The same failure class repeated ${i.sameFailureStreak} times.`);
-  }
+  // R6 (a repeated failure class) is gone (docs/decisions/0063): the budget ends a loop, not a count.
   // Nothing failed (checks, report and review are fine), only acceptance answers fall short: there is no failure to
   // classify, so the supervisor decides as in R8 instead of R7 escalating an unclear class (docs/decisions/0013).
   if (checksOk && i.report?.status === 'done' && reviewOk) {
     if (!i.supervisorDecision) return { kind: 'need', need: 'supervisor' };
-    return applySupervisorDecision(i.supervisorDecision, checksOk, i.cycle, i.maxCycles);
+    return applySupervisorDecision(i.supervisorDecision, checksOk);
   }
   // R7 needs act.failure_class
   if (!i.failureClass) return { kind: 'need', need: 'failure_class' };
@@ -213,10 +242,10 @@ export function decideAct(i: ActInput): ActOutcome {
   const inBand = (p: number) => p >= supervisor && p < auto;
   if (inBand(top.p) || i.acceptance.some((a) => inBand(a.p))) {
     if (!i.supervisorDecision) return { kind: 'need', need: 'supervisor' };
-    return applySupervisorDecision(i.supervisorDecision, checksOk, i.cycle, i.maxCycles);
+    return applySupervisorDecision(i.supervisorDecision, checksOk);
   }
   // R9–R12 confident failure classes
-  if (top.cls === 'implementation_bug' && i.cycle < i.maxCycles) {
+  if (top.cls === 'implementation_bug') {
     return decide(
       'rework',
       'R9',
@@ -229,40 +258,21 @@ export function decideAct(i: ActInput): ActOutcome {
       questions: i.report?.open_questions ?? [],
     });
   }
-  if (top.cls === 'flaky_environment' && once('R12')) {
-    return decide('retry', 'R12', `Flaky environment (p=${top.p.toFixed(2)}); retrying once.`);
+  if (top.cls === 'flaky_environment') {
+    return decide('retry', 'R12', `Flaky environment (p=${top.p.toFixed(2)}); retrying.`);
   }
   // R13
-  const why =
-    i.cycle >= i.maxCycles
-      ? `no cycles left (${i.cycle} of ${i.maxCycles})`
-      : `${top.cls} at ${top.p.toFixed(2)}`;
-  return decide('escalate', 'R13', `Nothing else applies: ${why}.`);
+  return decide('escalate', 'R13', `Nothing else applies: ${top.cls} at ${top.p.toFixed(2)}.`);
 }
 
 /** R8: apply the supervisor's action, but never accept with a failed check. */
-export function applySupervisorDecision(
-  decision: Decision,
-  checksOk: boolean,
-  cycle: number,
-  maxCycles: number,
-): ActOutcome {
+export function applySupervisorDecision(decision: Decision, checksOk: boolean): ActOutcome {
   // The agent reads the decision's reason as the supervisor's note, so rework instructions travel in it.
   let d = decision;
   const base = { decidedBy: 'supervisor' as const, reworkNote: d.rework_instructions };
   if (d.action === 'rework' && d.rework_instructions) d = { ...d, reason: withInstructions(d) };
   if (d.action === 'accept' && !checksOk) {
-    return cycle < maxCycles
-      ? decide('rework', 'R8', `Supervisor accepted, but a required check failed: ${d.reason}`, base)
-      : decide(
-          'escalate',
-          'R8',
-          `Supervisor accepted, but a required check failed and no cycles are left: ${d.reason}`,
-          base,
-        );
-  }
-  if (d.action === 'rework' && cycle >= maxCycles) {
-    return decide('escalate', 'R8', `Supervisor asked for rework, but no cycles are left: ${d.reason}`, base);
+    return decide('rework', 'R8', `Supervisor accepted, but a required check failed: ${d.reason}`, base);
   }
   return decide(d.action, 'R8', d.reason, {
     ...base,
@@ -297,12 +307,13 @@ const withInstructions = (d: Decision): string =>
   d.rework_instructions ? `${d.reason} Instructions: ${d.rework_instructions}` : d.reason;
 
 /**
- * Docs/decisions/0022: escalations that wait for a person. The budget (R1) is a limit a person sets; a supervisor
+ * Docs/decisions/0022: escalations that wait for a person. The budget (R1) is a limit a person sets, and a round that
+ * spent nothing (R15, docs/decisions/0063) would round again for free; a supervisor
  * question for the issue's author (R8) is the one thing the factory cannot answer itself. An agent's own questions
  * (R4, R11) and every failure go to the supervisor to recover first.
  */
 export function waitsForPerson(o: ActDecision): boolean {
-  return o.ruleId === 'R1' || (o.ruleId === 'R8' && (o.questions?.length ?? 0) > 0);
+  return o.ruleId === 'R1' || o.ruleId === 'R15' || (o.ruleId === 'R8' && (o.questions?.length ?? 0) > 0);
 }
 
 /**

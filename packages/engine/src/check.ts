@@ -1,4 +1,5 @@
-// Docs/decisions/0029: the work item's Act after its Check phase (rules C1–C4, first match wins).
+// Docs/decisions/0029: the work item's Act after its Check phase (rules C1–C4, first match wins). Docs/decisions/0063:
+// no count ends it (a retried checker, reopens); the budget does, and a round that spent nothing stops (C4).
 import type { WorkReport } from '@factory/contracts';
 
 export type ItemCheckInput = {
@@ -12,8 +13,6 @@ export type ItemCheckInput = {
   checker: {
     status: 'succeeded' | 'failed' | 'timeout' | 'invalid_output' | 'cancelled';
     error: string | null;
-    /** The previous checker run of this round failed too. */
-    retried: boolean;
   } | null;
   report: WorkReport | null;
   /** check.acceptance on the checker's report, one answer per item-level criterion. */
@@ -23,8 +22,11 @@ export type ItemCheckInput = {
   routed: Array<{ owner: string; file: string; title: string }>;
   /** Blocker or major findings no task owns. */
   unrouted: Array<{ file: string; title: string }>;
-  /** F1, F2, C2 and C3 decisions left on the work item (policies.max_reopens). */
-  reopensLeft: number;
+  /**
+   * Docs/decisions/0063: the previous Check-phase decision started another round (a checker retry, a reopen, a
+   * replan) and the work item spent nothing since, so cost cannot end the loop.
+   */
+  freeRound?: boolean;
 };
 
 export type ItemCheckOutcome = {
@@ -66,9 +68,19 @@ export function itemCriteria(
 }
 
 export function decideItemCheck(i: ItemCheckInput): ItemCheckOutcome {
+  const o = decideItemRules(i);
+  if (!i.freeRound || o.rule === 'C0L' || !['retry', 'reopen', 'replan'].includes(o.action)) return o;
+  return {
+    rule: 'C4',
+    action: 'escalate',
+    reason: `The last round of checks spent nothing, so the budget cannot stop another (${o.reason}). Check that the agent CLI is signed in and that factory.yaml prices its runs (pricing.codex, pricing.jev).`,
+  };
+}
+
+function decideItemRules(i: ItemCheckInput): ItemCheckOutcome {
   const { auto, supervisor } = i.thresholds;
   const run = i.checker;
-  // C0 / C4: a checker run that crashed or returned an invalid report is retried once.
+  // C0: a checker run that crashed or returned an invalid report is retried.
   // C0L (docs/decisions/0055, like R2L): the account's usage limit is not a crash, so it does not spend C0's retry;
   // the checker runs again once the limit resets.
   if (run?.status === 'failed' && run.error?.startsWith('usage_limit')) {
@@ -81,9 +93,7 @@ export function decideItemCheck(i: ItemCheckInput): ItemCheckOutcome {
   }
   if (run && run.status !== 'succeeded') {
     const what = `${run.status}${run.error ? ` (${run.error})` : ''}`;
-    return run.retried
-      ? { rule: 'C4', action: 'escalate', reason: `The checker run failed again: ${what}.` }
-      : { rule: 'C0', action: 'retry', reason: `The checker run failed: ${what}; running it once more.` };
+    return { rule: 'C0', action: 'retry', reason: `The checker run failed: ${what}; running it again.` };
   }
   if (i.brokenBase.length)
     return {
@@ -92,7 +102,7 @@ export function decideItemCheck(i: ItemCheckInput): ItemCheckOutcome {
       reason: `Check ${i.brokenBase.join(', ')} already fails on the default branch, before any of this work: a person has to fix the branch first.`,
     };
   // C2: problems placed on a task's work go back to that task.
-  if (i.routed.length && i.reopensLeft > 0) {
+  if (i.routed.length) {
     const owners = [...new Set(i.routed.map((f) => f.owner))];
     return {
       rule: 'C2',
@@ -131,15 +141,9 @@ export function decideItemCheck(i: ItemCheckInput): ItemCheckOutcome {
       uncertain,
       reason: `The merged work passed the full checks and the checker found every criterion met.${uncertain.length ? ` Judged uncertain, for the reviewer: ${uncertain.join(', ')}.` : ''}`,
     };
-  if (i.reopensLeft > 0)
-    return {
-      rule: 'C3',
-      action: 'replan',
-      reason: `The checker found problems no single task owns: ${list(problems)}. Replan to fix them.`,
-    };
   return {
-    rule: 'C4',
-    action: 'escalate',
-    reason: `The merged work still has problems and the reopen limit is used up: ${list(problems)}.`,
+    rule: 'C3',
+    action: 'replan',
+    reason: `The checker found problems no single task owns: ${list(problems)}. Replan to fix them.`,
   };
 }

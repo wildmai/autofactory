@@ -14,7 +14,7 @@ import {
 } from '../api';
 import { useProject } from '../components/Layout';
 import { act } from '../components/Toast';
-import { label } from '../components/ui';
+import { CostField, label } from '../components/ui';
 
 const SECTIONS = [
   ['bindings', 'Project and bindings'],
@@ -1059,14 +1059,12 @@ export function Settings() {
             </div>
 
             <div className="stack-8 divider">
-              <span className="strong">PDCA limits</span>
+              <span className="strong">Parallel work</span>
+              <span className="small muted">
+                No count limits the PDCA loop: a task reworks until it is accepted, a person is needed, or the
+                work item's budget or the daily cap is used up.
+              </span>
               <div className="row-16">
-                <NumberField
-                  text="Max cycles per task"
-                  min={1}
-                  value={c.policies?.max_cycles_per_task ?? 3}
-                  onChange={(v) => set('policies.max_cycles_per_task', v)}
-                />
                 <NumberField
                   text="Max parallel tasks per issue"
                   min={1}
@@ -1074,12 +1072,6 @@ export function Settings() {
                   onChange={(v) => set('policies.max_parallel_tasks', v)}
                 />
               </div>
-              <Toggle
-                id="p-repeat"
-                checked={c.policies?.escalate_on_repeated_failure ?? true}
-                onChange={(v) => set('policies.escalate_on_repeated_failure', v)}
-                title="Escalate when the same failure class repeats twice"
-              />
             </div>
 
             <div className="stack-8 divider">
@@ -1126,7 +1118,7 @@ export function Settings() {
                 checked={c.policies?.watch_pull_requests ?? true}
                 onChange={(v) => set('policies.watch_pull_requests', v)}
                 title="Watch the factory's pull requests"
-                desc="Failing CI on a pull request awaiting review is replanned (twice at most). A branch behind or conflicting with the default branch is brought up to date and pushed when the required checks pass; a conflict is reported."
+                desc="Failing CI on a pull request awaiting review is replanned, once per new commit, while the budget lasts. A branch behind or conflicting with the default branch is brought up to date and pushed when the required checks pass; a conflict is reported."
               />
               <Toggle
                 id="p-follow-ups"
@@ -1217,15 +1209,24 @@ export function Settings() {
 
             <div className="stack-8 divider">
               <span className="strong">Budgets</span>
+              <span className="small muted">
+                The totals, for all agents together. Each agent also has its own limit per task (Agent roles).
+              </span>
               <div className="row-16">
-                <NumberField
+                <CostField
                   text="Daily spend cap (USD)"
-                  value={c.budgets?.daily_usd ?? 60}
+                  value={c.budgets?.daily_usd === undefined ? 60 : c.budgets.daily_usd}
+                  fallback={60}
+                  testId="budget-daily"
+                  hint="Every issue in the project, per day."
                   onChange={(v) => set('budgets.daily_usd', v)}
                 />
-                <NumberField
+                <CostField
                   text="Per-issue cap (USD)"
-                  value={c.budgets?.per_work_item_usd ?? 15}
+                  value={c.budgets?.per_work_item_usd === undefined ? 15 : c.budgets.per_work_item_usd}
+                  fallback={15}
+                  testId="budget-item"
+                  hint="Every agent on one issue. /factory budget changes it for one issue."
                   onChange={(v) => set('budgets.per_work_item_usd', v)}
                 />
                 <NumberField

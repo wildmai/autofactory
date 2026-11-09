@@ -67,7 +67,6 @@ async function seedPlan(wiId: string, specs: Array<{ key: string; deps?: string[
       harness: 'claude_code',
       dependsOn: s.deps ?? [],
       acceptance: [],
-      maxCycles: 3,
     });
   }
   return { planId, ids };
@@ -188,9 +187,9 @@ describe('Engine', () => {
     await engine.task(ids.be!, { type: 'findings.reopen' });
     await engine.task(ids.rv!, { type: 'act', action: 'recheck', reason: 'r', owners: ['be'] });
     const row = async (id: string) => (await database.db.select().from(tasks).where(eq(tasks.id, id)))[0]!;
-    expect(await row(ids.be!)).toMatchObject({ state: 'ready', cycle: 2, maxCycles: 4 });
+    expect(await row(ids.be!)).toMatchObject({ state: 'ready', cycle: 2 });
     expect(await state(ids.docs!)).toBe('pending');
-    expect(await row(ids.rv!)).toMatchObject({ state: 'pending', cycle: 2, maxCycles: 4, dependsOn: ['be'] });
+    expect(await row(ids.rv!)).toMatchObject({ state: 'pending', cycle: 2, dependsOn: ['be'] });
 
     // When be is accepted again, its dependents and the reporter start; the work item is not settled before.
     await accept(ids.be!);

@@ -5,7 +5,7 @@ import { type ParsedCommand, type Provider, marker } from '@factory/trackers';
 import { type AppContext, configOf, loadProject } from './context';
 import { enqueueOutbox } from './outbox';
 import { forgetPreference, queueLearn } from './preferences';
-import { refreshSpent, spendToday } from './spend';
+import { dailyCapReached, limitOf, limitText, refreshSpent } from './spend';
 
 export type CommandResult = { id: string; accepted: boolean; reason: string | null; duplicate: boolean };
 
@@ -125,18 +125,19 @@ async function dispatch(
     });
   if (c.command === 'budget') {
     const [row] = await tx.db.select().from(workItems).where(eq(workItems.id, item.id)).for('update');
-    const usd = Number(c.args[0]);
-    if (!row || usd <= Number(row.budgetUsd))
-      return `the budget is already $${Number(row?.budgetUsd ?? 0).toFixed(2)}; \`budget\` only raises it`;
+    // Docs/decisions/0064: `unlimited` (null) is above every amount.
+    const usd = c.args[0] === 'unlimited' ? null : Number(c.args[0]);
+    if (!row || limitOf(usd) <= limitOf(row.budgetUsd))
+      return `the budget is already ${limitText(row?.budgetUsd ?? 0)}; \`budget\` only raises it`;
     await tx.db
       .update(workItems)
-      .set({ budgetUsd: usd.toFixed(4) })
+      .set({ budgetUsd: usd === null ? null : usd.toFixed(4) })
       .where(eq(workItems.id, item.id));
     await appendEvent(tx.db, {
       projectId: item.projectId,
       workItemId: item.id,
       type: 'budget.raised',
-      data: { from: Number(row.budgetUsd), to: usd, actor },
+      data: { from: row.budgetUsd === null ? null : Number(row.budgetUsd), to: usd, actor },
     });
     return null;
   }
@@ -144,10 +145,10 @@ async function dispatch(
   if (c.command === 'retry') {
     const { spent, budget } = await refreshSpent(tx.db, item.id);
     if (spent >= budget)
-      return `the budget is spent ($${spent.toFixed(2)} of $${budget.toFixed(2)}). Raise it first with \`/factory budget <usd>\` (more than $${budget.toFixed(2)}), then \`/factory retry\``;
+      return `the budget is spent ($${spent.toFixed(2)} of $${budget.toFixed(2)}). Raise it first with \`/factory budget <usd>\` (more than $${budget.toFixed(2)}, or \`unlimited\`), then \`/factory retry\``;
     const config = configOf((await loadProject(tx.db, item.projectId)).project);
-    if ((await spendToday(tx.db, item.projectId, config.project.timezone)) >= config.budgets.daily_usd)
-      return `the daily spending cap ($${config.budgets.daily_usd.toFixed(2)}) is reached; retry after midnight (${config.project.timezone}) or raise \`budgets.daily_usd\``;
+    if (await dailyCapReached(tx.db, item.projectId, config))
+      return `the daily spending cap (${limitText(config.budgets.daily_usd)}) is reached; retry after midnight (${config.project.timezone}) or raise \`budgets.daily_usd\` (or make it unlimited)`;
   }
   const event = toEvent(c, true);
   if (!event) return 'nothing to do';

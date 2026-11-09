@@ -568,7 +568,6 @@ async function runRetro(
         prompt: retroPrompt(roleId, prompt, list, misses),
         outputSchema: RETRO_SCHEMA,
         timeoutMs: sup.budget.max_minutes * 60_000,
-        maxTurns: sup.budget.max_turns,
         env: agentEnv(ctx, config),
       },
       throttleEvents(() => {}),

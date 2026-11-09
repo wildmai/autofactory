@@ -143,3 +143,58 @@ export function Bar({ pct, tone }: { pct: number; tone?: 'good' | 'bad' | 'grey'
     </div>
   );
 }
+
+/**
+ * Docs/decisions/0064: a spending limit in USD that can also be unlimited (null). Unchecking Unlimited starts from
+ * `fallback`, the shipped default.
+ */
+export function CostField({
+  text,
+  value,
+  fallback,
+  onChange,
+  step = 1,
+  hint,
+  testId,
+}: {
+  text: string;
+  value: number | null;
+  fallback: number;
+  onChange: (v: number | null) => void;
+  step?: number;
+  hint?: string;
+  testId?: string;
+}) {
+  const unlimited = value === null;
+  return (
+    <div className="field cost-field" data-testid={testId}>
+      <label className="stack" style={{ gap: 6 }}>
+        {text}
+        <input
+          className="input"
+          type="number"
+          min={0}
+          step={step}
+          disabled={unlimited}
+          value={unlimited ? '' : value}
+          placeholder={unlimited ? 'Unlimited' : undefined}
+          aria-label={text}
+          onChange={(e) => onChange(Number(e.target.value))}
+        />
+      </label>
+      <label className="small ink-2 row" style={{ gap: 6, fontWeight: 400 }}>
+        <input type="checkbox" checked={unlimited} onChange={() => onChange(unlimited ? fallback : null)} />
+        Unlimited
+      </label>
+      {hint && (
+        <span className="small muted" style={{ fontWeight: 400 }}>
+          {hint}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** A limit for display: `$20.00`, or `unlimited` for null. */
+export const limitText = (v: number | string | null | undefined): string =>
+  v === null || v === undefined || v === 'Infinity' ? 'unlimited' : `$${Number(v).toFixed(2)}`;

@@ -94,9 +94,15 @@ export const turns = {
 };
 
 export type Detail = {
-  item: { id: string; state: string; kind: string | null };
+  item: { id: string; state: string; kind: string | null; budgetUsd: string | null };
   tasks: Array<{ id: string; key: string; state: string; cycle: number }>;
-  decisions: Array<{ ruleId: string | null; action: string; decidedBy: string; reason: string }>;
+  decisions: Array<{
+    taskId: string | null;
+    ruleId: string | null;
+    action: string;
+    decidedBy: string;
+    reason: string;
+  }>;
   judgments: Array<{ checkpoint: string; source: string }>;
   runs: Array<{
     id: string;

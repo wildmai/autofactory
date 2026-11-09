@@ -26,9 +26,7 @@ import { FACTORY, applyCommand } from './commands';
 import { type AppContext, loadProject } from './context';
 import { enqueueOutbox } from './outbox';
 import { projectPath } from './project-dir';
-
-/** Replans the factory makes by itself for one item's failing CI before it leaves the PR to people. */
-export const CI_REPLANS = 2;
+import { spentSince } from './spend';
 
 export type PrRefreshData = { workItemId: string };
 
@@ -37,7 +35,7 @@ const comment = (item: WorkItemRow, step: string, text: string) =>
 
 /**
  * The factory's open pull request, read by the poll and the webhooks (0050–0052): CI failing on its head commit is a
- * replan, as the factory, once per head; a branch behind or conflicting with the default branch is a `pr-refresh` job.
+ * replan, as the factory, once per head and with no count limit (docs/decisions/0063: the budget ends it); a branch behind or conflicting with the default branch is a `pr-refresh` job.
  * Returns whether the item moved.
  */
 export async function watchPullRequest(
@@ -60,8 +58,8 @@ async function ciFailed(ctx: AppContext, item: WorkItemRow, number: string, pr: 
   const sha = pr.headSha as string;
   const failing = pr.checks?.failing ?? [];
   const list = failing.map((f) => (f.url ? `${f.name} (${f.url})` : f.name)).join(', ') || 'a check';
-  const [done] = await ctx.db
-    .select({ n: sql<number>`count(*)::int` })
+  const [last] = await ctx.db
+    .select({ at: commands.createdAt })
     .from(commands)
     .where(
       and(
@@ -69,9 +67,12 @@ async function ciFailed(ctx: AppContext, item: WorkItemRow, number: string, pr: 
         like(commands.sourceCommentId, 'ci:%'),
         eq(commands.accepted, true),
       ),
-    );
-  if ((done?.n ?? 0) >= CI_REPLANS) {
-    // Enough tries: the pull request stays as it is, and people hear about it once per head commit.
+    )
+    .orderBy(desc(commands.createdAt))
+    .limit(1);
+  // Docs/decisions/0063: the budget ends the replans (planning and every run check it). A replan whose work spent
+  // nothing would go round for free, so then the pull request stays as it is, and people hear about it once per head.
+  if (last && (await spentSince(ctx.db, { workItemId: item.id, since: last.at })) <= 0) {
     await enqueueOutbox(ctx.db, {
       projectId: item.projectId,
       provider: item.provider as Provider,
@@ -81,7 +82,7 @@ async function ciFailed(ctx: AppContext, item: WorkItemRow, number: string, pr: 
         body: comment(
           item,
           `ci-${sha.slice(0, 12)}`,
-          `sees CI failing on the pull request again (${list}) after ${CI_REPLANS} replans for CI, and leaves it to a person. Say what should change, or \`/factory replan <note>\`.`,
+          `sees CI failing on the pull request again (${list}), and its last replan for CI spent nothing, so it leaves this to a person. Say what should change, or \`/factory replan <note>\`.`,
         ),
       },
       idempotencyKey: `${item.id}:comment:ci:${sha}`,

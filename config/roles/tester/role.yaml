@@ -16,5 +16,5 @@ tools:
 skills: ["test-evidence", "e2e-playwright", "flaky-triage"]
 # Suggested in the console design: browser-preview, postgres-readonly. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []
-budget: { max_minutes: 20, max_cycles: 2, max_cost_usd: 2, max_turns: 80 }
+budget: { max_minutes: 20, max_cost_usd: 20 }       # spend per task; `unlimited` for none (docs/decisions/0064)
 output_schema: work_report

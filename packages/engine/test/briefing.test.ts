@@ -21,7 +21,6 @@ describe('compileWorkerPrompt (section 8.3)', () => {
       title: 'Export endpoint',
       goal: 'Add GET /export',
       cycle: 2,
-      maxCycles: 3,
       criteria: [{ id: 'AC1', text: 'returns CSV' }],
       allowedPaths: ['src/**'],
     },
@@ -44,7 +43,7 @@ describe('compileWorkerPrompt (section 8.3)', () => {
     });
     const order = [
       '# Task be: Export endpoint',
-      'cycle 2 of 3',
+      'cycle 2',
       '## Goal',
       'AC1: returns CSV',
       '## Paths',
@@ -175,7 +174,6 @@ describe('bug briefings (docs/decisions/0044)', () => {
       title: 'Reproduce',
       goal: 'Write a failing test',
       cycle: 1,
-      maxCycles: 2,
       criteria: [{ id: 'AC1', text: 'a test fails on the current code' }],
       allowedPaths: ['tests/**'],
     },

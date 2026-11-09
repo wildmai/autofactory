@@ -50,7 +50,6 @@ describe('recover (section 6.4)', () => {
       roleVersion: 1,
       harness: 'claude_code',
       acceptance: [],
-      maxCycles: 3,
       state: 'running',
     });
     const runId = newId();

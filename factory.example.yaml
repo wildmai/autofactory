@@ -56,9 +56,7 @@ jev:
   fallback_to_supervisor: true
 
 policies:
-  max_cycles_per_task: 3
   max_parallel_tasks: 3
-  escalate_on_repeated_failure: true
   preview_deploy: true
   merge_on_approve: false
   allowed_paths_default: ["src/**", "tests/**", "docs/**"]
@@ -67,9 +65,10 @@ policies:
   reminders: { after_hours: 24, max: 2, proceed_without_answer: true }
   propose_follow_ups: false            # reported follow-ups become one issue labelled factory:proposed
 
-budgets:
-  daily_usd: 60
-  per_work_item_usd: 15
+budgets:                               # what ends the work: no cycle, retry or turn counts (docs/decisions/0063)
+  daily_usd: 60                         # all issues in the project, per day; `unlimited` for none (0064)
+  per_work_item_usd: 15                 # all agents on one issue; `unlimited` for none. Each agent's own spend per
+                                        # task is its role's budget.max_cost_usd ($20 by default)
   task_wall_clock_minutes: 30
 
 checks:                                # commands run in the worktree; empty = skipped

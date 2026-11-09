@@ -20,7 +20,7 @@ import { AskFactory } from '../components/AskFactory';
 import { useProject } from '../components/Layout';
 import { NewIssue } from '../components/NewIssue';
 import { act } from '../components/Toast';
-import { KindPill, describeEvent } from '../components/ui';
+import { KindPill, describeEvent, limitText } from '../components/ui';
 
 const STAGES = [
   { name: 'Triage', hint: 'Jev classifies, code routes', cls: 'ph-triage' },
@@ -241,7 +241,7 @@ export function Monitor() {
         <div className="tile">
           <span className="label">Spend today</span>
           <span className="value">{money(m?.spendToday)}</span>
-          <span className="hint">of {money(m?.dailyCap)} daily cap</span>
+          <span className="hint">of {limitText(m?.dailyCap)} daily cap</span>
           <div className="bar thin">
             <div style={{ width: `${spendPct}%` }} />
           </div>

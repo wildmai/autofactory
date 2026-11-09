@@ -20,7 +20,7 @@ export function role(overrides: Partial<ResolvedRole> = {}): ResolvedRole {
     tools: { allow: ['Read', 'Edit', 'Bash(npm test:*)'], deny: ['Bash(git push:*)', 'WebFetch'] },
     skills: [],
     mcpServers: [],
-    budget: { max_minutes: 30, max_cycles: 3, max_cost_usd: 5, max_turns: 80 },
+    budget: { max_minutes: 30, max_cost_usd: 5 },
     outputSchema: 'work_report',
     ...overrides,
   };
@@ -69,7 +69,6 @@ export function request(cwd: string, overrides: Partial<RunRequest> = {}): RunRe
     prompt: '# Task\nDo the thing.',
     outputSchema: getSchema('work_report'),
     timeoutMs: 30_000,
-    maxTurns: 10,
     env: {},
     ...overrides,
   };

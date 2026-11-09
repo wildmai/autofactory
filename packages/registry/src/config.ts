@@ -3,6 +3,16 @@ import { isFactorySecretName } from '@factory/harness';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
+/**
+ * Docs/decisions/0064: a cost limit in USD, or null for unlimited. Accepts a number, `unlimited` or null; parsed, it
+ * is a number or null.
+ */
+export const costLimit = (fallback: number | null) =>
+  z
+    .union([z.number().min(0), z.literal('unlimited'), z.null()])
+    .default(fallback)
+    .transform((v): number | null => (v === 'unlimited' ? null : v));
+
 const nullableString = z.string().nullable().default(null);
 const workStates = [
   'received',
@@ -135,13 +145,9 @@ export const FactoryConfigSchema = z.object({
     .prefault({}),
   policies: z
     .object({
-      max_cycles_per_task: z.number().int().min(1).default(3),
+      // Docs/decisions/0063: no counts end the work (max_cycles_per_task, escalate_on_repeated_failure,
+      // auto_recoveries and max_reopens are gone; older files that set them still load). The budgets do.
       max_parallel_tasks: z.number().int().min(1).default(3),
-      escalate_on_repeated_failure: z.boolean().default(true),
-      /** Escalations the supervisor may resolve per work item before a person is asked (docs/decisions/0022). */
-      auto_recoveries: z.number().int().min(0).default(3),
-      /** F1 decisions per work item: findings that reopen another task's work (docs/decisions/0028). */
-      max_reopens: z.number().int().min(0).default(3),
       /** The work item's Check phase runs the checker on the merged work (docs/decisions/0029). */
       checker: z.boolean().default(true),
       preview_deploy: z.boolean().default(true),
@@ -193,8 +199,9 @@ export const FactoryConfigSchema = z.object({
     .prefault({}),
   budgets: z
     .object({
-      daily_usd: z.number().min(0).default(60),
-      per_work_item_usd: z.number().min(0).default(15),
+      // Docs/decisions/0064: the totals, for every agent together; `unlimited` (or null) switches one off.
+      daily_usd: costLimit(60),
+      per_work_item_usd: costLimit(15),
       task_wall_clock_minutes: z.number().min(1).default(30),
       /** Section 11.1 "work item budget in minutes"; not in the section 16 example (docs/decisions/0004). */
       per_work_item_minutes: z.number().min(1).default(480),

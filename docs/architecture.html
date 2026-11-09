@@ -334,22 +334,22 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
         <tbody>
           <tr><td>R1</td><td>Work item <code>spent_usd</code> ≥ <code>budget_usd</code>, or the daily cap is reached</td><td><span class="pill p-escalate">escalate</span><span class="pill p-person">waits for a person</span></td></tr>
           <tr class="amend"><td>R2L</td><td>The agent hit its subscription usage limit; nothing crashed <span class="src">0019</span></td><td><span class="pill p-wait">ready again after reset</span></td></tr>
-          <tr><td>R2</td><td>Run timed out or crashed</td><td><span class="pill p-retry">retry once per cycle</span> then <span class="pill p-escalate">escalate</span></td></tr>
-          <tr><td>R3</td><td>Output still invalid after one in-session repair prompt</td><td><span class="pill p-retry">retry once</span> then <span class="pill p-escalate">escalate</span></td></tr>
-          <tr class="amend"><td>F1</td><td>A blocker or major finding in a file that another accepted task owns (code routes it by allowed paths), and reopens are left <span class="src">0028</span></td><td><span class="pill p-rework">reopen the owner</span> then <span class="pill p-wait">recheck</span></td></tr>
-          <tr class="amend"><td>F2</td><td>A task with no allowed paths (the reviewer) found problems nothing could place, and reopens are left <span class="src">0029</span></td><td><span class="pill p-replan">replan</span> with its findings</td></tr>
+          <tr class="amend"><td>R2</td><td>Run timed out or crashed <span class="src">0063</span></td><td><span class="pill p-retry">retry</span></td></tr>
+          <tr class="amend"><td>R3</td><td>Output still invalid after one in-session repair prompt <span class="src">0063</span></td><td><span class="pill p-retry">retry</span></td></tr>
+          <tr class="amend"><td>F1</td><td>A blocker or major finding in a file that another accepted task owns (code routes it by allowed paths) <span class="src">0028</span></td><td><span class="pill p-rework">reopen the owner</span> then <span class="pill p-wait">recheck</span></td></tr>
+          <tr class="amend"><td>F2</td><td>A task with no allowed paths (the reviewer) found problems nothing could place <span class="src">0029</span></td><td><span class="pill p-replan">replan</span> with its findings</td></tr>
           <tr><td>R4</td><td>Report status <code>blocked</code> with open questions</td><td><span class="pill p-escalate">escalate</span></td></tr>
           <tr><td>R5</td><td>All checks ok, every acceptance answer ≥ auto threshold, status <code>done</code>, no blocker or major finding</td><td><span class="pill p-accept">accept</span></td></tr>
-          <tr><td>R6</td><td><code>same_failure_streak</code> ≥ 2</td><td><span class="pill p-escalate">escalate</span></td></tr>
           <tr class="amend"><td>R8</td><td>Nothing failed (checks pass, status <code>done</code>, review not blocking) but an acceptance answer is short of auto; <code>act.failure_class</code> is not asked <span class="src">0013</span></td><td><span class="pill p-super">supervisor decide</span></td></tr>
           <tr><td>R7</td><td><code>act.failure_class</code> top probability below the supervisor threshold</td><td><span class="pill p-escalate">escalate</span></td></tr>
           <tr><td>R8</td><td>Top class, or any acceptance answer, between the supervisor and auto thresholds</td><td><span class="pill p-super">supervisor decide</span> never accepts a failed check</td></tr>
-          <tr><td>R9</td><td><code>implementation_bug</code> ≥ auto and <code>cycle</code> &lt; <code>max_cycles</code></td><td><span class="pill p-rework">rework</span></td></tr>
+          <tr class="amend"><td>R9</td><td><code>implementation_bug</code> ≥ auto, in any cycle <span class="src">0063</span></td><td><span class="pill p-rework">rework</span></td></tr>
           <tr><td>R10</td><td><code>wrong_plan</code> ≥ auto</td><td><span class="pill p-replan">replan</span></td></tr>
           <tr><td>R11</td><td><code>missing_info</code> ≥ auto</td><td><span class="pill p-escalate">escalate</span> and ask on the issue</td></tr>
-          <tr><td>R12</td><td><code>flaky_environment</code> ≥ auto</td><td><span class="pill p-retry">retry once per cycle</span></td></tr>
-          <tr><td>R13</td><td>Anything else, including <code>cycle</code> = <code>max_cycles</code></td><td><span class="pill p-escalate">escalate</span></td></tr>
-          <tr class="amend"><td>R14</td><td>Any escalation that does not wait for a person (everything except R1 and an R8 question for the author); at most <code>policies.auto_recoveries</code> (3) per item <span class="src">0022</span></td><td><span class="pill p-super">supervisor recover</span> → accept, rework, retry or replan</td></tr>
+          <tr class="amend"><td>R12</td><td><code>flaky_environment</code> ≥ auto <span class="src">0063</span></td><td><span class="pill p-retry">retry</span></td></tr>
+          <tr><td>R13</td><td>Anything else (an out-of-scope class)</td><td><span class="pill p-escalate">escalate</span></td></tr>
+          <tr class="amend"><td>R14</td><td>Any escalation that does not wait for a person (everything except R1, R15 and an R8 question for the author), every time <span class="src">0022, 0063</span></td><td><span class="pill p-super">supervisor recover</span> → accept, rework, retry or replan</td></tr>
+          <tr class="amend"><td>R15</td><td>The task's last round (a retry, rework, recheck or replan) spent nothing, so the budget could not stop another <span class="src">0063</span></td><td><span class="pill p-escalate">escalate</span> to a person</td></tr>
         </tbody>
       </table>
     </div>
@@ -397,7 +397,7 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
       <li><strong>Untrusted text is fenced</strong><span>Issue text sits behind a nonce fence in every prompt and under <code>state.untrusted</code> in every Jev state.</span></li>
       <li><strong>Restart-safe</strong><span>On boot, runs still marked running with no process fail as <code>orchestrator_restart</code>, which R2 retries; worktrees and session ids survive.</span></li>
       <li><strong>Problems go to their owner</strong><span>A finding in another task's file reopens the task that owns it (by allowed paths, or by bisect for a failed check). The reporter never edits it.</span></li>
-      <li><strong>Every loop is bounded</strong><span><code>max_cycles</code> per task, <code>auto_recoveries</code> (3) per item, and one <code>max_reopens</code> budget (3) shared by F1, F2, C2 and C3.</span></li>
+      <li><strong>Cost ends every loop</strong><span>No cycle, retry, reopen or turn counts (0063): the work item's budget and the daily cap end a loop (R1), and a round that spent nothing stops (R15), since cost could not.</span></li>
       <li><strong>Judgments degrade, not stop</strong><span>If Jev fails after retries, a read-only supervisor answers the same questions with high, medium or low (0.85 / 0.65 / 0.40), stored as <code>llm_fallback</code>.</span></li>
     </ol>
   </section>

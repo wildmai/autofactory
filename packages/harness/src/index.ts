@@ -6,6 +6,7 @@ export {
   checkCommandRules,
   parseClaudeLine,
   runtimeRules,
+  withTempDir,
 } from './claude';
 export {
   CliAdapter,

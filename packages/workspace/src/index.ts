@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { execa } from 'execa';
 
 export type GitResult = { stdout: string; stderr: string; exitCode: number };
@@ -230,7 +230,8 @@ export class WorkspaceManager {
     await this.serial(externalKey, () => this.adoptRemote(externalKey));
     const branch = taskBranch(externalKey, taskKey);
     const path = this.worktreePath(externalKey, taskKey);
-    if (existsSync(path) && !opts.fresh) return { path, branch };
+    // A folder without its `.git` file is what a removal interrupted by a locked file leaves: start it again.
+    if (existsSync(join(path, '.git')) && !opts.fresh) return { path, branch };
     if (existsSync(path)) await this.removeWorktree(path);
     await this.g(this.repoDir, ['worktree', 'prune']);
     mkdirSync(join(path, '..'), { recursive: true });
@@ -240,7 +241,7 @@ export class WorkspaceManager {
 
   async removeWorktree(path: string): Promise<void> {
     await this.g(this.repoDir, ['worktree', 'remove', '--force', path], true);
-    rmSync(path, { recursive: true, force: true });
+    removeDir(path);
     await this.g(this.repoDir, ['worktree', 'prune'], true);
   }
 
@@ -515,14 +516,70 @@ export class WorkspaceManager {
       join(this.root, 'merge', slugKey(externalKey)),
       join(this.root, 'checker', slugKey(externalKey)),
       join(this.root, 'probe', slugKey(externalKey)),
+      join(this.root, 'investigate', slugKey(externalKey)),
     ]) {
       if (existsSync(dir)) {
-        await this.g(this.repoDir, ['worktree', 'remove', '--force', dir], true);
-        rmSync(dir, { recursive: true, force: true });
+        // A worktree is registered at its own path; the item folders hold one per task or investigation.
+        for (const wt of await this.worktreesUnder(dir))
+          await this.g(this.repoDir, ['worktree', 'remove', '--force', wt], true);
+        removeDir(dir);
         removed = true;
       }
     }
     await this.g(this.repoDir, ['worktree', 'prune'], true);
     return removed;
   }
+
+  /**
+   * Docs/decisions/0069: a finished item leaves nothing behind. Its worktrees go, then its local branches (the
+   * integration branch and its task branches), and the clone follows the default branch again, which now holds the
+   * merged work. The remote branches stay: the PR and its history point at them. Returns the branches deleted.
+   */
+  async tidyWorkItem(externalKey: string): Promise<{ worktrees: boolean; branches: string[] }> {
+    const worktrees = await this.removeWorkItem(externalKey);
+    const branches: string[] = [];
+    if (existsSync(join(this.repoDir, '.git'))) {
+      const integration = integrationBranch(externalKey);
+      const listed = await this.g(
+        this.repoDir,
+        [
+          'for-each-ref',
+          '--format=%(refname:short)',
+          `refs/heads/${integration}`,
+          `refs/heads/factory/tasks/${slugKey(externalKey)}/`,
+        ],
+        true,
+      );
+      for (const b of listed.stdout
+        .split('\n')
+        .map((x) => x.trim())
+        .filter(Boolean)) {
+        const r = await this.g(this.repoDir, ['branch', '--quiet', '-D', b], true);
+        if (r.exitCode === 0) branches.push(b);
+      }
+      // The clone follows the default branch again: the merged work is there for the next item's planning.
+      if (worktrees || branches.length) await this.ensureRepo().catch(() => undefined);
+    }
+    return { worktrees, branches };
+  }
+
+  /** Registered worktrees at or below `dir`. */
+  private async worktreesUnder(dir: string): Promise<string[]> {
+    const list = await this.g(this.repoDir, ['worktree', 'list', '--porcelain'], true);
+    const norm = (p: string) => resolve(p).replace(/\\/g, '/').toLowerCase();
+    const root = norm(dir);
+    return list.stdout
+      .split('\n')
+      .filter((l) => l.startsWith('worktree '))
+      .map((l) => l.slice('worktree '.length).trim())
+      .filter((p) => norm(p) === root || norm(p).startsWith(`${root}/`));
+  }
+}
+
+/**
+ * Removes a directory tree. On Windows a file an exited process held a moment ago can still be locked (EBUSY, EPERM):
+ * rmSync retries those before it gives up.
+ */
+export function removeDir(path: string): void {
+  rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

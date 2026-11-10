@@ -11,6 +11,7 @@ import {
   runPaths,
   runtimeRules,
   throttleEvents,
+  withTempDir,
 } from '../src/index';
 import type { HarnessEvent } from '../src/types';
 import { gitRepo, request, role, scenario, tmp, validReport } from './helpers';
@@ -496,6 +497,18 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     const r = await a.run(req, () => {}, new AbortController().signal);
     expect(r.status).toBe('succeeded');
     expect(existsSync(runPaths(home, req.runId).mcpPath)).toBe(false);
+    // Docs/decisions/0069: the run's temporary files go with it; its prompt stays for the record.
+    expect(existsSync(runPaths(home, req.runId).scratchDir)).toBe(false);
+    expect(existsSync(runPaths(home, req.runId).promptPath)).toBe(true);
+  });
+
+  it('points TMPDIR, TEMP and TMP at the scratch folder, whatever case the operator used (0069)', () => {
+    expect(withTempDir({ PATH: '/bin', Temp: 'C:\\T', tmp: 'x', TMPDIR: '/tmp' }, '/s')).toEqual({
+      PATH: '/bin',
+      TMPDIR: '/s',
+      TEMP: '/s',
+      TMP: '/s',
+    });
   });
 });
 

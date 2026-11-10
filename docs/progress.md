@@ -837,3 +837,14 @@ the Timing tab shows every PDCA phase and attempt, and the change-size limit is 
 
 - Criteria about the change-size limit are dropped from briefings, Jev judgments and Act; new plans with one are
   rejected; any briefing that still mentions the limit says it no longer applies.
+
+## Clean up after work (0069)
+
+- A run's scratch folder is removed when it ends; Claude Code gets `TEMP`/`TMP` (Windows) as well as `TMPDIR` there.
+- An accepted task's worktree is removed right after its merge; a reopened task gets it back from the integration head.
+- A settled item gets a `tidy` job: a done item has its PR made sure of (a dead write is revived, a missing one
+  published), then its worktrees (incl. investigations) and local branches go and the clone follows the default
+  branch. Rejected, cancelled and failed items keep theirs for 7 days. The nightly cleanup tidies done items of any age.
+- Tests: workspace (tidy, recreate after removal), harness (scratch removed, temp env), maintenance (cleanup rule),
+  e2e/fake/tidy.test.ts (merged item, accepted tasks, a dead PR write revived on approval).
+

@@ -330,5 +330,20 @@ export function cleanupRunSecrets(paths: RunPaths): void {
   rmSync(join(paths.codexHome, 'config.toml'), { force: true });
   rmSync(join(paths.codexHome, 'auth.json'), { force: true });
   rmSync(join(paths.codexHome, 'auth.json.sha256'), { force: true });
-  rmSync(paths.claudeConfigDir, { recursive: true, force: true });
+  rmSync(paths.claudeConfigDir, { recursive: true, force: true, ...RETRY });
+}
+
+/** Windows: a file the CLI or a test process held a moment ago may still be locked (EBUSY, EPERM). */
+const RETRY = { maxRetries: 5, retryDelay: 200 };
+
+/**
+ * Docs/decisions/0069: the run's scratch folder (its TMPDIR, TEMP and TMP) goes when the run ends. The prompt, the
+ * schema, the settings and the transcript stay with the run for its record.
+ */
+export function cleanupRunScratch(paths: RunPaths): void {
+  try {
+    rmSync(paths.scratchDir, { recursive: true, force: true, ...RETRY });
+  } catch {
+    // A file still locked is left for the item's tidy job (docs/decisions/0069).
+  }
 }

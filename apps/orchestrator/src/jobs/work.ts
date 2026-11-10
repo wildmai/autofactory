@@ -853,7 +853,19 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     },
   });
   await ctx.engine.task(task.id, { type: 'act', action: outcome.action, reason });
-  if (outcome.action === 'accept') await markFixed(ctx.db, task.id);
+  if (outcome.action === 'accept') {
+    await markFixed(ctx.db, task.id);
+    // Docs/decisions/0069: the work is merged into the integration branch, so the task's checkout and the temporary
+    // files in it go now. A task reopened later gets it back at the same path, from the integration head.
+    if (task.worktreePath) {
+      const ws = await ctx.workspace(project);
+      await ws
+        .removeWorktree(task.worktreePath)
+        .catch((err) =>
+          ctx.logger.warn({ err: String(err), path: task.worktreePath }, 'task worktree not removed'),
+        );
+    }
+  }
   ctx.notify();
 }
 

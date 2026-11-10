@@ -60,6 +60,7 @@ import {
 import { LANED, Lanes } from './jobs/lanes';
 import { integrateJob, killJob, tickJob } from './jobs/pipeline';
 import { type JobQueue, PgBossQueue } from './jobs/queue';
+import { type TidyData, tidyJob } from './jobs/tidy';
 import { actJob, checksJob, harnessJob } from './jobs/work';
 import { LogBuffer, type Logger, createLogger } from './logger';
 import { type MaintenanceData, jevHealth, maintenanceJob } from './maintenance';
@@ -402,6 +403,12 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       'pr-refresh',
       { concurrency: 2 },
       laned('integrate', (d: PrRefreshData) => prRefreshJob(ctx, d), 'pr-refresh'),
+    );
+    // Docs/decisions/0069: a settled item's worktrees, branches and temporary files, in the item's integrate lane.
+    await queue.work(
+      'tidy',
+      { concurrency: 1 },
+      laned('integrate', (d: TidyData) => tidyJob(ctx, d), 'tidy'),
     );
     await queue.work(
       'kill',

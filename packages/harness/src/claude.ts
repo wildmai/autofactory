@@ -331,12 +331,14 @@ export class ClaudeCodeAdapter extends CliAdapter {
 
   protected childEnv(req: RunRequest, paths: RunPaths): Record<string, string> {
     // In a container the operator's ~/.claude is not there; the run's copy is (materializeClaude).
-    return {
-      ...this.baseEnv(),
-      ...req.env,
-      ...(req.container ? { CLAUDE_CONFIG_DIR: paths.claudeConfigDir } : {}),
-      TMPDIR: paths.scratchDir,
-    };
+    return withTempDir(
+      {
+        ...this.baseEnv(),
+        ...req.env,
+        ...(req.container ? { CLAUDE_CONFIG_DIR: paths.claudeConfigDir } : {}),
+      },
+      paths.scratchDir,
+    );
   }
 
   protected parseLine(line: string): LineInfo {
@@ -349,3 +351,15 @@ export class ClaudeCodeAdapter extends CliAdapter {
 }
 
 export const round4 = (n: number): number => Math.round(n * 10_000) / 10_000;
+
+/**
+ * Docs/decisions/0069: every temporary file of the run lands in its scratch folder, which goes when the run ends.
+ * Unix tools read TMPDIR, Windows tools TEMP and TMP; Windows names are case-insensitive, so a `Temp` from the
+ * operator's environment is replaced, not kept beside it.
+ */
+export function withTempDir(env: Record<string, string>, dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env))
+    if (!['TMPDIR', 'TEMP', 'TMP'].includes(k.toUpperCase())) out[k] = v;
+  return { ...out, TMPDIR: dir, TEMP: dir, TMP: dir };
+}

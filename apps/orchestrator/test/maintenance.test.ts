@@ -223,11 +223,15 @@ describe('harness health', () => {
 });
 
 describe('cleanup', () => {
-  it('removes worktrees of items settled more than 7 days ago and keeps recent ones', async () => {
-    const old = await item('done', { updatedAt: new Date(Date.now() - 8 * 86_400_000) });
-    const recent = await item('done');
-    const [o] = await app.ctx.db.select().from(workItems).where(eq(workItems.id, old));
-    const [r] = await app.ctx.db.select().from(workItems).where(eq(workItems.id, recent));
+  it('tidies done items at once, and other settled items after 7 days (0069)', async () => {
+    const old = await item('rejected', { updatedAt: new Date(Date.now() - 8 * 86_400_000) });
+    const recent = await item('cancelled');
+    const done = await item('done');
+    const keys = new Map<string, string>();
+    for (const id of [old, recent, done]) {
+      const [w] = await app.ctx.db.select().from(workItems).where(eq(workItems.id, id));
+      keys.set(id, w!.externalKey);
+    }
     const ws = await app.ctx.workspace(await project());
     await ws.ensureRepo();
     const slug = (k: string) =>
@@ -235,15 +239,16 @@ describe('cleanup', () => {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '');
-    const oldDir = join(ws.root, 'worktrees', slug(o!.externalKey));
-    const recentDir = join(ws.root, 'worktrees', slug(r!.externalKey));
-    for (const d of [oldDir, recentDir]) {
-      mkdirSync(join(d, 'be'), { recursive: true });
-      writeFileSync(join(d, 'be', 'f.txt'), 'x');
+    const dir = (id: string) => join(ws.root, 'worktrees', slug(keys.get(id)!));
+    for (const id of [old, recent, done]) {
+      mkdirSync(join(dir(id), 'be'), { recursive: true });
+      writeFileSync(join(dir(id), 'be', 'f.txt'), 'x');
     }
-    expect(await cleanup(app.ctx, await project())).toBe(1);
-    expect(existsSync(oldDir)).toBe(false);
-    expect(existsSync(recentDir)).toBe(true);
+    expect(await cleanup(app.ctx, await project())).toBe(2);
+    expect(existsSync(dir(old))).toBe(false);
+    expect(existsSync(dir(done))).toBe(false);
+    // A cancelled item may be reopened within the week.
+    expect(existsSync(dir(recent))).toBe(true);
   });
 });
 

@@ -196,23 +196,26 @@ export function jevModelKey(ctx: AppContext, config: FactoryConfig): string {
 
 // Workspace cleanup ------------------------------------------------------------------------------------------
 
-/** Worktrees of items settled more than 7 days ago, and role test-run clones older than 7 days. */
+/**
+ * Worktrees and local branches of done items (docs/decisions/0069: their tidy job does it when they finish; this
+ * catches items done before it, or a tidy that failed), worktrees of items rejected, cancelled or failed more than 7
+ * days ago (one may be reopened), and role test-run clones older than 7 days.
+ */
 export async function cleanup(ctx: AppContext, project: ProjectRow, now = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - KEEP_SETTLED_MS);
   const settled = await ctx.db
-    .select({ key: workItems.externalKey })
+    .select({ key: workItems.externalKey, state: workItems.state, updatedAt: workItems.updatedAt })
     .from(workItems)
-    .where(
-      and(
-        eq(workItems.projectId, project.id),
-        inArray(workItems.state, [...TERMINAL_WORK_STATES]),
-        lt(workItems.updatedAt, cutoff),
-      ),
-    );
+    .where(and(eq(workItems.projectId, project.id), inArray(workItems.state, [...TERMINAL_WORK_STATES])));
   let removed = 0;
   if (settled.length) {
     const ws = await ctx.workspace(project);
-    for (const s of settled) if (await ws.removeWorkItem(s.key)) removed++;
+    for (const s of settled) {
+      if (s.state === 'done') {
+        const t = await ws.tidyWorkItem(s.key);
+        if (t.worktrees || t.branches.length) removed++;
+      } else if (s.updatedAt < cutoff && (await ws.removeWorkItem(s.key))) removed++;
+    }
   }
   // Role test and retro clones: the project's (docs/decisions/0057), and any left in the home from before.
   for (const testRuns of [projectPath(ctx, project, 'test-runs'), join(ctx.env.FACTORY_HOME, 'test-runs')])

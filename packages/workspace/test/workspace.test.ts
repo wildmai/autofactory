@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -226,6 +226,47 @@ describe('WorkspaceManager', () => {
     const remote = execFileSync('git', ['ls-remote', '--heads', 'origin'], { cwd: ws.repoDir }).toString();
     expect(remote).toContain('refs/heads/factory/gh-4');
     expect(remote).not.toContain('factory/tasks/');
+  });
+
+  it('a removed task worktree comes back at the integration head, with the accepted work (0069)', async () => {
+    const ws = manager();
+    const a = await ws.ensureTaskWorktree('GH #5', 'be');
+    writeFileSync(join(a.path, 'x.ts'), 'x');
+    await ws.commitAll(a.path, 'x');
+    await ws.mergeTask('GH #5', 'be', 'm');
+    await ws.removeWorktree(a.path);
+    expect(existsSync(a.path)).toBe(false);
+    const again = await ws.ensureTaskWorktree('GH #5', 'be');
+    expect(again.path).toBe(a.path);
+    expect(readFileSync(join(again.path, 'x.ts'), 'utf8')).toBe('x');
+  });
+
+  it("tidies a finished item: its worktrees and local branches go, other items' stay (0069)", async () => {
+    const ws = manager();
+    const a = await ws.ensureTaskWorktree('GH #6', 'be');
+    writeFileSync(join(a.path, 'x.ts'), 'x');
+    await ws.commitAll(a.path, 'x');
+    await ws.mergeTask('GH #6', 'be', 'm');
+    await ws.checkerWorktree('GH #6');
+    const look = await ws.investigationWorktree('GH #6', 'q1', 'factory/gh-6');
+    await ws.pushIntegration('GH #6');
+    const other = await ws.ensureTaskWorktree('GH #7', 'be');
+
+    const r = await ws.tidyWorkItem('GH #6');
+    expect(r.worktrees).toBe(true);
+    expect(r.branches.sort()).toEqual(['factory/gh-6', 'factory/tasks/gh-6/be']);
+    expect(existsSync(a.path)).toBe(false);
+    expect(existsSync(look)).toBe(false);
+    expect(existsSync(join(ws.root, 'worktrees', 'gh-6'))).toBe(false);
+    const listed = execFileSync('git', ['worktree', 'list'], { cwd: ws.repoDir }).toString();
+    expect(listed).not.toContain('gh-6');
+    expect(listed).toContain(other.path.replace(/\\/g, '/'));
+    expect(await ws.branchExists('factory/gh-7')).toBe(true);
+    // The pushed branch stays on the remote: the PR points at it.
+    const remote = execFileSync('git', ['ls-remote', '--heads', 'origin'], { cwd: ws.repoDir }).toString();
+    expect(remote).toContain('refs/heads/factory/gh-6');
+    // Nothing left to tidy the second time.
+    expect(await ws.tidyWorkItem('GH #6')).toEqual({ worktrees: false, branches: [] });
   });
 });
 

@@ -7,6 +7,7 @@ import {
   type OperatorConfig,
   type RunPaths,
   type SecretResolver,
+  cleanupRunScratch,
   cleanupRunSecrets,
   runPaths,
   writeBackLogins,
@@ -295,6 +296,7 @@ export abstract class CliAdapter implements HarnessAdapter {
     } finally {
       if (req.container) writeBackLogins(paths, this.opts.operator);
       cleanupRunSecrets(paths);
+      cleanupRunScratch(paths);
     }
   }
 

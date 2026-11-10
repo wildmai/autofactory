@@ -173,6 +173,9 @@ export class FactorySink implements EffectSink {
     // Settled without an explicit close (stop, reject): the remaining sub-issues close as not planned.
     if (TERMINAL_ITEM.includes(item.state) && !a.effects.some((e) => e.type === 'subissues.close'))
       await this.sync.closeAll(tx, item);
+    // Docs/decisions/0069: settled, it cleans up after itself (a done item: its PR, worktrees and branches too).
+    if (TERMINAL_ITEM.includes(item.state) && !TERMINAL_ITEM.includes(a.from))
+      await this.send(tx, 'tidy', { workItemId: item.id }, `tidy:${item.id}:${stamp}`);
     // A scheduled job's issue closes when its run settles (7.4).
     if (TERMINAL_ITEM.includes(item.state) && item.kind === 'scheduled')
       await enqueueOutbox(tx.db, {

@@ -24,6 +24,7 @@ export const QUEUES = [
   'channel',
   'interact',
   'pr-refresh',
+  'tidy',
 ] as const;
 export type QueueName = (typeof QUEUES)[number];
 

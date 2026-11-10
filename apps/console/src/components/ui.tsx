@@ -93,6 +93,16 @@ export function describeEvent(e: FactoryEvent): string {
       return `Jev model ${s(d.model)} ${d.ok ? 'served' : 'not served; using fallback'}`;
     case 'cleanup.finished':
       return `cleanup removed ${s(d.removed)} workspaces`;
+    case 'workspace.tidied': {
+      const n = (d.branches as string[] | undefined)?.length ?? 0;
+      const parts = [
+        d.worktrees ? 'worktrees removed' : null,
+        n ? `${n} local branch${n === 1 ? '' : 'es'} deleted` : null,
+        d.scratch ? `${s(d.scratch)} temp folder${d.scratch === 1 ? '' : 's'} removed` : null,
+        d.pr === 'published' || d.pr === 'revived' ? 'pull request sent again' : null,
+      ].filter(Boolean);
+      return `workspace tidied${parts.length ? `: ${parts.join(', ')}` : ''}`;
+    }
     case 'calibration.filled':
       return `calibration filled ${s(d.filled)} outcomes`;
     case 'retro.finished':

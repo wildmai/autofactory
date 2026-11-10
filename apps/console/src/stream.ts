@@ -28,6 +28,7 @@ export const STREAM_TYPES = [
   'ownership.reverted',
   'jev.health',
   'cleanup.finished',
+  'workspace.tidied',
   'calibration.filled',
   'retro.finished',
   'notification.sent',

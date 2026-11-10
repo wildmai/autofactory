@@ -2,6 +2,7 @@
 import { type Plan, pathGlobs } from '@factory/contracts';
 import type { Playbook } from '@factory/registry';
 import picomatch from 'picomatch';
+import { isRetiredCriterion } from './retired';
 
 export type PlanTask = Plan['tasks'][number];
 
@@ -134,6 +135,12 @@ export function validatePlan(plan: Plan, ctx: PlanValidationContext): string[] {
     if (t.harness && !ctx.installedHarnesses.has(t.harness))
       errors.push(`Task "${t.key}" asks for harness ${t.harness}, which is not installed.`);
     if (t.acceptance.length === 0) errors.push(`Task "${t.key}" has no acceptance criteria.`);
+    // Docs/decisions/0068: the change-size limit is gone; a plan built around it is out of date.
+    for (const c of t.acceptance)
+      if (isRetiredCriterion(c))
+        errors.push(
+          `Task "${t.key}" criterion ${c.id} is about the size of the change (diff_size, a changed-lines limit). The factory has no such limit any more: drop the criterion, and any split or goal that only served it.`,
+        );
     if (role?.writes && t.allowed_paths.length === 0)
       errors.push(`Task "${t.key}" uses writing role "${t.role}" but has no allowed_paths.`);
     if (t.estimate_minutes <= 0) errors.push(`Task "${t.key}" needs a positive estimate_minutes.`);

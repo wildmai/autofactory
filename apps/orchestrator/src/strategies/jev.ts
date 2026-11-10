@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Review, WorkReport } from '@factory/contracts';
 import { and, asc, desc, eq, gte, judgments, runs, sql, workItems } from '@factory/db';
-import type { TaskRow, WorkItemRow } from '@factory/engine';
+import { type TaskRow, type WorkItemRow, isRetiredCriterion } from '@factory/engine';
 import {
   type Answers,
   type ChoiceAnswer,
@@ -181,7 +181,10 @@ export function createJevJudgments(
     const report = i.report as WorkReport | null;
     const testTail = i.checks.find((c) => c.name === 'test')?.tail ?? '';
     const out: Array<{ id: string; p: number; judgmentId: string | null }> = [];
-    for (const c of i.task.acceptance as Array<{ id: string; text: string }>) {
+    // Docs/decisions/0068: a criterion about the retired change-size limit is not judged.
+    for (const c of (i.task.acceptance as Array<{ id: string; text: string }>).filter(
+      (x) => !isRetiredCriterion(x),
+    )) {
       const claim =
         report?.acceptance?.find((x) => x.id === c.id) ?? reviewClaim(i.report as Review | null, c.id);
       const r = await svc.ask({
@@ -255,7 +258,11 @@ export function createJevJudgments(
       else if (state?.criterion)
         byId.set(state.criterion.id, { id: state.criterion.id, p: noulOf(answers.met), judgmentId: j.id });
     }
-    return [...byId.values()];
+    // Docs/decisions/0068: answers stored for a criterion about the retired limit no longer count.
+    const retired = new Set(
+      (task.acceptance as Array<{ id: string; text: string }>).filter(isRetiredCriterion).map((c) => c.id),
+    );
+    return [...byId.values()].filter((a) => !retired.has(a.id));
   }
 
   async function failureClass(i: AcceptanceInput & { task: TaskRow; lastDecision: string | null }) {

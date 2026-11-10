@@ -832,3 +832,8 @@ Decision 0065: the diff size limit is edited in Settings → Policies and budget
 Decisions 0066 and 0067: small issues get small plans, agents hand on their evidence and the factory's checks, the
 supervisor coordinates and has agents run its commands, wrap-up turns and the NP/ENV rules end no-progress loops,
 the Timing tab shows every PDCA phase and attempt, and the change-size limit is gone.
+
+## Retired rules in old text (0068)
+
+- Criteria about the change-size limit are dropped from briefings, Jev judgments and Act; new plans with one are
+  rejected; any briefing that still mentions the limit says it no longer applies.

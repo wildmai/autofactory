@@ -38,6 +38,7 @@ import {
   compileWorkerPrompt,
   decideAct,
   decideHumanApproval,
+  isRetiredCriterion,
   reproduceTaskKeys,
   waitsForPerson,
 } from '@factory/engine';
@@ -981,16 +982,18 @@ export function criteriaFacts(
 ): string {
   const report = output as Partial<WorkReport> | null;
   const claims = new Map((report?.acceptance ?? []).map((a) => [a.id, a]));
-  const lines = (task.acceptance as Array<{ id: string; text: string }>).map((c) => {
-    const p = acceptance.find((a) => a.id === c.id)?.p;
-    const claim = claims.get(c.id);
-    const said = claim
-      ? `agent: ${claim.met ? 'met' : 'not met'} — ${String(claim.evidence ?? '')
-          .replace(/\s+/g, ' ')
-          .slice(0, 400)}`
-      : 'agent: no claim';
-    return `- ${c.id}: ${c.text} | Jev ${p === undefined ? 'not asked' : p.toFixed(2)} | ${said}`;
-  });
+  const lines = (task.acceptance as Array<{ id: string; text: string }>)
+    .filter((c) => !isRetiredCriterion(c))
+    .map((c) => {
+      const p = acceptance.find((a) => a.id === c.id)?.p;
+      const claim = claims.get(c.id);
+      const said = claim
+        ? `agent: ${claim.met ? 'met' : 'not met'} — ${String(claim.evidence ?? '')
+            .replace(/\s+/g, ' ')
+            .slice(0, 400)}`
+        : 'agent: no claim';
+      return `- ${c.id}: ${c.text} | Jev ${p === undefined ? 'not asked' : p.toFixed(2)} | ${said}`;
+    });
   const consistent = acceptance.find((a) => a.id === 'report_consistent');
   if (consistent)
     lines.push(`- report_consistent (the report matches the change) | Jev ${consistent.p.toFixed(2)}`);

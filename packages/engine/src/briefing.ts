@@ -1,5 +1,6 @@
 // Section 8.3 prompt assembly and section 11 briefing caps. Prompts are compiled from the ledger, never chat history.
 import { randomBytes } from 'node:crypto';
+import { isRetiredCriterion, withRetiredNotice } from './retired';
 
 export type Criterion = { id: string; text: string; verify?: string };
 
@@ -250,7 +251,8 @@ const list = (items: string[], empty = '(none)') =>
 
 export function compileWorkerPrompt(i: WorkerBriefingInput): string {
   const nonce = i.nonce ?? newNonce();
-  const t = i.task;
+  // Docs/decisions/0068: a criterion about the retired change-size limit is not the agent's to meet.
+  const t = { ...i.task, criteria: i.task.criteria.filter((c) => !isRetiredCriterion(c)) };
   const sections: string[] = [
     `# Task ${t.key}: ${t.title}\n\nWork item ${i.workItemKey} · cycle ${t.cycle}`,
     `## Goal\n\n${t.goal}\n\n## Acceptance criteria\n\n${list(t.criteria.map((c) => `${c.id}: ${c.text}`))}`,
@@ -348,7 +350,7 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
   sections.push(
     '## Output\n\nWhen you are done, finish by returning a report that matches the provided schema. Give evidence for every acceptance criterion by id.',
   );
-  return `${sections.join('\n\n')}\n`;
+  return withRetiredNotice(`${sections.join('\n\n')}\n`);
 }
 
 /**
@@ -376,7 +378,8 @@ export function capBriefing(sections: BriefingSection[], cap = SUPERVISOR_BRIEFI
   }
   let text = chosen.join('\n\n');
   if (text.length > cap) text = `${text.slice(0, cap - 40)}\n\n[briefing truncated at ${cap} characters]`;
-  return text;
+  // Docs/decisions/0068: history about the retired change-size limit does not steer the supervisor either.
+  return withRetiredNotice(text);
 }
 
 /** Docs/decisions/0067: an agent the supervisor asks to run a command or find a fact for it. */
@@ -412,7 +415,7 @@ export function compileInvestigationPrompt(i: InvestigationBriefingInput): strin
   sections.push(
     '## Output\n\nFinish with a report that matches the provided schema: `summary` is the answer, `files_changed` is empty, and `acceptance` may be empty.',
   );
-  return `${sections.join('\n\n')}\n`;
+  return withRetiredNotice(`${sections.join('\n\n')}\n`);
 }
 
 /** Docs/decisions/0029: the checker's prompt, in the work item's Check phase. */
@@ -438,7 +441,8 @@ export type CheckerBriefingInput = {
   nonce?: string;
 };
 
-export function compileCheckerPrompt(i: CheckerBriefingInput): string {
+export function compileCheckerPrompt(input: CheckerBriefingInput): string {
+  const i = { ...input, criteria: input.criteria.filter((c) => !isRetiredCriterion(c)) };
   const nonce = i.nonce ?? newNonce();
   const sections = [
     `# Check ${i.workItemKey}: the merged work`,
@@ -489,5 +493,5 @@ export function compileCheckerPrompt(i: CheckerBriefingInput): string {
   sections.push(
     '## Output\n\nFinish with a report that matches the provided schema: `acceptance` has one entry per criterion id above, and `files_changed` is empty.',
   );
-  return `${sections.join('\n\n')}\n`;
+  return withRetiredNotice(`${sections.join('\n\n')}\n`);
 }

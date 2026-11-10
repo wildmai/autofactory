@@ -268,3 +268,19 @@ describe('small issues (docs/decisions/0066)', () => {
       expect(playbooks.get(kind)!.small).toMatchObject({ sizes: ['XS', 'S'], max_tasks: 2 });
   });
 });
+
+describe('plans built around the retired change-size limit (docs/decisions/0068)', () => {
+  it('are rejected with the reason', () => {
+    const p = plan([
+      task('be', 'backend', {
+        acceptance: [
+          { id: 'AC1', text: 'returns CSV', verify: 'test' },
+          { id: 'AC2', text: 'diff_size passes: under 800 changed lines', verify: 'test' },
+        ],
+      }),
+    ]);
+    const errors = validatePlan(p, ctx());
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/Task "be" criterion AC2 is about the size of the change/);
+  });
+});

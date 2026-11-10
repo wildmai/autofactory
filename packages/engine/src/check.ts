@@ -1,6 +1,7 @@
-// Docs/decisions/0029: the work item's Act after its Check phase (rules C1–C4, first match wins). Docs/decisions/0063:
 // no count ends it (a retried checker, reopens); the budget does, and a round that spent nothing stops (C4).
 import type { WorkReport } from '@factory/contracts';
+import { isRetiredCriterion } from './retired';
+// Docs/decisions/0029: the work item's Act after its Check phase (rules C1–C4, first match wins). Docs/decisions/0063:
 
 export type ItemCheckInput = {
   /** The full command checks on the integration branch passed. */
@@ -58,10 +59,13 @@ export function itemCriteria(
 ): Array<{ id: string; text: string }> {
   return [
     ...planTasks.flatMap((t) =>
-      (t.acceptance as Array<{ id: string; text: string }>).map((c) => ({
-        id: `${t.key}/${c.id}`,
-        text: c.text,
-      })),
+      (t.acceptance as Array<{ id: string; text: string }>)
+        // Docs/decisions/0068: a criterion about the retired change-size limit is not checked.
+        .filter((c) => !isRetiredCriterion(c))
+        .map((c) => ({
+          id: `${t.key}/${c.id}`,
+          text: c.text,
+        })),
     ),
     { ...ISSUE_CRITERION },
   ];

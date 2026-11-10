@@ -826,3 +826,9 @@ Decision 0065: the diff size limit is edited in Settings → Policies and budget
   or a fact found, the factory has that worker agent (default the tester) do it in a throwaway worktree of the task
   branch, the default branch or the integration branch, then asks the supervisor again with the answer. Repeats and
   investigations after a free one are refused; cost ends the loop otherwise.
+
+## autofactory 0.8.0
+
+Decisions 0066 and 0067: small issues get small plans, agents hand on their evidence and the factory's checks, the
+supervisor coordinates and has agents run its commands, wrap-up turns and the NP/ENV rules end no-progress loops,
+the Timing tab shows every PDCA phase and attempt, and the change-size limit is gone.

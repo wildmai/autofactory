@@ -32,6 +32,7 @@ const plan = (tasks: T[]): Plan => ({
   tasks,
   risks: [],
   no_change: null,
+  investigate: null,
   needs_human_approval: false,
 });
 const ctx = (over: Partial<PlanValidationContext> = {}): PlanValidationContext => ({
@@ -193,7 +194,11 @@ describe('reproduceTaskKeys (docs/decisions/0044)', () => {
 
 describe('a plan that changes nothing (docs/decisions/0045)', () => {
   const bug = ctx({ playbook: playbooks.get('bug')! });
-  const none = (reason: string | null, tasks: T[] = []): Plan => ({ ...plan(tasks), no_change: reason });
+  const none = (reason: string | null, tasks: T[] = []): Plan => ({
+    ...plan(tasks),
+    no_change: reason,
+    investigate: null,
+  });
 
   it('is valid with a reason and no tasks, whatever the playbook requires', () => {
     expect(validatePlan(none('site/404.html:39 already has 回到首页'), bug)).toEqual([]);

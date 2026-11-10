@@ -120,7 +120,7 @@ page has a **Timing** tab. Migration 0008 indexes events by work item.
 
 - A small issue is usually two runs (the fix and the checker) instead of five or six. A small change the checker finds
   wrong is reopened as before (0029).
-- A supervisor that needs a fact from a command cannot run it: it asks for it in a rework, or replans.
+- A supervisor that needs a fact from a command cannot run it; since docs/decisions/0067 it asks an agent to.
 - An agent stopped by the progress monitor reports with what it has; a criterion it had not proven is reported not
   met, and Act decides as usual.
 - NP2 and ENV wait for a person, like R1 and R15. Neither is a count: NP needs a round that changed nothing at all.

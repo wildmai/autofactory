@@ -3,11 +3,36 @@
   "title": "Decision",
   "type": "object",
   "additionalProperties": false,
-  "required": ["action", "reason", "rework_instructions", "question_for_human"],
+  "required": ["action", "reason", "rework_instructions", "question_for_human", "investigate"],
   "properties": {
-    "action": { "type": "string", "enum": ["accept", "rework", "replan", "retry", "escalate"] },
-    "reason": { "type": "string" },
-    "rework_instructions": { "type": ["string", "null"] },
-    "question_for_human": { "type": ["string", "null"] }
+    "action": {
+      "type": "string",
+      "enum": ["accept", "rework", "replan", "retry", "escalate"]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "rework_instructions": {
+      "type": ["string", "null"]
+    },
+    "question_for_human": {
+      "type": ["string", "null"]
+    },
+    "investigate": {
+      "description": "Docs/decisions/0067: a command or fact the supervisor needs, for a worker agent to find out; null when none.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["role", "request"],
+      "properties": {
+        "role": {
+          "type": ["string", "null"],
+          "description": "The worker role to ask (null: the tester)."
+        },
+        "request": {
+          "type": "string",
+          "description": "What to run or find out, and what to report back."
+        }
+      }
+    }
   }
 }

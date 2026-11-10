@@ -819,3 +819,10 @@ Decision 0065: the diff size limit is edited in Settings → Policies and budget
 - **Timing.** `GET /api/work-items/:id/timing` and the run page's **Timing** tab: total, each PDCA phase, time waiting
   on people, each task's cycles (waiting, queued, Do, Check, Act) and attempts, the supervisor and checker runs, and
   the agent time added up.
+
+## The supervisor delegates commands (0067)
+
+- `plan` and `decision` have `investigate` (`null` or `{ role, request }`). When the supervisor needs a command run
+  or a fact found, the factory has that worker agent (default the tester) do it in a throwaway worktree of the task
+  branch, the default branch or the integration branch, then asks the supervisor again with the answer. Repeats and
+  investigations after a free one are refused; cost ends the loop otherwise.

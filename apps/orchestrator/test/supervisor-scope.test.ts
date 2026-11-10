@@ -1,7 +1,9 @@
+import { compileInvestigationPrompt } from '@factory/engine';
 import { describe, expect, it } from 'vitest';
+import { type Investigation, answerOf, investigationsSection } from '../src/investigate';
 import { criteriaFacts } from '../src/jobs/work';
 import { scopedTools } from '../src/strategies/role-run';
-import { NO_CHANGE_RULE, TEAM_RULES } from '../src/strategies/supervisor';
+import { NO_CHANGE_RULE, TEAM_RULES, canAskMore, nextInvestigation } from '../src/strategies/supervisor';
 
 // Docs/decisions/0066: the supervisor coordinates and judges; the agents investigate and execute.
 describe('supervisor scopes', () => {
@@ -37,6 +39,7 @@ describe('supervisor scopes', () => {
 
   it('plans from a few files and hands the investigation to the tasks', () => {
     expect(NO_CHANGE_RULE).toMatch(/not the investigation a task will do/);
+    expect(TEAM_RULES).toMatch(/You do not run commands\. When the plan depends on a command's result/);
     expect(TEAM_RULES).toMatch(/do not plan tasks that re-verify, re-review or write up accepted work/);
   });
 
@@ -62,5 +65,92 @@ describe('supervisor scopes', () => {
       '- AC2: empty export has a header row | Jev 0.55 | agent: no claim',
       '- report_consistent (the report matches the change) | Jev 0.90',
     ]);
+  });
+});
+
+describe('the supervisor delegates commands to agents (0067)', () => {
+  const inv = (over: Partial<Investigation> = {}): Investigation => ({
+    role: 'tester',
+    request: 'Run npm test on the task branch and say which tests fail.',
+    status: 'succeeded',
+    answer: '2 of 14 fail: export empty, export unicode.',
+    runId: 'r1',
+    costUsd: 0.4,
+    ...over,
+  });
+
+  it('runs a new request, and refuses a repeat or one after a free or skipped investigation', () => {
+    expect(nextInvestigation(null, [])).toBe('none');
+    expect(nextInvestigation({ role: null, request: '  ' }, [])).toBe('none');
+    expect(nextInvestigation({ role: 'backend', request: 'Reproduce the bug' }, [])).toEqual({
+      role: 'backend',
+      request: 'Reproduce the bug',
+    });
+    const one = [inv()];
+    expect(nextInvestigation({ role: null, request: 'Is the repo public?' }, one)).toMatchObject({
+      request: 'Is the repo public?',
+    });
+    expect(
+      nextInvestigation(
+        { role: null, request: 'run npm test on the task branch and say which tests fail.' },
+        one,
+      ),
+    ).toBe('refused');
+    expect(canAskMore([inv({ costUsd: 0 })])).toBe(false);
+    expect(canAskMore([inv({ status: 'skipped', costUsd: 0 })])).toBe(false);
+    expect(nextInvestigation({ role: null, request: 'Anything else' }, [inv({ costUsd: 0 })])).toBe(
+      'refused',
+    );
+  });
+
+  it('hands the supervisor each answer, and says when it must decide with what it has', () => {
+    const more = investigationsSection([inv()], true);
+    expect(more).toContain('### 1. tester: Run npm test on the task branch');
+    expect(more).toContain('2 of 14 fail');
+    expect(more).toContain('Decide now unless a different fact is still missing.');
+    expect(investigationsSection([inv({ costUsd: 0 })], false)).toContain(
+      'No further investigation is possible now',
+    );
+  });
+
+  it("reads the agent's report as an answer with its commands", () => {
+    expect(
+      answerOf(
+        {
+          status: 'done',
+          summary: 'The bug reproduces.',
+          files_changed: [],
+          commands_run: [{ cmd: 'npm test', exit_code: 1 }],
+          acceptance: [],
+          open_questions: [],
+          risks: [],
+          follow_ups: [],
+          findings: [],
+        },
+        'succeeded',
+        null,
+      ),
+    ).toBe('The bug reproduces.\nCommands: `npm test` (exit 1)');
+    expect(answerOf(null, 'timeout', 'timed out after 600 s')).toBe(
+      'The agent could not answer (timeout: timed out after 600 s).',
+    );
+  });
+
+  it('tells the agent to do only what was asked, change nothing and stop with the answer', () => {
+    const p = compileInvestigationPrompt({
+      workItemKey: 'GH #6',
+      purpose: 'deciding what happens next with task fix',
+      request: 'Run npm test and report the failures.',
+      checks: [{ name: 'test', command: 'npm test', required: true }],
+      issue: { key: 'GH #6', title: 't', body: 'b', comments: [] },
+      nonce: 'n',
+    });
+    expect(p).toContain('# Investigation for GH #6');
+    expect(p).toContain(
+      'The supervisor is deciding what happens next with task fix. It does not run commands; it asks you.',
+    );
+    expect(p).toContain('## The request\n\nRun npm test and report the failures.');
+    expect(p).toMatch(/Do not change files/);
+    expect(p).toMatch(/Stop as soon as you have the answer/);
   });
 });

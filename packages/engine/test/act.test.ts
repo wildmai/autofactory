@@ -242,6 +242,7 @@ describe('Act rules (section 6.3)', () => {
       reason: 'looks fine',
       rework_instructions: null,
       question_for_human: null,
+      investigate: null,
     };
     expect(rule(failing({ failureClass: { implementation_bug: 0.7 }, supervisorDecision: decision }))).toBe(
       'R8:rework',
@@ -265,6 +266,7 @@ describe('Act rules (section 6.3)', () => {
       reason: 'r',
       rework_instructions: null,
       question_for_human: action === 'escalate' ? 'q?' : null,
+      investigate: null,
     });
     const low = (action: 'accept' | 'rework' | 'escalate') =>
       decideAct(base({ acceptance: [{ id: 'AC1', p: 0.4 }], supervisorDecision: decide(action) }));
@@ -310,6 +312,7 @@ describe('recovering from an escalation (docs/decisions/0022)', () => {
     reason: 'r',
     rework_instructions: null,
     question_for_human: null,
+    investigate: null,
     ...over,
   });
   const escalation = (ruleId: string, questions: string[] = []) => {
@@ -349,7 +352,7 @@ describe('recovering from an escalation (docs/decisions/0022)', () => {
   it('escalates with the question for the author, or says it gave up', () => {
     expect(
       applyRecovery(
-        dec({ action: 'escalate', question_for_human: 'Which locale?' }),
+        dec({ action: 'escalate', question_for_human: 'Which locale?', investigate: null }),
         base(),
         escalation('R4'),
       ),
@@ -483,6 +486,7 @@ describe('NP and ENV (docs/decisions/0066)', () => {
       reason: 'r',
       rework_instructions: 'x',
       question_for_human: null,
+      investigate: null,
     };
     expect(
       rule(base({ acceptance: [{ id: 'AC1', p: 0.6 }], noProgress: still, supervisorDecision: sup })),

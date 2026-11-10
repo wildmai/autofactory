@@ -104,6 +104,7 @@ describe('a team toward one objective (0066)', () => {
             reason: 'Try a different fix.',
             rework_instructions: 'Return "Hello, <name>!" exactly.',
             question_for_human: null,
+            investigate: null,
           },
         },
       ],
@@ -124,6 +125,110 @@ describe('a team toward one objective (0066)', () => {
     );
     expect(d.decisions.find((x) => x.ruleId === 'NP2')!.reason).toMatch(/A person decides/);
     expect(be).toMatchObject({ state: 'escalated', cycle: 3 });
+  });
+
+  it('the supervisor has an agent run the command it needs, then decides with the answer (0067)', async () => {
+    const decision = (over: Record<string, unknown>) => ({
+      action: 'rework',
+      reason: 'r',
+      rework_instructions: null,
+      question_for_human: null,
+      investigate: null,
+      ...over,
+    });
+    stack = await startStack(scratch, [], {
+      turns: [
+        turns.plan(featurePlan()),
+        turns.task('be', greetFiles, {
+          status: 'blocked',
+          open_questions: ['Does the old test still pass?'],
+        }),
+        // The second recover briefing carries the agent's answer.
+        {
+          when: { prompt_includes: '## Investigations you asked for' },
+          report: decision({
+            reason: 'The tester ran the suite: it passes.',
+            rework_instructions: 'It passes; finish the task.',
+          }),
+        },
+        {
+          when: { prompt_includes: 'Mode: recover' },
+          report: decision({
+            action: 'escalate',
+            reason: 'Need the test result.',
+            investigate: { role: null, request: "Run node --test 'tests/*.test.js' and report what fails." },
+          }),
+        },
+        {
+          when: { prompt_includes: '# Investigation for' },
+          report: report({
+            summary: 'All 1 test passes.',
+            files_changed: [],
+            acceptance: [],
+            commands_run: [{ cmd: "node --test 'tests/*.test.js'", exit_code: 0 }],
+          }),
+        },
+        turns.task('be', greetFiles),
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    });
+    const issue = await stack.openIssue();
+    await stack.reach(issue.externalKey, 'awaiting_approval');
+    const d = await stack.detail(issue.externalKey);
+    const be = d.tasks.find((t) => t.key === 'be')!;
+    expect(d.decisions.filter((x) => x.taskId === be.id).map((x) => [x.ruleId, x.action])).toEqual([
+      ['R14', 'rework'],
+      ['R5', 'accept'],
+    ]);
+    expect(d.decisions[0]!.reason).toMatch(/The tester ran the suite: it passes/);
+    // The command ran in a tester's run of its own, not in the supervisor's.
+    const investigation = d.runs.find(
+      (r) =>
+        r.kind === 'worker' && r.roleId === 'tester' && (r as { taskId?: string | null }).taskId === null,
+    );
+    expect(investigation).toBeDefined();
+    const supervisorArgv = d.runs
+      .filter((r) => r.kind === 'supervisor')
+      .flatMap((r) => r.argv)
+      .join(' ');
+    expect(supervisorArgv).toMatch(/--disallowedTools [^ ]*Bash/);
+  });
+
+  it('the supervisor can have an agent find a fact before it plans (0067)', async () => {
+    const ask = {
+      summary: '',
+      assumptions: [],
+      risks: [],
+      needs_human_approval: false,
+      no_change: null,
+      tasks: [],
+      investigate: { role: 'backend', request: 'Does greet() exist on the default branch? Show the file.' },
+    };
+    stack = await startStack(scratch, [], {
+      turns: [
+        { when: { prompt_includes: '## Investigations you asked for' }, report: featurePlan() },
+        { when: { prompt_includes: 'Mode: plan' }, report: ask },
+        {
+          when: { prompt_includes: 'Does greet() exist on the default branch?' },
+          report: report({ summary: 'No: src/greet.js does not exist.', files_changed: [], acceptance: [] }),
+        },
+        turns.task('be', greetFiles),
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    });
+    const issue = await stack.openIssue();
+    await stack.reach(issue.externalKey, 'awaiting_approval');
+    const d = await stack.detail(issue.externalKey);
+    expect(d.plan?.version).toBe(1);
+    expect(d.runs.filter((r) => r.kind === 'supervisor')).toHaveLength(2);
+    expect(
+      d.runs.some(
+        (r) =>
+          r.kind === 'worker' && r.roleId === 'backend' && (r as { taskId?: string | null }).taskId === null,
+      ),
+    ).toBe(true);
   });
 
   it('a check the host cannot run waits for a person instead of reworking the task', async () => {

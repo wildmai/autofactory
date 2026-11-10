@@ -74,6 +74,7 @@ export const skeletonSupervisor: Supervisor = {
         risks: [],
         needs_human_approval: false,
         no_change: null,
+        investigate: null,
         tasks: [
           {
             key: 'impl',
@@ -103,6 +104,7 @@ export const skeletonSupervisor: Supervisor = {
         reason: 'No supervisor configured to decide.',
         rework_instructions: null,
         question_for_human: null,
+        investigate: null,
       },
       runId: null,
     };

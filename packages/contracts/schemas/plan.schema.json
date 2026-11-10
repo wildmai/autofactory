@@ -3,10 +3,25 @@
   "title": "Plan",
   "type": "object",
   "additionalProperties": false,
-  "required": ["summary", "assumptions", "tasks", "risks", "needs_human_approval", "no_change"],
+  "required": [
+    "summary",
+    "assumptions",
+    "tasks",
+    "risks",
+    "needs_human_approval",
+    "no_change",
+    "investigate"
+  ],
   "properties": {
-    "summary": { "type": "string" },
-    "assumptions": { "type": "array", "items": { "type": "string" } },
+    "summary": {
+      "type": "string"
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "tasks": {
       "type": "array",
       "items": {
@@ -24,13 +39,34 @@
           "estimate_minutes"
         ],
         "properties": {
-          "key": { "type": "string" },
-          "title": { "type": "string" },
-          "role": { "type": "string" },
-          "harness": { "type": ["string", "null"], "enum": ["claude_code", "codex", null] },
-          "goal": { "type": "string" },
-          "depends_on": { "type": "array", "items": { "type": "string" } },
-          "allowed_paths": { "type": "array", "items": { "type": "string" } },
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "harness": {
+            "type": ["string", "null"],
+            "enum": ["claude_code", "codex", null]
+          },
+          "goal": {
+            "type": "string"
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowed_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "acceptance": {
             "type": "array",
             "items": {
@@ -38,21 +74,53 @@
               "additionalProperties": false,
               "required": ["id", "text", "verify"],
               "properties": {
-                "id": { "type": "string" },
-                "text": { "type": "string" },
-                "verify": { "type": "string", "enum": ["test", "command", "review", "manual"] }
+                "id": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "verify": {
+                  "type": "string",
+                  "enum": ["test", "command", "review", "manual"]
+                }
               }
             }
           },
-          "estimate_minutes": { "type": "integer" }
+          "estimate_minutes": {
+            "type": "integer"
+          }
         }
       }
     },
-    "risks": { "type": "array", "items": { "type": "string" } },
-    "needs_human_approval": { "type": "boolean" },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "needs_human_approval": {
+      "type": "boolean"
+    },
     "no_change": {
       "type": ["string", "null"],
       "description": "Docs/decisions/0045: when the code already does what the issue asks, why, with the files and lines that show it; then tasks is empty. Otherwise null."
+    },
+    "investigate": {
+      "description": "Docs/decisions/0067: a command or fact the supervisor needs, for a worker agent to find out; null when none.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["role", "request"],
+      "properties": {
+        "role": {
+          "type": ["string", "null"],
+          "description": "The worker role to ask (null: the tester)."
+        },
+        "request": {
+          "type": "string",
+          "description": "What to run or find out, and what to report back."
+        }
+      }
     }
   }
 }

@@ -15,11 +15,13 @@ import {
 } from '@factory/engine';
 import { LEVEL_P } from '@factory/jev';
 import { type Playbook, parseRoleSpec, thresholdsFor } from '@factory/registry';
+import { integrationBranch } from '@factory/workspace';
 import type { AppContext, LearnInput, PlanOutcome, ProjectRow, Supervisor, TriageResult } from '../context';
 import { configOf, playbookFor, roleUnavailable, smallIssue } from '../context';
 import { peopleComments } from '../conversation';
 import { candidatesSection, duplicateCandidates } from '../duplicates';
 import { latestRun } from '../effects';
+import { type Investigation, investigate, investigationsSection } from '../investigate';
 import { preferencesBriefing } from '../preferences';
 import { projectMap } from '../project-map';
 import { limitText } from '../spend';
@@ -50,6 +52,27 @@ export async function issueSection(
     reduced: `## The issue\n\n${reduced}`,
     dropOrder: 1,
   };
+}
+
+/**
+ * Docs/decisions/0067: another investigation may run while the last one spent something (cost ends the loop, as
+ * everywhere since 0063) and was not skipped for the budget.
+ */
+export function canAskMore(done: Investigation[]): boolean {
+  const last = done.at(-1);
+  return !last || (last.status !== 'skipped' && last.costUsd > 0);
+}
+
+/** What to do with the supervisor's `investigate`: nothing, run it, or refuse (a repeat, or none possible now). */
+export function nextInvestigation(
+  ask: { role: string | null; request: string } | null | undefined,
+  done: Investigation[],
+): 'none' | 'refused' | { role: string | null; request: string } {
+  if (!ask?.request.trim()) return 'none';
+  const same = (a: string, b: string) =>
+    a.replace(/\s+/g, ' ').trim().toLowerCase() === b.replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!canAskMore(done) || done.some((d) => same(d.request, ask.request))) return 'refused';
+  return { role: ask.role, request: ask.request };
 }
 
 async function repoMap(ctx: AppContext, project: ProjectRow): Promise<string> {
@@ -105,7 +128,7 @@ const ESCALATE_RULE =
   'Escalate only when the issue lacks information that only its author can give, and put that one question in question_for_human. Do not escalate to pick between ways to continue, for a tool or permission the agent lacked, or for evidence it could not attach: choose the action yourself.';
 // Docs/decisions/0066: the supervisor judges from the facts; it does not redo the agent's or Jev's work.
 const JUDGE_RULE =
-  "Decide from the facts above: the agent's evidence per criterion, Jev's answers and the factory's own check results. Do not re-run the checks or re-investigate the change; when evidence is missing, that is a rework that says what to prove, not something to prove yourself. A problem with the factory's settings, tools or permissions, or with the plan itself, is not the agent's to fix by reworking: replan (a role or split that can do it) or escalate it.";
+  "Decide from the facts above: the agent's evidence per criterion, Jev's answers and the factory's own check results. You do not run commands. When a decision needs one run or a fact found (a test run, a reproduction, a log, a GitHub fact), set `investigate` to the worker role to ask (null: the tester) and the request; an agent does it in the task's work and you decide again with its answer. Otherwise set investigate to null. Do not re-investigate what the facts already show; when the agent's own evidence is missing, that is a rework that says what to prove. A problem with the factory's settings, tools or permissions, or with the plan itself, is not the agent's to fix by reworking: replan (a role or split that can do it) or escalate it.";
 const DECIDE_RULES = `## Rules\n\n${JUDGE_RULE}\n\nPick accept, rework, replan, retry or escalate. Never accept when a required check failed. Give rework instructions when you choose rework. ${ESCALATE_RULE}`;
 const RECOVER_RULES = `## Rules\n\n${JUDGE_RULE}\n\nThe factory would escalate this task (the reason is in the facts). Finish the work without a person instead:\n- accept: the run succeeded, every required check passed, and the work is good enough; evidence that is missing can be proven by a later task.\n- rework: give the agent exact instructions. Answer its open questions yourself with best practice and the issue text, and say how to get around what blocked it.\n- retry: the failure looks transient.\n- replan: the task cannot succeed as planned (wrong role, a tool the role does not have, a wrong split). Say in the reason what the new plan must change.\n${ESCALATE_RULE}`;
 
@@ -132,6 +155,7 @@ export const NO_CHANGE_RULE =
  */
 export const TEAM_RULES = [
   'You coordinate; the agents investigate. Put what you learned while planning into the goals (files, lines, decisions) so no task has to find it again.',
+  "You do not run commands. When the plan depends on a command's result or a fact you cannot read in the files (does the bug reproduce, do the tests pass on the default branch, is a repository public), set `investigate` to the worker role to ask (null: the tester) and the request, with no tasks: an agent finds it out and you plan again with its answer. Otherwise set investigate to null.",
   "Plan each fact to be established once: a later task receives the earlier tasks' reports, evidence and check results, so do not plan tasks that re-verify, re-review or write up accepted work. The factory's checker verifies the merged work against the issue at the end.",
 ].join('\n');
 
@@ -274,19 +298,44 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       name: 'output',
       full: `## Output\n\nReturn ${mode === 'replan' ? 'the next version of the plan' : 'a plan'} matching the provided schema: tasks a single role can finish in one cycle, with keys, roles, dependencies, allowed paths, acceptance criteria and estimates in minutes.\n\n${TEAM_RULES}\n${GOAL_RULES}${mode === 'replan' ? ' An accepted task listed again with the same key and role is kept as accepted and does not run again; give work that must be redone a new key.' : ''}\n\n${NO_CHANGE_RULE}`,
     });
-    const r = await runRole(ctx, {
-      project,
-      item,
-      roleId: 'supervisor',
-      kind: 'supervisor',
-      schema: getSchema('plan'),
-      prompt: capBriefing(sections),
-      label: mode,
-      scope: 'plan',
-    });
-    if (!r.ok || !r.output)
-      return { ok: false, errors: [`The supervisor run failed: ${r.error ?? 'no output'}`], runId: r.runId };
-    return { ok: true, plan: r.output as Plan, runId: r.runId };
+    // Docs/decisions/0067: what the supervisor needs run is run by an agent, then it plans again with the answer.
+    const ref =
+      mode === 'replan' ? integrationBranch(item.externalKey) : `origin/${config.project.default_branch}`;
+    const purpose = `${mode === 'replan' ? 'replanning' : 'planning'} ${item.externalKey}`;
+    const done: Investigation[] = [];
+    for (;;) {
+      const extra = done.length
+        ? [{ name: 'investigations', full: investigationsSection(done, canAskMore(done)) }]
+        : [];
+      const r = await runRole(ctx, {
+        project,
+        item,
+        roleId: 'supervisor',
+        kind: 'supervisor',
+        schema: getSchema('plan'),
+        prompt: capBriefing([...sections.slice(0, -1), ...extra, sections.at(-1)!]),
+        label: mode,
+        scope: 'plan',
+      });
+      if (!r.ok || !r.output)
+        return {
+          ok: false,
+          errors: [`The supervisor run failed: ${r.error ?? 'no output'}`],
+          runId: r.runId,
+        };
+      const out = r.output as Plan;
+      const ask = nextInvestigation(out.investigate, done);
+      if (ask === 'none') return { ok: true, plan: out, runId: r.runId };
+      if (ask === 'refused')
+        return {
+          ok: false,
+          errors: [
+            'The plan asked for an investigation again after the last one (the same request, or none is possible now). Plan with the answers you have and set investigate to null.',
+          ],
+          runId: r.runId,
+        };
+      done.push(await investigate(ctx, { project, item, ...ask, ref, purpose }));
+    }
   }
 
   async function decide(
@@ -296,37 +345,56 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     briefing: string,
     mode: 'decide' | 'recover' = 'decide',
   ): Promise<{ decision: Decision; runId: string | null }> {
-    const prompt = capBriefing([
-      {
-        name: 'header',
-        full: `# Supervisor briefing\n\nMode: ${mode}\nWork item: ${item.externalKey}\nTask: ${task.key} (${task.roleId})`,
+    const prefs = await preferencesBriefing(ctx.db, project.id);
+    const escalate = (reason: string, runId: string | null) => ({
+      decision: {
+        action: 'escalate' as const,
+        reason,
+        rework_instructions: null,
+        question_for_human: null,
+        investigate: null,
       },
-      { name: 'facts', full: `## Facts from the ledger\n\n${briefing}` },
-      ...((p) => (p ? [p] : []))(await preferencesBriefing(ctx.db, project.id)),
-      { name: 'rules', full: mode === 'recover' ? RECOVER_RULES : DECIDE_RULES },
-    ]);
-    const r = await runRole(ctx, {
-      project,
-      item,
-      roleId: 'supervisor',
-      kind: 'supervisor',
-      schema: getSchema('decision'),
-      prompt,
-      label: 'decide',
-      scope: 'judge',
+      runId,
     });
-    if (!r.ok || !r.output) {
-      return {
-        decision: {
-          action: 'escalate',
-          reason: `The supervisor could not decide: ${r.error ?? 'no output'}`,
-          rework_instructions: null,
-          question_for_human: null,
+    // Docs/decisions/0067: an agent runs what the supervisor needs run, in the task's work, then it decides again.
+    const ref = task.branch ?? integrationBranch(item.externalKey);
+    const purpose = `deciding what happens next with task ${task.key} (${task.title}) of ${item.externalKey}`;
+    const done: Investigation[] = [];
+    for (;;) {
+      const prompt = capBriefing([
+        {
+          name: 'header',
+          full: `# Supervisor briefing\n\nMode: ${mode}\nWork item: ${item.externalKey}\nTask: ${task.key} (${task.roleId})`,
         },
-        runId: r.runId,
-      };
+        { name: 'facts', full: `## Facts from the ledger\n\n${briefing}` },
+        ...(done.length
+          ? [{ name: 'investigations', full: investigationsSection(done, canAskMore(done)) }]
+          : []),
+        ...(prefs ? [prefs] : []),
+        { name: 'rules', full: mode === 'recover' ? RECOVER_RULES : DECIDE_RULES },
+      ]);
+      const r = await runRole(ctx, {
+        project,
+        item,
+        roleId: 'supervisor',
+        kind: 'supervisor',
+        schema: getSchema('decision'),
+        prompt,
+        label: 'decide',
+        scope: 'judge',
+      });
+      if (!r.ok || !r.output)
+        return escalate(`The supervisor could not decide: ${r.error ?? 'no output'}`, r.runId);
+      const out = r.output as Decision;
+      const ask = nextInvestigation(out.investigate, done);
+      if (ask === 'none') return { decision: out, runId: r.runId };
+      if (ask === 'refused')
+        return escalate(
+          `The supervisor asked for another investigation (${out.investigate?.request ?? ''}) after the last one, which repeated a request or could not run; a person decides.`,
+          r.runId,
+        );
+      done.push(await investigate(ctx, { project, item, ...ask, ref, purpose }));
     }
-    return { decision: r.output as Decision, runId: r.runId };
   }
 
   async function triage(project: ProjectRow, item: WorkItemRow): Promise<TriageResult> {

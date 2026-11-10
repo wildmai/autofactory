@@ -30,6 +30,7 @@ export function plan(tasks: PlanTask[]) {
     risks: [],
     needs_human_approval: false,
     no_change: null,
+    investigate: null,
     tasks: tasks.map((t) => ({
       ...t,
       harness: t.harness ?? null,

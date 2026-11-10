@@ -82,6 +82,7 @@ describe('rejections (0036)', () => {
       ...featurePlan(),
       tasks: [],
       no_change: 'site/404.html:39 already has a 回到首页 button linking to ./',
+      investigate: null,
     };
     stack = await startStack(
       scratch,

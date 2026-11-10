@@ -60,6 +60,7 @@ describe('contracts', () => {
         reason: 'x',
         rework_instructions: null,
         question_for_human: null,
+        investigate: null,
         x: 1,
       }).ok,
     ).toBe(false);
@@ -72,6 +73,7 @@ describe('contracts', () => {
       risks: [],
       needs_human_approval: false,
       no_change: null,
+      investigate: null,
       tasks: [
         {
           key: 'be',

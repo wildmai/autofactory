@@ -51,7 +51,7 @@ const recover = (d: {
   question_for_human?: string;
 }) => ({
   when: { prompt_includes: 'Mode: recover' },
-  report: { rework_instructions: null, question_for_human: null, ...d },
+  report: { rework_instructions: null, question_for_human: null, investigate: null, ...d },
 });
 /** Escalations wait for a person, as before 0022. */
 

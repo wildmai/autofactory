@@ -24,6 +24,19 @@ needs_human_approval: boolean
  * Docs/decisions/0045: when the code already does what the issue asks, why, with the files and lines that show it; then tasks is empty. Otherwise null.
  */
 no_change: (string | null)
+/**
+ * Docs/decisions/0067: a command or fact the supervisor needs, for a worker agent to find out; null when none.
+ */
+investigate: ({
+/**
+ * The worker role to ask (null: the tester).
+ */
+role: (string | null)
+/**
+ * What to run or find out, and what to report back.
+ */
+request: string
+} | null)
 }
 
 export interface WorkReport {
@@ -73,6 +86,19 @@ action: ("accept" | "rework" | "replan" | "retry" | "escalate")
 reason: string
 rework_instructions: (string | null)
 question_for_human: (string | null)
+/**
+ * Docs/decisions/0067: a command or fact the supervisor needs, for a worker agent to find out; null when none.
+ */
+investigate: ({
+/**
+ * The worker role to ask (null: the tester).
+ */
+role: (string | null)
+/**
+ * What to run or find out, and what to report back.
+ */
+request: string
+} | null)
 }
 
 export type Level = ("high" | "medium" | "low")

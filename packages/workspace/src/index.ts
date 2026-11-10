@@ -341,6 +341,14 @@ export class WorkspaceManager {
     return this.detachedWorktree(join(this.root, 'probe', slugKey(externalKey)), commit);
   }
 
+  /**
+   * Docs/decisions/0067: a throwaway worktree at `ref` for an agent the supervisor asks to investigate. `name` keeps
+   * investigations of one item apart; the caller removes it with removeWorktree.
+   */
+  async investigationWorktree(externalKey: string, name: string, ref: string): Promise<string> {
+    return this.detachedWorktree(join(this.root, 'investigate', slugKey(externalKey), name), ref);
+  }
+
   /** Where the integration branch started: its merge base with `baseRef` (the default branch). */
   async integrationBase(externalKey: string, baseRef: string): Promise<string> {
     const integration = await this.ensureIntegrationBranch(externalKey);

@@ -379,6 +379,42 @@ export function capBriefing(sections: BriefingSection[], cap = SUPERVISOR_BRIEFI
   return text;
 }
 
+/** Docs/decisions/0067: an agent the supervisor asks to run a command or find a fact for it. */
+export type InvestigationBriefingInput = {
+  workItemKey: string;
+  /** What the supervisor is deciding: planning the item, or deciding on a task. */
+  purpose: string;
+  request: string;
+  checks: Array<{ name: string; command: string; required: boolean }>;
+  issue: UntrustedIssue;
+  nonce?: string;
+};
+
+export function compileInvestigationPrompt(i: InvestigationBriefingInput): string {
+  const nonce = i.nonce ?? newNonce();
+  const sections = [
+    `# Investigation for ${i.workItemKey}`,
+    `The supervisor is ${i.purpose}. It does not run commands; it asks you. Do what it asks below and report what you found, so it can decide.`,
+    `## The request\n\n${i.request}`,
+    [
+      '## How to work',
+      '1. Do only what the request asks: run the commands, open the files, or look up the facts it names.',
+      '2. Do not change files to fix anything: your worktree is thrown away after the run.',
+      '3. Stop as soon as you have the answer. Put it in `summary`, plainly, with the evidence: each command you ran with its exit code in `commands_run`, and the lines of output or file:line that matter.',
+      '4. If something cannot be found out (a command is missing, access is refused), say so and why; that is an answer too.',
+    ].join('\n'),
+  ];
+  if (i.checks.length)
+    sections.push(
+      `## The project's check commands\n\n${list(i.checks.map((c) => `${c.name}: \`${c.command}\``))}`,
+    );
+  sections.push(`## The issue\n\n${fenceUntrusted(i.issue, nonce)}`);
+  sections.push(
+    '## Output\n\nFinish with a report that matches the provided schema: `summary` is the answer, `files_changed` is empty, and `acceptance` may be empty.',
+  );
+  return `${sections.join('\n\n')}\n`;
+}
+
 /** Docs/decisions/0029: the checker's prompt, in the work item's Check phase. */
 export type CheckerBriefingInput = {
   workItemKey: string;

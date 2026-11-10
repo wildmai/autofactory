@@ -214,15 +214,8 @@ export const FactoryConfigSchema = z.object({
       test: nullableString,
       lint: nullableString,
       typecheck: nullableString,
-      /** Docs/decisions/0065: the diff_size check's limit on added plus removed lines; -1 (the default) for none. */
-      max_diff_lines: z
-        .number()
-        .int()
-        .refine(
-          (n) => n === -1 || n >= 1,
-          'max_diff_lines is a number of lines, at least 1, or -1 for no limit',
-        )
-        .default(-1),
+      // Docs/decisions/0066: no change-size limit. An older `max_diff_lines` in factory.yaml or the stored settings
+      // still loads; the key is dropped.
       custom: z
         .array(z.object({ id: z.string(), command: z.string(), required: z.boolean().default(true) }))
         .default([]),

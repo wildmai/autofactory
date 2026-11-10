@@ -4,3 +4,8 @@ default_chain: analyst writes → reviewer
 requires: [analyst, reviewer]
 order_rules: [reviewer_last]
 approval: required
+# Docs/decisions/0066: a small issue (size XS or S, not high risk) skips the chain above; the checker verifies.
+small:
+  sizes: [XS, S]
+  max_tasks: 2
+  chain: one analyst task that writes the change

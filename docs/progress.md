@@ -792,3 +792,30 @@ cost limit can be unlimited, and the default budgets are $40 per issue and $150 
 ## autofactory 0.7.0
 
 Decision 0065: the diff size limit is edited in Settings → Policies and budgets, and has no limit by default (`-1`).
+
+## A team toward one objective (0066)
+
+- **No change-size limit.** The `diff_size` check and `checks.max_diff_lines` are gone; older settings load and drop
+  the key, and Settings no longer shows "Change size". Migration 0008 marks stored `diff_size` results as retired
+  (never required), every reader skips them, and at boot work escalated only by them is decided again on its runs
+  (`escalation.obsolete`), without running anything again.
+- **Small issues, small plans.** Playbooks have a `small` path: triage size XS or S, not high risk, checker on → at
+  most two tasks, no required tester, reviewer or spec; the checker verifies the merged work.
+- **The supervisor coordinates.** Its runs are scoped in code: `judge` (decide, recover, triage, learn, Jev fallback)
+  reads files only; `plan` reads files and the web, no commands or subagents. Planning opens only the files the issue
+  points to. Decide and recover briefings list each criterion with Jev's answer and the agent's evidence, with the
+  rule to judge from them and route settings, tool and plan problems to a replan or a person.
+- **Handoffs.** Dependent tasks get the evidence per criterion, commands, risks and the factory's passed checks of
+  the work they build on, and the rule to build on it; every task sees the plan's objective and who owns what; the
+  checker is told which full checks already passed on its exact commit and does not rerun them.
+- **Progress.** Runs keep a fifth of their time (1–5 min) for a wrap-up turn: when the work time is up, or the checks
+  passed on the latest change and 20 more tool calls changed nothing, the session is asked for its report instead of
+  being discarded. Act rules NP (a rework or retry that ended exactly where the last round did → the supervisor finds
+  another way), NP2 (that did not move either → a person) and ENV (a check whose command cannot run on the host → a
+  person).
+- **Configuration changes reach running work.** Saved settings, a published role version (`role.published`, new) and
+  allowed tools since a task's last decision are listed in its next round; failures of checks no longer configured
+  are dropped from rework feedback.
+- **Timing.** `GET /api/work-items/:id/timing` and the run page's **Timing** tab: total, each PDCA phase, time waiting
+  on people, each task's cycles (waiting, queued, Do, Check, Act) and attempts, the supervisor and checker runs, and
+  the agent time added up.

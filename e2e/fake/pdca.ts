@@ -1,6 +1,6 @@
 // Shared fixtures for the fake PDCA scenarios (M2, M3): plans, worker turns, the fake Jev and the app stack.
 import type { FakeScenario } from '@factory/fake-harness';
-import { type FakeJev, type FakeJevRule, startFakeJev } from '@factory/fake-jev';
+import { type FakeJev, type FakeJevRule, choice, startFakeJev } from '@factory/fake-jev';
 import { type TestApp, createTestApp, waitFor } from '@factory/orchestrator/testing';
 import { greetFiles, report, sampleRepo, setupProject, useScenario, workItemState } from './helpers';
 
@@ -140,7 +140,15 @@ export async function startStack(
   provider: 'github' | 'linear' = 'github',
 ): Promise<Stack> {
   const jev = await startFakeJev({
-    rules: [...rules, { checkpoint: 'intake.triage', answers: { high_risk: { noul: 0.05 } } }],
+    // Docs/decisions/0066: a medium-sized issue by default (the fake answers the first option, XS, otherwise), so the
+    // scenarios keep their playbook chains; the small-issue path is tested on its own.
+    rules: [
+      ...rules,
+      {
+        checkpoint: 'intake.triage',
+        answers: { high_risk: { noul: 0.05 }, size: choice(['XS', 'S', 'M', 'L', 'XL'], 'M', 0.9) },
+      },
+    ],
   });
   useScenario(scratch, scenario);
   const remote = sampleRepo();

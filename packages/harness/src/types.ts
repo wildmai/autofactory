@@ -1,5 +1,6 @@
 import type { SchemaName } from '@factory/contracts';
 import type { ContainerOptions } from './container';
+import type { WrapUpPolicy } from './progress';
 import type { ToolRefusal } from './tool-rules';
 
 export type HarnessKind = 'claude_code' | 'codex';
@@ -49,6 +50,8 @@ export type RunRequest = {
   checkCommands?: string[];
   /** Run inside this container (the project's Docker sandbox); absent means the local worktree. */
   container?: ContainerOptions;
+  /** When the work turn ends and a wrap-up turn asks for the report; absent: defaultWrapUp (docs/decisions/0066). */
+  wrapUp?: WrapUpPolicy;
 };
 
 export type Usage = {
@@ -77,6 +80,8 @@ export type RunResult = {
   permissionDenials?: string[];
   /** The same calls with the rule that would allow each (docs/decisions/0037). */
   toolRefusals?: ToolRefusal[];
+  /** Docs/decisions/0066: why the work turn was ended and a wrap-up turn asked for the report; null when it was not. */
+  wrapUp?: string | null;
 };
 
 export type HarnessEvent = {

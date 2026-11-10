@@ -469,3 +469,30 @@ describe('task transitions (section 6.2)', () => {
     });
   });
 });
+
+describe('escalation.obsolete (docs/decisions/0066)', () => {
+  const reason = 'The change-size limit no longer exists.';
+
+  it('sends an escalated item back to where it was and its escalated tasks to Act again', () => {
+    const t = transitionWorkItem({ state: 'escalated', pausedFrom: 'in_progress' } as WorkItemContext, {
+      type: 'escalation.obsolete',
+      reason,
+    });
+    expect(t).toMatchObject({ next: 'in_progress', pausedFrom: null });
+    expect(t!.effects).toContainEqual({ type: 'tasks.redecide_escalated', reason });
+    expect(t!.effects).toContainEqual({ type: 'attention.clear' });
+    // Only an escalated item.
+    expect(
+      transitionWorkItem({ state: 'in_progress' } as WorkItemContext, {
+        type: 'escalation.obsolete',
+        reason,
+      }),
+    ).toBeNull();
+  });
+
+  it('decides an escalated task again on its run, without a new run or cycle', () => {
+    const t = transitionTask({ state: 'escalated', cycle: 2 }, { type: 'escalation.obsolete', reason });
+    expect(t).toEqual({ next: 'deciding', effects: [{ type: 'act.decide' }] });
+    expect(transitionTask({ state: 'ready', cycle: 2 }, { type: 'escalation.obsolete', reason })).toBeNull();
+  });
+});

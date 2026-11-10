@@ -12,6 +12,13 @@ import {
   writeBackLogins,
 } from './materialize';
 import { capture, spawnStreaming } from './process';
+import {
+  ProgressMonitor,
+  type ToolActivity,
+  type WrapUpPolicy,
+  defaultWrapUp,
+  wrapUpPrompt,
+} from './progress';
 import { redactArgv, secretValues } from './redact';
 import { type ToolRefusal, refusalText } from './tool-rules';
 import {
@@ -34,6 +41,8 @@ export type LineInfo = {
   usageLimit?: { resetsAt: string | null };
   /** Tool calls the CLI refused (docs/decisions/0023, 0037). */
   refusals?: ToolRefusal[];
+  /** Tool calls and their results, for the progress monitor (docs/decisions/0066). */
+  activity?: ToolActivity[];
   /**
    * Claude: the session's cost so far, and whether usage.costUsd is this invocation's alone (docs/decisions/0030).
    * When it is not, a resumed turn's cost is this minus what the session had cost before.
@@ -117,6 +126,12 @@ export abstract class CliAdapter implements HarnessAdapter {
     const denials: ToolRefusal[] = [];
     const usage = emptyUsage(this.costSource);
     const deadline = Date.now() + req.timeoutMs;
+    // Docs/decisions/0066: the work turn ends before the deadline, or when the work is done but the agent keeps
+    // going, and a wrap-up turn in the same session asks for the report. A timeout no longer throws the work away.
+    const policy = req.wrapUp ?? defaultWrapUp(req.timeoutMs);
+    const workDeadline = deadline - policy.reserveMs;
+    const monitor = new ProgressMonitor(req.checkCommands ?? [], policy.quietCallsAfterGreen);
+    let wrappedUp: string | null = null;
     let sessionId: string | null = req.resumeSessionId ?? null;
     let exitCode: number | null = null;
 
@@ -132,6 +147,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       error,
       permissionDenials: denials.map(refusalText),
       toolRefusals: denials,
+      wrapUp: wrappedUp,
     });
 
     try {
@@ -147,18 +163,52 @@ export abstract class CliAdapter implements HarnessAdapter {
         paths,
         env,
         sessionId,
-        deadline,
+        workDeadline,
         onEvent,
         signal,
         argvLog,
         denials,
         req.resumeSessionCostUsd,
+        monitor,
       );
       exitCode = turn.exitCode;
       sessionId = turn.state.sessionId ?? sessionId;
       addUsage(usage, turn.state.usage);
       usage.sessionCostUsd = turn.state.sessionCost?.usd;
       if (turn.aborted) return fail('failed', 'cancelled');
+      // A turn the factory stopped may still print an error result; only a successful one is finished work.
+      const finished = !!turn.state.final && !turn.state.final.isError;
+      const cut =
+        !finished && !turn.state.usageLimit
+          ? (turn.stalled ??
+            (turn.timedOut && policy.reserveMs > 0
+              ? `its time for work is up (${Math.round((req.timeoutMs - policy.reserveMs) / 60_000)} of ${Math.round(req.timeoutMs / 60_000)} minutes; the rest is for this report)`
+              : null))
+          : null;
+      if (cut && sessionId) {
+        wrappedUp = cut;
+        writeFileSync(paths.promptPath, `${wrapUpPrompt(cut)}\n`);
+        try {
+          onEvent({ ts: new Date().toISOString(), kind: 'error', text: `wrap-up turn: ${cut}` });
+        } catch {}
+        turn = await this.turn(
+          req,
+          paths,
+          env,
+          sessionId,
+          deadline,
+          onEvent,
+          signal,
+          argvLog,
+          denials,
+          usage.sessionCostUsd ?? req.resumeSessionCostUsd ?? 0,
+        );
+        exitCode = turn.exitCode;
+        sessionId = turn.state.sessionId ?? sessionId;
+        addUsage(usage, turn.state.usage);
+        usage.sessionCostUsd = turn.state.sessionCost?.usd ?? usage.sessionCostUsd;
+        if (turn.aborted) return fail('failed', 'cancelled');
+      }
       if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
 
       let output = stripNul(this.readOutput(paths, turn.state));
@@ -231,6 +281,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         error: null,
         permissionDenials: denials.map(refusalText),
         toolRefusals: denials,
+        wrapUp: wrappedUp,
       };
     } catch (err) {
       if (req.container && (err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -258,6 +309,7 @@ export abstract class CliAdapter implements HarnessAdapter {
     argvLog: string[],
     denials: ToolRefusal[],
     sessionBefore: number | undefined,
+    monitor?: ProgressMonitor,
   ) {
     let env = childEnv;
     let bin = this.opts.bin;
@@ -285,13 +337,19 @@ export abstract class CliAdapter implements HarnessAdapter {
       final: null,
       usageLimit: null,
     };
+    // The work turn can be ended by the progress monitor as well as by the run's signal (docs/decisions/0066).
+    const local = new AbortController();
+    const forward = () => local.abort();
+    if (signal.aborted) local.abort();
+    else signal.addEventListener('abort', forward, { once: true });
+    let stalled: string | null = null;
     const res = await spawnStreaming(bin, argv, {
       cwd: req.cwd,
       env,
       stdinFile: paths.promptPath,
       timeoutMs: Math.max(1, deadline - Date.now()),
       killGraceMs: this.opts.killGraceMs,
-      signal,
+      signal: local.signal,
       onLine: (line) => {
         try {
           appendFileSync(paths.transcriptPath, `${line}\n`);
@@ -318,13 +376,25 @@ export abstract class CliAdapter implements HarnessAdapter {
             // The factory's log or database failed to take an event: the agent keeps working.
           }
         }
+        if (monitor && info.activity && !stalled && !state.final) {
+          for (const a of info.activity) monitor.observe(a);
+          stalled = monitor.stalled();
+          if (stalled) local.abort();
+        }
       },
     });
+    signal.removeEventListener('abort', forward);
     // Docs/decisions/0030: a resumed session that could not split its cost reported the whole session's.
     const before = resumeSessionId ? sessionBefore : 0;
     if (state.sessionCost && !state.sessionCost.known && before !== undefined)
       state.usage.costUsd = Math.max(0, state.sessionCost.usd - before);
-    return { ...res, state };
+    // Only the run's own signal cancels it; the monitor's stop is a stall, followed by the wrap-up turn.
+    return {
+      ...res,
+      aborted: res.aborted && signal.aborted,
+      stalled: stalled && !signal.aborted ? stalled : null,
+      state,
+    };
   }
 }
 

@@ -76,7 +76,6 @@ checks:                                # commands run in the worktree; empty = s
   test: "pnpm test"
   lint: "pnpm lint"
   typecheck: "pnpm typecheck"
-  max_diff_lines: 800                  # added + removed lines per task; -1 (the default) for no limit
   custom: []                           # [{ id, command, required }]
 
 pricing:                               # USD per million tokens, for estimated costs

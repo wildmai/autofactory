@@ -136,7 +136,14 @@ export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionI
   return argv;
 }
 
-type ContentBlock = { type: string; text?: string; name?: string; input?: Record<string, unknown> };
+type ContentBlock = {
+  type: string;
+  id?: string;
+  tool_use_id?: string;
+  text?: string;
+  name?: string;
+  input?: Record<string, unknown>;
+};
 
 function toolSummary(block: ContentBlock): string {
   const input = block.input ?? {};
@@ -210,6 +217,7 @@ export function parseClaudeLine(line: string): LineInfo {
   const e = JSON.parse(line) as Record<string, unknown>;
   const ts = new Date().toISOString();
   const info: LineInfo = { events: [] };
+  const activity: NonNullable<LineInfo['activity']> = [];
   if (typeof e.session_id === 'string') info.sessionId = e.session_id;
   // A usage limit (seen with 2.1.310): a rejected rate_limit_event, then a synthetic 429 assistant message and
   // an error result. Accepted calls also send rate_limit_event, with status "allowed".
@@ -236,16 +244,30 @@ export function parseClaudeLine(line: string): LineInfo {
       for (const b of content) {
         if (b.type === 'text' && b.text)
           info.events.push({ ts, kind: 'message', text: b.text.slice(0, 2000) });
-        else if (b.type === 'tool_use') info.events.push({ ts, kind: 'tool', text: toolSummary(b) });
+        else if (b.type === 'tool_use') {
+          info.events.push({ ts, kind: 'tool', text: toolSummary(b) });
+          const command = b.input?.command;
+          activity.push({
+            type: 'call',
+            id: b.id ?? '',
+            tool: b.name ?? 'tool',
+            command: typeof command === 'string' ? command : null,
+            writes: WRITE_TOOLS.has(b.name ?? ''),
+          });
+        }
       }
       break;
     }
     case 'user': {
       // A tool that failed (a command's non-zero exit, a refused edit) is the agent's to handle; it is only logged.
       const content = (e.message as { content?: unknown })?.content;
-      for (const b of Array.isArray(content) ? (content as ContentBlock[]) : [])
-        if (b.type === 'tool_result' && (b as { is_error?: boolean }).is_error)
+      for (const b of Array.isArray(content) ? (content as ContentBlock[]) : []) {
+        if (b.type !== 'tool_result') continue;
+        const isError = (b as { is_error?: boolean }).is_error === true;
+        if (isError)
           info.events.push({ ts, kind: 'tool', text: `tool failed: ${toolResultText(b).slice(0, 500)}` });
+        activity.push({ type: 'result', id: b.tool_use_id ?? '', isError });
+      }
       break;
     }
     case 'result': {
@@ -291,6 +313,7 @@ export function parseClaudeLine(line: string): LineInfo {
     default:
       break;
   }
+  if (activity.length) info.activity = activity;
   return info;
 }
 

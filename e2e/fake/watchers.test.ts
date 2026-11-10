@@ -212,7 +212,7 @@ describe('people push to the factory branch (0061)', () => {
           turns.review('rv2'),
         ],
       },
-      { checks: { test: "sleep 3 && node --test 'tests/*.test.js'", max_diff_lines: 800 } },
+      { checks: { test: "sleep 3 && node --test 'tests/*.test.js'" } },
     );
     const s = stack;
     const { issue, pr } = await awaitingReview(s);

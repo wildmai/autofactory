@@ -509,6 +509,10 @@ input[type="range"] {
   background: #e3f4f2;
   color: #0e5f58;
 }
+.ph-wait {
+  background: #eef0f3;
+  color: #4b5260;
+}
 .pass {
   color: #1e6b3f;
   font-weight: 500;

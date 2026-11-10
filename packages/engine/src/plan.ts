@@ -14,6 +14,11 @@ export type PlanValidationContext = {
   readiness: number | null;
   /** Minutes the work item may take; estimates may use at most 80% of it. */
   budgetMinutes: number;
+  /**
+   * Docs/decisions/0066: a small issue (isSmallIssue). The playbook's required roles and order rules do not apply;
+   * the plan has at most the playbook's `small.max_tasks` tasks.
+   */
+  small?: boolean;
 };
 
 const DEVELOPER_ROLES = new Set(['backend', 'frontend', 'deployer']);
@@ -150,7 +155,13 @@ export function validatePlan(plan: Plan, ctx: PlanValidationContext): string[] {
     }
   }
 
-  if (ctx.playbook) errors.push(...playbookViolations(plan, ctx.playbook, ctx.readiness));
+  if (ctx.playbook && ctx.small) {
+    const max = ctx.playbook.small.max_tasks;
+    if (tasks.length > max)
+      errors.push(
+        `This is a small issue: plan at most ${max} task(s) (${ctx.playbook.small.chain}). The checker verifies the merged work, so leave out separate spec, test, review and report tasks.`,
+      );
+  } else if (ctx.playbook) errors.push(...playbookViolations(plan, ctx.playbook, ctx.readiness));
 
   const total = tasks.reduce((n, t) => n + Math.max(0, t.estimate_minutes), 0);
   if (total > ctx.budgetMinutes * 0.8) {

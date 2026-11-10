@@ -5,3 +5,8 @@ requires: [tester, reviewer]
 order_rules: [contract_before_parallel, spec_first, tester_after_developers, reviewer_last]
 spec_when_readiness_below: 4
 approval: required
+# Docs/decisions/0066: a small issue (size XS or S, not high risk) skips the chain above; the checker verifies.
+small:
+  sizes: [XS, S]
+  max_tasks: 2
+  chain: one developer task per area that changes (usually one), which writes or updates the tests that prove its change

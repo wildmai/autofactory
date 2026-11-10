@@ -139,18 +139,25 @@ async function runClaude() {
         ? { type: 'tool_use', id: randomUUID(), name: e.name, input: e.input ?? {} }
         : { type: 'text', text: e.text };
     out({ type: 'assistant', session_id: sessionId, message: { role: 'assistant', content: [block] } });
-    // A tool that fails: Claude Code hands the error back to the agent, which carries on.
-    if (e.type === 'tool_error')
+    // Every tool call gets its result; a tool that fails hands the error back to the agent, which carries on.
+    if (e.type === 'tool' || e.type === 'tool_error') {
+      const failed = e.type === 'tool_error';
       out({
         type: 'user',
         session_id: sessionId,
         message: {
           role: 'user',
           content: [
-            { type: 'tool_result', tool_use_id: block.id, is_error: true, content: e.error ?? 'tool failed' },
+            {
+              type: 'tool_result',
+              tool_use_id: block.id,
+              is_error: failed,
+              content: failed ? (e.error ?? 'tool failed') : (e.output ?? 'ok'),
+            },
           ],
         },
       });
+    }
   }
   writeFiles(process.cwd(), turn.files);
   if (turn.sleep_ms) await sleep(turn.sleep_ms);

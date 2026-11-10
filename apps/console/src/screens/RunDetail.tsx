@@ -25,6 +25,7 @@ import {
 } from '../api';
 import { Conversation } from '../components/Conversation';
 import { useProject } from '../components/Layout';
+import { TimingPanel } from '../components/Timing';
 import { act } from '../components/Toast';
 import { Bar, KindPill, StateTag, label, limitText, taskTone } from '../components/ui';
 
@@ -284,6 +285,7 @@ const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'agent', label: 'Agent' },
   { id: 'checks', label: 'Checks' },
+  { id: 'timing', label: 'Timing' },
   { id: 'conversation', label: 'Conversation' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
@@ -354,6 +356,7 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
         <span className="count tone-ok">passed</span>
       )
     ) : null,
+    timing: null,
     conversation: (
       <>
         {messages > 0 && <span className="count">{messages}</span>}
@@ -723,6 +726,7 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
           </div>
         )}
 
+        {tab === 'timing' && <TimingPanel workItemId={item.id} live={isOpen} />}
         {tab === 'conversation' && <Conversation item={item} open={isOpen} />}
       </div>
     </>

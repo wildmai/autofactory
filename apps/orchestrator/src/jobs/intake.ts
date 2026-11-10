@@ -43,6 +43,7 @@ import {
   loadProject,
   playbookFor,
   roleUnavailable,
+  smallIssue,
 } from '../context';
 import { channelRequest, requestPickedUp } from '../conversation';
 import { duplicateCandidates, matchDuplicate } from '../duplicates';
@@ -793,12 +794,14 @@ async function planErrors(
     (['claude_code', 'codex'] as const).filter((h) => ctx.harnessAvailable(h, config)),
   );
   const readiness = (item.triage as { readiness?: number } | null)?.readiness ?? null;
+  const playbook = ctx.supervisor.followsPlaybooks ? playbookFor(ctx.registry, item) : null;
   return validatePlan(plan, {
     roles: roleMap,
     installedHarnesses: installed,
-    playbook: ctx.supervisor.followsPlaybooks ? playbookFor(ctx.registry, item) : null,
+    playbook,
     readiness,
     budgetMinutes: config.budgets.per_work_item_minutes,
+    small: smallIssue(playbook, item, config),
   });
 }
 

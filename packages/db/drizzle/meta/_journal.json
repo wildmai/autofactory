@@ -57,6 +57,13 @@
       "when": 1794188380390,
       "tag": "0007_unlimited_budget",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1794271599483,
+      "tag": "0008_retired_checks",
+      "breakpoints": true
     }
   ]
 }

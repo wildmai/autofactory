@@ -50,11 +50,16 @@ test('watches a fake run move across the board without a reload', async () => {
   await page.getByTestId('task-be').click();
   // Docs/decisions/0062: the selected task's checks and agent log are tabs; the task stays selected.
   await page.getByRole('tab', { name: /Checks/ }).click();
-  await expect(page.getByTestId('check-diff_size')).toBeVisible();
+  await expect(page.getByTestId('check-forbidden_paths')).toBeVisible();
   await expect(page.getByTestId('pick-be')).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('tab', { name: /Agent/ }).click();
   await expect(page.getByTestId('agent-log')).toBeVisible();
-  await expect(page.getByTestId('check-diff_size')).toHaveCount(0);
+  await expect(page.getByTestId('check-forbidden_paths')).toHaveCount(0);
+  // Docs/decisions/0066: elapsed time by PDCA phase, task, cycle and attempt.
+  await page.getByRole('tab', { name: /Timing/ }).click();
+  await expect(page.getByTestId('timing-total')).toBeVisible();
+  await expect(page.getByTestId('timing-phase-Do')).toBeVisible();
+  await expect(page.getByTestId('timing-cycle-be-1')).toContainText(/succeeded/i);
 
   // Approve from the Monitor's attention queue; the card leaves the board when the item is done.
   await nav('Monitor');
@@ -188,10 +193,8 @@ test('changes a Jev threshold and saves the settings', async () => {
   await expect(page.getByText('At or above 0.90 the orchestrator routes on its own.')).toBeVisible();
   await page.getByLabel('Daily spend cap (USD)').fill('75');
   await page.getByTestId('budget-item').getByLabel('Unlimited').check();
-  // The fake project limits diffs to 800 lines; Unlimited saves -1.
-  await expect(page.getByLabel('Max changed lines per task')).toHaveValue('800');
-  await page.getByTestId('max-diff-lines').getByLabel('Unlimited').check();
-  await expect(page.getByLabel('Max changed lines per task')).toBeDisabled();
+  // Docs/decisions/0066: there is no change-size limit to set.
+  await expect(page.getByText('Max changed lines per task')).toHaveCount(0);
   await page.getByTestId('harness-model-claude_code').fill('claude-haiku-5-5');
   await page.getByTestId('settings-save').click();
   await expect(page.getByText('Settings saved; new runs use them')).toBeVisible();
@@ -203,7 +206,7 @@ test('changes a Jev threshold and saves the settings', async () => {
       config: {
         jev: { thresholds: { auto: number } };
         budgets: { daily_usd: number | null; per_work_item_usd: number | null };
-        checks: { max_diff_lines: number };
+        checks: Record<string, unknown>;
         harnesses: { claude_code: { model: string | null } };
       };
     }>
@@ -211,7 +214,7 @@ test('changes a Jev threshold and saves the settings', async () => {
   expect(config.jev.thresholds.auto).toBe(0.9);
   expect(config.budgets.daily_usd).toBe(75);
   expect(config.budgets.per_work_item_usd).toBeNull();
-  expect(config.checks.max_diff_lines).toBe(-1);
+  expect(config.checks).not.toHaveProperty('max_diff_lines');
   expect(config.harnesses.claude_code.model).toBe('claude-haiku-5-5');
 
   // Re-verify goes through the verify job and comes back verified.

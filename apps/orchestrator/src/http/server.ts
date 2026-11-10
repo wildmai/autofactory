@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
+import { isRetiredCheck } from '@factory/checks';
 import {
   events,
   and,
@@ -47,6 +48,7 @@ import {
   publicBinding,
   updateProjectSettings,
 } from '../projects';
+import { workItemTiming } from '../timing';
 import { boardCards, registerConsoleApi } from './console-api';
 import { registerConversationApi } from './conversation-api';
 import { serveConsole } from './static';
@@ -284,6 +286,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
             .from(checks)
             .where(inArray(checks.taskId, taskIds))
             .orderBy(asc(checks.createdAt))
+            .then((rows) => rows.filter((c) => !isRetiredCheck(c.name)))
         : [],
       judgments: await ctx.db
         .select()
@@ -307,6 +310,13 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         .where(eq(findings.workItemId, id))
         .orderBy(asc(findings.createdAt)),
     };
+  });
+
+  // Docs/decisions/0066: elapsed time by PDCA phase, task, cycle and attempt, from the ledger.
+  app.get('/api/work-items/:id/timing', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const timing = await workItemTiming(ctx, id);
+    return timing ?? bad(reply, 'not found', 404);
   });
 
   // Section 13.2: the same commands as 7.5, actor = the console user; stored with source console:<uuid>.

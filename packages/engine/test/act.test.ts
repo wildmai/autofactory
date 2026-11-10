@@ -461,3 +461,65 @@ describe('P1 (docs/decisions/0049)', () => {
     expect(rule(outside({ freeRound: true }))).toBe('R15:escalate');
   });
 });
+
+describe('NP and ENV (docs/decisions/0066)', () => {
+  const still = { repeated: false, what: 'the rework round ended with the same files as before it' };
+
+  it('NP: a rule that would start the same round again sends it to the supervisor for a different way', () => {
+    const o = decideAct(failing({ noProgress: still, failureClass: { implementation_bug: 0.95 } }));
+    expect(o).toMatchObject({ kind: 'decision', action: 'escalate', ruleId: 'NP' });
+    if (o.kind !== 'decision') throw new Error('expected a decision');
+    expect(o.reason).toMatch(/No progress: the rework round ended with the same files/);
+    expect(waitsForPerson(o)).toBe(false);
+    // The failure class is asked first: Jev decides, NP only stops an identical round.
+    expect(rule(failing({ noProgress: still }))).toBe('need:failure_class');
+  });
+
+  it("NP leaves Jev's and the supervisor's other ways alone, and work that passes", () => {
+    expect(rule(failing({ noProgress: still, failureClass: { wrong_plan: 0.95 } }))).toBe('R10:replan');
+    expect(rule(base({ noProgress: still }))).toBe('R5:accept');
+    const sup: Decision = {
+      action: 'rework',
+      reason: 'r',
+      rework_instructions: 'x',
+      question_for_human: null,
+    };
+    expect(
+      rule(base({ acceptance: [{ id: 'AC1', p: 0.6 }], noProgress: still, supervisorDecision: sup })),
+    ).toBe('R8:rework');
+  });
+
+  it('NP2: the way out did not move either, so a person decides', () => {
+    const o = decideAct(
+      failing({ noProgress: { ...still, repeated: true }, failureClass: { implementation_bug: 0.95 } }),
+    );
+    expect(o).toMatchObject({ action: 'escalate', ruleId: 'NP2' });
+    if (o.kind !== 'decision') throw new Error('expected a decision');
+    expect(o.reason).toMatch(/`\/factory replan <note>`/);
+    expect(waitsForPerson(o)).toBe(true);
+  });
+
+  it('ENV: a required check that cannot run on the host waits for a person, whatever else failed', () => {
+    for (const exitCode of [127, 126]) {
+      const o = decideAct(
+        base({
+          checks: [
+            { name: 'lint', ok: false, required: true, exitCode },
+            { name: 'test', ok: false, required: true, exitCode: 1 },
+          ],
+        }),
+      );
+      expect(o).toMatchObject({ action: 'escalate', ruleId: 'ENV' });
+      if (o.kind !== 'decision') throw new Error('expected a decision');
+      expect(o.reason).toMatch(new RegExp(`lint \\(exit ${exitCode}\\)`));
+      expect(waitsForPerson(o)).toBe(true);
+    }
+    // An optional check, or an ordinary failure, is not the host's problem.
+    expect(rule(base({ checks: [{ name: 'opt', ok: false, required: false, exitCode: 127 }] }))).toBe(
+      'R5:accept',
+    );
+    expect(rule(failing({ checks: [{ name: 'test', ok: false, required: true, exitCode: 1 }] }))).toBe(
+      'need:failure_class',
+    );
+  });
+});

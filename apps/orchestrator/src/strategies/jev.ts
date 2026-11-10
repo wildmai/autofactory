@@ -108,6 +108,7 @@ export function createJevJudgments(
               schema: f.schema,
               prompt: f.prompt,
               label: `fallback ${f.checkpoint}`,
+              scope: 'judge',
             });
             if (!r.ok || !r.output) throw new Error(`supervisor fallback failed: ${r.error}`);
             return {

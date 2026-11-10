@@ -93,7 +93,6 @@ describe('M1 walking skeleton', () => {
     expect(detail.runs[0]).toMatchObject({ status: 'succeeded', roleVersion: 1, harnessVersion: '2.1.309' });
     expect(detail.checks.map((c) => [c.name, c.ok])).toEqual([
       ['forbidden_paths', true],
-      ['diff_size', true],
       ['test', true],
     ]);
     expect(detail.decisions).toMatchObject([{ action: 'accept', ruleId: 'R5' }]);

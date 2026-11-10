@@ -1,6 +1,6 @@
 // Docs/decisions/0029: the work item's Check phase (the checker run) and its Act (rules C1–C4).
 import { join } from 'node:path';
-import { type CheckOutcome, commandChecks } from '@factory/checks';
+import { type CheckOutcome, commandChecks, isRetiredCheck } from '@factory/checks';
 import { type WorkReport, getSchema } from '@factory/contracts';
 import {
   type Db,
@@ -58,7 +58,7 @@ import {
 import { bisectCheck } from './bisect';
 import { type ItemFinding, checkerRecheckFor, recordItemFindings, unrouteRound } from './findings';
 import { markReady } from './pr';
-import { agentEnv, roleQuotaUsd } from './work';
+import { agentEnv, handoffOf, headCommit, roleQuotaUsd } from './work';
 
 /** Items of these kinds have no PR, so they skip the checker. */
 const SKIPS_CHECKER = new Set(['question', 'idea']);
@@ -180,6 +180,29 @@ async function freeCheckRound(db: Db, workItemId: string): Promise<boolean> {
   return (await spentSince(db, { workItemId, since: last.createdAt })) <= 0;
 }
 
+/**
+ * Docs/decisions/0066: the integration checks that passed on `head`, when the latest integration check ran on exactly
+ * that commit and every required check passed there; null otherwise (the checker then runs them itself).
+ */
+export async function verifiedOn(
+  db: Db,
+  workItemId: string,
+  head: string | null,
+): Promise<{ commit: string; checks: string[] } | null> {
+  if (!head) return null;
+  const r = await db.execute<{
+    data: { ok?: boolean; head?: string; checks?: Array<{ name: string; ok: boolean; summary: string }> };
+  }>(sql`
+    select data from events where work_item_id = ${workItemId} and type = 'integration.checked'
+    order by id desc limit 1`);
+  const d = r.rows[0]?.data;
+  if (!d?.ok || d.head !== head) return null;
+  const passed = (d.checks ?? []).filter(
+    (c) => c.ok && !isRetiredCheck(c.name) && c.name !== 'forbidden_paths',
+  );
+  return passed.length ? { commit: head, checks: passed.map((c) => `${c.name}: ${c.summary}`) } : null;
+}
+
 /** The checker run: the merged change against the issue, in a throwaway worktree of the integration head. */
 export async function checkerJob(ctx: AppContext, data: { workItemId: string }): Promise<void> {
   const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
@@ -250,16 +273,13 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
       t.goal,
     ]),
   );
+  // Docs/decisions/0066: each task's evidence, and the full checks already passed on this very commit.
   const taskReports = [];
   for (const t of planTasks) {
-    const r = await latestRun(ctx, t.id);
-    taskReports.push({
-      key: t.key,
-      title: t.title,
-      goal: goals.get(t.key) ?? t.title,
-      summary: String((r?.output as { summary?: string } | null)?.summary ?? '(no report)'),
-    });
+    const h = await handoffOf(ctx, t);
+    taskReports.push({ ...h, goal: goals.get(t.key) ?? t.title });
   }
+  const verified = await verifiedOn(ctx.db, item.id, await headCommit(cwd));
   const projectChecks = commandChecks(config.checks);
   const tracker = await ctx.trackers.forProject(project.id, item.provider as 'github' | 'linear');
   const comments = tracker
@@ -271,6 +291,7 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     tasks: taskReports,
     criteria,
     checks: projectChecks,
+    verified,
     recheck: round > 1 ? await checkerRecheckFor(ctx.db, item.id, round) : null,
     preferences: await activePreferences(ctx.db, item.projectId),
     issue: {
@@ -405,7 +426,12 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     workItemId: item.id,
     runId,
     type: 'run.finished',
-    data: { status: result.status, cost_usd: result.usage.costUsd, error: result.error },
+    data: {
+      status: result.status,
+      cost_usd: result.usage.costUsd,
+      error: result.error,
+      wrap_up: result.wrapUp ?? null,
+    },
   });
   log.info({ run: runId, status, round }, 'checker finished');
   // Stopped, paused or superseded while it ran: whatever moved the item decides what comes next.

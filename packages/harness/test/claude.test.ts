@@ -324,7 +324,7 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     expect(r.usage).toMatchObject({ costUsd: 0.25, costSource: 'reported' });
     expect(readFileSync(join(cwd, 'src/a.ts'), 'utf8')).toContain('a = 1');
     expect(events.map((e) => e.kind)).toEqual(['message', 'message', 'tool', 'usage', 'result']);
-    expect(readFileSync(r.transcriptPath, 'utf8').trim().split('\n')).toHaveLength(4);
+    expect(readFileSync(r.transcriptPath, 'utf8').trim().split('\n')).toHaveLength(5); // init, text, tool call, its result, result
     expect(r.argv[0]).toBe(fakeBin('claude'));
   });
 

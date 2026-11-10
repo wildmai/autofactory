@@ -183,7 +183,11 @@ describe('the work item Check phase (0029)', () => {
       [
         {
           checkpoint: 'intake.triage',
-          answers: { kind: choice(KINDS, 'bug', 0.95), high_risk: { noul: 0.05 } },
+          answers: {
+            kind: choice(KINDS, 'bug', 0.95),
+            high_risk: { noul: 0.05 },
+            size: choice(['XS', 'S', 'M', 'L', 'XL'], 'M', 0.9),
+          },
         },
       ],
       {
@@ -310,7 +314,6 @@ describe('the work item Check phase (0029)', () => {
         // A check the task worktrees skip (as a CI-only check would), and that fails everywhere else.
         checks: {
           test: "node --test 'tests/*.test.js'",
-          max_diff_lines: 800,
           custom: [
             { id: 'ci', command: 'case "$PWD" in */worktrees/*) exit 0;; esac; exit 1', required: true },
           ],

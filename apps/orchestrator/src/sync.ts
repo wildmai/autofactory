@@ -1,6 +1,7 @@
 // Section 7.4: the tracker as the project-management view. Every write is an outbox row in the caller's
 // transaction; entities that are edited in place (plan comment, phase comments, milestone, sub-issues) carry a
 // tracker_links link so retries and later versions edit instead of duplicating.
+import { isRetiredCheck } from '@factory/checks';
 import type { Plan } from '@factory/contracts';
 import {
   type TxContext,
@@ -269,7 +270,7 @@ export class TrackerSync {
         .from(checks)
         .where(and(eq(checks.taskId, task.id), eq(checks.cycle, task.cycle)))
         .orderBy(asc(checks.createdAt));
-      const latest = new Map(rows.map((c) => [c.name, c]));
+      const latest = new Map(rows.filter((c) => !isRetiredCheck(c.name)).map((c) => [c.name, c]));
       const { project } = await loadProject(tx.db, item.projectId);
       const acceptance = await this.ctx.judgments
         .acceptanceFor(project, item, task, task.cycle)

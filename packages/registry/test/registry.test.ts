@@ -30,7 +30,6 @@ describe('factory config', () => {
     expect(c.jev.thresholds).toEqual({ auto: 0.8, supervisor: 0.5 });
     expect(c.harnesses.claude_code.pinned_version).toBe('2.1.128');
     expect(c.status_mapping.github.in_progress).toBe('In progress');
-    expect(c.checks.max_diff_lines).toBe(800);
     expect(c.schedules[0]!.playbook).toBe('deps-update');
   });
 
@@ -39,18 +38,15 @@ describe('factory config', () => {
     expect(c.triggers.label).toBe('factory');
     expect(c.policies.max_parallel_tasks).toBe(3);
     expect(c.budgets.per_work_item_usd).toBe(40);
-    expect(c.checks.max_diff_lines).toBe(-1);
+    expect(c.checks).not.toHaveProperty('max_diff_lines');
     expect(thresholdsFor(c, 'intake.triage')).toEqual({ auto: 0.8, supervisor: 0.5 });
   });
 
-  it('takes -1 or a positive number of lines for max_diff_lines (0065)', () => {
-    const at = (max_diff_lines: number) =>
-      parseFactoryConfig({ project: { slug: 'demo', name: 'Demo' }, checks: { max_diff_lines } }).checks
-        .max_diff_lines;
-    expect(at(-1)).toBe(-1);
-    expect(at(300)).toBe(300);
-    expect(() => at(0)).toThrow();
-    expect(() => at(-2)).toThrow();
+  it('loads an old max_diff_lines and drops it: there is no change-size limit (0066)', () => {
+    for (const max_diff_lines of [-1, 0, 300, 800])
+      expect(
+        parseFactoryConfig({ project: { slug: 'demo', name: 'Demo' }, checks: { max_diff_lines } }).checks,
+      ).not.toHaveProperty('max_diff_lines');
   });
 
   it('lists host variables for agents, never factory secrets (0035)', () => {

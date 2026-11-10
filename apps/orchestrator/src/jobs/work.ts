@@ -1,6 +1,15 @@
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { allRequiredOk, commandChecks, pathViolations, runChecks, tail } from '@factory/checks';
+import { promisify } from 'node:util';
+import {
+  allRequiredOk,
+  commandChecks,
+  isRetiredCheck,
+  pathViolations,
+  runChecks,
+  tail,
+} from '@factory/checks';
 import { type Review, type WorkReport, getSchema } from '@factory/contracts';
 import {
   type Db,
@@ -21,6 +30,7 @@ import {
 } from '@factory/db';
 import {
   type ActInput,
+  type Handoff,
   ROUND_ACTIONS,
   type TaskRow,
   type WorkItemRow,
@@ -124,8 +134,15 @@ async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow)
     .where(and(eq(decisions.taskId, task.id), eq(decisions.cycle, prev)))
     .orderBy(desc(decisions.createdAt))
     .limit(1);
-  const { project } = await loadProject(ctx.db, item.projectId);
+  const { project, config } = await loadProject(ctx.db, item.projectId);
   const acceptance = await ctx.judgments.acceptanceFor(project, item, task, prev);
+  // Docs/decisions/0066: a failure of a check the project no longer runs is not this round's to fix.
+  const running = new Set<string>([
+    'forbidden_paths',
+    'role_rules',
+    ...commandChecks(config.checks).map((c) => c.name),
+  ]);
+  const changes = decision ? await changesSince(ctx.db, project.id, task.roleId, decision.createdAt) : [];
   const { auto } = thresholdsFor(configOf(project), 'check.acceptance');
   const denied = await deniedTools(ctx.db, task.id, prev);
   const conflicts =
@@ -137,16 +154,47 @@ async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow)
   return {
     findings: await findingsFor(ctx.db, task),
     recheck,
-    failedChecks: (recheck ? [] : failed).map((c) => ({
-      name: c.name,
-      summary: c.summary,
-      logTail: String((c.detail as { tail?: string } | null)?.tail ?? ''),
-    })),
+    failedChecks: (recheck ? [] : failed.filter((c) => !isRetiredCheck(c.name) && running.has(c.name))).map(
+      (c) => ({
+        name: c.name,
+        summary: c.summary,
+        logTail: String((c.detail as { tail?: string } | null)?.tail ?? ''),
+      }),
+    ),
     lowAcceptance: recheck ? [] : acceptance.filter((a) => a.p < auto),
     supervisorNote: decision?.decidedBy === 'supervisor' ? decision.reason : null,
     mergeConflicts: conflicts,
     deniedTools: denied,
+    changes,
   };
+}
+
+/**
+ * Docs/decisions/0066: what changed in the factory's configuration since a decision: the project's settings, and the
+ * role's published version and allowed tools. A round after such a change works to the current settings.
+ */
+export async function changesSince(
+  db: Db,
+  projectId: string,
+  roleId: string,
+  since: Date,
+): Promise<string[]> {
+  const r = await db.execute<{ type: string; data: Record<string, unknown>; created_at: string }>(sql`
+    select type, data, created_at from events
+    where project_id = ${projectId} and created_at > ${since.toISOString()}
+      and (type = 'project.settings' or (type in ('role.published', 'role.tool_allowed') and data->>'role' = ${roleId}))
+    order by id`);
+  const out = new Set<string>();
+  for (const e of r.rows) {
+    if (e.type === 'project.settings')
+      out.add("The project's settings were changed (checks, budgets, policies).");
+    else if (e.type === 'role.published')
+      out.add(
+        `A new version (v${String(e.data.version ?? '?')}) of your role was published: its tools and limits apply now.`,
+      );
+    else out.add(`A person allowed ${String(e.data.rule ?? 'a tool')} for your role.`);
+  }
+  return [...out];
 }
 
 /**
@@ -264,20 +312,25 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         .where(and(eq(tasks.planId, task.planId), inArray(tasks.key, task.dependsOn)))
     : [];
   const dependencies = [];
-  for (const d of deps) {
-    const r = await latestRun(ctx, d.id);
-    dependencies.push({
-      key: d.key,
-      title: d.title,
-      summary: String((r?.output as { summary?: string } | null)?.summary ?? '(no report)'),
-      files: (r?.output as { files_changed?: string[] } | null)?.files_changed ?? [],
-    });
-  }
+  for (const d of deps) dependencies.push(await handoffOf(ctx, d));
   const plan = (
-    await ctx.db.execute<{ body: { tasks: Array<{ key: string; goal: string }> } }>(
-      sql`select body from plans where id = ${task.planId}`,
-    )
+    await ctx.db.execute<{
+      body: { summary?: string; assumptions?: string[]; tasks: Array<{ key: string; goal: string }> };
+    }>(sql`select body from plans where id = ${task.planId}`)
   ).rows[0];
+  // Docs/decisions/0066: the shared objective and who owns what.
+  const siblings = await ctx.db
+    .select({ key: tasks.key, role: tasks.roleId, title: tasks.title, state: tasks.state })
+    .from(tasks)
+    .where(eq(tasks.planId, task.planId))
+    .orderBy(asc(tasks.createdAt));
+  const team = plan?.body.summary
+    ? {
+        summary: plan.body.summary,
+        assumptions: plan.body.assumptions ?? [],
+        tasks: siblings.map((x) => ({ ...x, mine: x.key === task.key })),
+      }
+    : null;
   const goal = plan?.body.tasks.find((t) => t.key === task.key)?.goal ?? task.title;
   const reproducers = await reproduceKeys(ctx, task, item);
   const tracker = await ctx.trackers.forProject(project.id, item.provider as 'github' | 'linear');
@@ -299,6 +352,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     forbiddenPaths: config.policies.forbidden_paths,
     checks: projectChecks,
     dependencies,
+    team,
     project: projectMap(path),
     bug: reproducers.size
       ? { reproduce: reproducers.has(task.key), fixes: task.dependsOn.filter((k) => reproducers.has(k)) }
@@ -435,6 +489,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       error: result.error,
       permission_denials: result.permissionDenials ?? [],
       refusals: result.toolRefusals ?? [],
+      wrap_up: result.wrapUp ?? null,
     },
   });
   log.info(
@@ -443,6 +498,8 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   );
   if (result.permissionDenials?.length)
     log.warn({ run: runId, denied: result.permissionDenials }, 'tool calls were refused');
+  if (result.wrapUp)
+    log.info({ run: runId, reason: result.wrapUp }, 'work turn ended; wrap-up turn asked for the report');
 
   const event =
     result.status === 'succeeded'
@@ -536,8 +593,7 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
       tail: (c.detail?.tail as string | undefined) ?? null,
     })),
     diffStat:
-      reviewed?.diffStat ??
-      String((outcomes.find((c) => c.name === 'diff_size')?.detail as { text?: string } | null)?.text ?? ''),
+      reviewed?.diffStat ?? (await diffStat(task.worktreePath!, integrationBranch(item.externalKey))).text,
     ...(reviewed ? { changedFiles: reviewed.changedFiles } : {}),
   });
   await refreshSpent(ctx.db, item.id);
@@ -570,7 +626,8 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     .orderBy(asc(checks.createdAt));
   // Only the checks of the latest attempt in this cycle count.
   const since = run?.startedAt ?? new Date(0);
-  const current = cycleChecks.filter((c) => c.createdAt >= since);
+  // Docs/decisions/0066: a retired check (the change-size limit) is history, never a reason to act.
+  const current = cycleChecks.filter((c) => c.createdAt >= since && !isRetiredCheck(c.name));
   // R15 (docs/decisions/0063): the last decision on this task started another round, and that round spent nothing.
   const [previous] = await ctx.db
     .select({ action: decisions.action, createdAt: decisions.createdAt })
@@ -605,6 +662,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       name: c.name,
       ok: c.ok,
       required: (c.detail as { required?: boolean } | null)?.required !== false,
+      exitCode: (c.detail as { exit_code?: number | null } | null)?.exit_code ?? null,
     })),
     acceptance,
     thresholds,
@@ -615,6 +673,11 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     readOnly: task.allowedPaths.length === 0,
     outsidePlan: outsidePlan(current, config.policies.forbidden_paths),
   };
+  // NP (docs/decisions/0066): where this round ended, against where the round before it ended.
+  const progress = runSucceeded
+    ? await progressMark(task, current, acceptance, thresholds.auto, output)
+    : null;
+  input.noProgress = progress ? await standstill(ctx.db, task.id, progress) : null;
 
   const approvedBy = await humanApproval(ctx.db, task, item);
   let outcome = approvedBy === null ? decideAct(input) : decideHumanApproval(input);
@@ -658,13 +721,19 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     [
       `Task ${task.key}: ${task.title} (cycle ${task.cycle})`,
       `Spent so far: $${spent.toFixed(2)} of the work item's $${budget.toFixed(2)} budget${task.lastFailureClass && task.sameFailureStreak > 1 ? `; the last ${task.sameFailureStreak} failures were all ${task.lastFailureClass}` : ''}`,
-      `Criteria: ${JSON.stringify(task.acceptance)}`,
+      // Docs/decisions/0066: each criterion with Jev's answer and the agent's evidence, so the supervisor judges.
+      `Criteria (Jev's probability that each is met, and the agent's evidence):\n${criteriaFacts(task, acceptance, output)}`,
       `Run: ${input.run.status}${input.run.error ? ` (${input.run.error})` : ''}`,
       `Refused tool calls: ${denied.length ? denied.join('; ') : 'none'}`,
       `Checks: ${current.map((c) => `${c.name}=${c.ok ? 'ok' : 'FAILED'} (${c.summary})`).join('; ')}`,
       `Acceptance answers: ${acceptance.map((a) => `${a.id}=${a.p.toFixed(2)}`).join(', ')}`,
       `Failure class probabilities: ${input.failureClass ? JSON.stringify(input.failureClass) : 'not asked (nothing failed; only acceptance answers are below the auto threshold)'}`,
       `Report: ${JSON.stringify(output)}`,
+      ...(input.noProgress
+        ? [
+            `No progress: ${input.noProgress.what}. Another round of the same would spend without moving; if you rework, say what to do differently.`,
+          ]
+        : []),
     ].join('\n');
   if (outcome.kind === 'need' && outcome.need === 'supervisor') {
     const d = await ctx.supervisor.decide(project, item, task, briefing());
@@ -675,6 +744,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   }
   if (outcome.kind !== 'decision') throw new Error('act: no decision');
 
+  let recoveredFromStandstill = false;
   // Docs/decisions/0022: an escalation that does not wait for a person goes to the supervisor to recover (R14). No
   // count limits it (docs/decisions/0063): each recovery is a supervisor run, which the budget pays for.
   if (outcome.action === 'escalate' && !waitsForPerson(outcome)) {
@@ -686,8 +756,13 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       'recover',
     );
     decisionRunId = d.runId ?? decisionRunId;
+    recoveredFromStandstill = outcome.ruleId === 'NP';
     outcome = applyRecovery(d.decision, input, outcome);
   }
+  // NP (docs/decisions/0066): a supervisor's rework or retry chosen in a standstill is its way out of it; if that
+  // round ends the same way again, NP2 asks a person.
+  if (input.noProgress && outcome.decidedBy === 'supervisor' && ['rework', 'retry'].includes(outcome.action))
+    recoveredFromStandstill = true;
 
   const reason = outcome.questions?.length
     ? `${outcome.reason} Questions: ${outcome.questions.join(' ')}`
@@ -772,6 +847,8 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       rule: outcome.ruleId,
       reason,
       ...(outcome.paths ? { task_key: task.key, paths: outcome.paths } : {}),
+      ...(progress ? { progress } : {}),
+      ...(recoveredFromStandstill ? { no_progress: true } : {}),
     },
   });
   await ctx.engine.task(task.id, { type: 'act', action: outcome.action, reason });
@@ -794,6 +871,130 @@ async function humanApproval(db: Db, task: TaskRow, item: WorkItemRow): Promise<
     order by e.created_at desc, e.id desc limit 1`);
   const row = last.rows[0];
   return row?.event === 'command.approve' ? (row.actor ?? '') : null;
+}
+
+/**
+ * Docs/decisions/0066: what an accepted task hands on: its report's summary, files, evidence per criterion, commands
+ * and risks, and the factory's own passed checks of the cycle it was accepted in.
+ */
+export async function handoffOf(ctx: AppContext, t: TaskRow): Promise<Handoff> {
+  const r = await latestRun(ctx, t.id);
+  const out = (r?.output ?? null) as Partial<WorkReport> | null;
+  const passed = await ctx.db
+    .select({ name: checks.name, summary: checks.summary, createdAt: checks.createdAt })
+    .from(checks)
+    .where(and(eq(checks.taskId, t.id), eq(checks.cycle, t.cycle), eq(checks.ok, true)))
+    .orderBy(asc(checks.createdAt));
+  const since = r?.startedAt ?? new Date(0);
+  return {
+    key: t.key,
+    title: t.title,
+    role: t.roleId,
+    summary: String(out?.summary ?? '(no report)'),
+    files: out?.files_changed ?? [],
+    acceptance: (out?.acceptance ?? []).map((a) => ({
+      id: a.id,
+      met: a.met,
+      evidence: String(a.evidence ?? ''),
+    })),
+    commands: (out?.commands_run ?? []).map((c) => ({ cmd: c.cmd, exit_code: c.exit_code ?? null })),
+    verified: passed
+      .filter((c) => c.createdAt >= since && !isRetiredCheck(c.name))
+      .map((c) => `${c.name}: ${c.summary}`),
+    risks: out?.risks ?? [],
+  };
+}
+
+/** The commit checked out in a directory, or null. */
+export async function headCommit(cwd: string): Promise<string | null> {
+  return promisify(execFile)('git', ['rev-parse', 'HEAD'], { cwd }).then(
+    (r) => r.stdout.trim(),
+    () => null,
+  );
+}
+
+/** Docs/decisions/0066: where a round ended: the task's committed tree, and what still fails in it. */
+export type ProgressMark = { tree: string | null; signature: string };
+
+async function progressMark(
+  task: TaskRow,
+  current: Array<{ name: string; ok: boolean; detail: unknown }>,
+  acceptance: Array<{ id: string; p: number }>,
+  auto: number,
+  output: unknown,
+): Promise<ProgressMark> {
+  const tree = task.worktreePath
+    ? await promisify(execFile)('git', ['rev-parse', 'HEAD^{tree}'], { cwd: task.worktreePath }).then(
+        (r) => r.stdout.trim(),
+        () => null,
+      )
+    : null;
+  const report = output as { status?: string; verdict?: string } | null;
+  const signature = JSON.stringify({
+    tree,
+    failed: current
+      .filter((c) => !c.ok && (c.detail as { required?: boolean } | null)?.required !== false)
+      .map((c) => c.name)
+      .sort(),
+    unmet: acceptance
+      .filter((a) => a.p < auto)
+      .map((a) => a.id)
+      .sort(),
+    status: report?.status ?? null,
+    verdict: report?.verdict ?? null,
+  });
+  return { tree, signature };
+}
+
+/**
+ * NP (docs/decisions/0066): the previous decision on the task started another round (rework, retry) and this round
+ * ends with the same mark. `repeated` when that decision was already the supervisor's way out of a standstill.
+ */
+async function standstill(
+  db: Db,
+  taskId: string,
+  now: ProgressMark,
+): Promise<{ repeated: boolean; what: string } | null> {
+  const r = await db.execute<{ data: Record<string, unknown> }>(sql`
+    select data from events where task_id = ${taskId} and type = 'decision.created' order by id desc limit 1`);
+  const last = r.rows[0]?.data as
+    | { action?: string; progress?: ProgressMark; no_progress?: boolean }
+    | undefined;
+  if (!last?.progress || !['rework', 'retry'].includes(last.action ?? '')) return null;
+  if (last.progress.signature !== now.signature) return null;
+  const s = JSON.parse(now.signature) as { failed: string[]; unmet: string[] };
+  const still = [
+    ...(s.failed.length ? [`check ${s.failed.join(', ')} still failing`] : []),
+    ...(s.unmet.length ? [`${s.unmet.join(', ')} still judged not met`] : []),
+  ];
+  return {
+    repeated: last.no_progress === true,
+    what: `the ${last.action} round ended with the same files as before it${still.length ? ` and ${still.join('; ')}` : ''}`,
+  };
+}
+
+/** Docs/decisions/0066: one line per criterion for the supervisor: its text, Jev's answer and the claimed evidence. */
+export function criteriaFacts(
+  task: Pick<TaskRow, 'acceptance'>,
+  acceptance: Array<{ id: string; p: number }>,
+  output: unknown,
+): string {
+  const report = output as Partial<WorkReport> | null;
+  const claims = new Map((report?.acceptance ?? []).map((a) => [a.id, a]));
+  const lines = (task.acceptance as Array<{ id: string; text: string }>).map((c) => {
+    const p = acceptance.find((a) => a.id === c.id)?.p;
+    const claim = claims.get(c.id);
+    const said = claim
+      ? `agent: ${claim.met ? 'met' : 'not met'} — ${String(claim.evidence ?? '')
+          .replace(/\s+/g, ' ')
+          .slice(0, 400)}`
+      : 'agent: no claim';
+    return `- ${c.id}: ${c.text} | Jev ${p === undefined ? 'not asked' : p.toFixed(2)} | ${said}`;
+  });
+  const consistent = acceptance.find((a) => a.id === 'report_consistent');
+  if (consistent)
+    lines.push(`- report_consistent (the report matches the change) | Jev ${consistent.p.toFixed(2)}`);
+  return lines.join('\n') || '(none)';
 }
 
 function reviewAsReport(r: Review | null): WorkReport | null {

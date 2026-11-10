@@ -38,6 +38,12 @@ export async function runRole(
     schema: object;
     prompt: string;
     label: string;
+    /**
+     * Docs/decisions/0066: what a control run may do beyond its briefing. `judge` (a decision, a triage, a judgment
+     * the supervisor answers for Jev) reads files only; `plan` reads and searches files but runs no commands and
+     * starts no subagents. The agents investigate and execute; the supervisor coordinates.
+     */
+    scope?: 'judge' | 'plan';
   },
 ): Promise<RoleRunResult> {
   const config = configOf(a.project);
@@ -56,6 +62,7 @@ export async function runRole(
     ...role,
     group: 'control' as const,
     permissions: { claude: { permission_mode: 'plan' as const }, codex: { sandbox: 'read-only' as const } },
+    tools: a.scope ? scopedTools(role.tools, a.scope) : role.tools,
   };
   const itemId = a.item?.id ?? null;
   // Docs/decisions/0030, 0064: no more than the role's quota on this work item, the work item and the day have left.
@@ -142,6 +149,27 @@ export async function runRole(
   }
 }
 
+/** Tools a control run never gets in a scope: running commands, subagents, and (to judge) the web. */
+const SCOPE_DENY: Record<'judge' | 'plan', string[]> = {
+  plan: ['Bash', 'Task', 'Agent'],
+  judge: ['Bash', 'Task', 'Agent', 'WebFetch', 'WebSearch'],
+};
+
+/**
+ * Docs/decisions/0066: a role's tool rules narrowed to a scope. A denied tool leaves the allow list, rules scoped to
+ * it included (`Bash(gh issue view:*)`), and joins the deny list.
+ */
+export function scopedTools(
+  tools: { allow: string[]; deny: string[] },
+  scope: 'judge' | 'plan',
+): { allow: string[]; deny: string[] } {
+  const deny = SCOPE_DENY[scope];
+  return {
+    allow: tools.allow.filter((r) => !deny.includes(r.trim().replace(/\(.*$/s, ''))),
+    deny: [...new Set([...tools.deny, ...deny])],
+  };
+}
+
 async function recordStart(
   ctx: AppContext,
   a: {
@@ -219,6 +247,7 @@ async function recordEnd(
       label: a.label,
       permission_denials: r.permissionDenials ?? [],
       refusals: r.toolRefusals ?? [],
+      wrap_up: r.wrapUp ?? null,
     },
   });
 }

@@ -27,6 +27,14 @@ export * from './local-config';
 export * from './materialize';
 export { spawnStreaming } from './process';
 export { stripNul } from './cli-adapter';
+export {
+  ProgressMonitor,
+  type ToolActivity,
+  type WrapUpPolicy,
+  WRAP_UP_PROMPT_HEADER,
+  defaultWrapUp,
+  wrapUpPrompt,
+} from './progress';
 export { redactArgv } from './redact';
 export { throttleEvents } from './throttle';
 export {

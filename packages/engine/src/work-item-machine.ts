@@ -101,7 +101,12 @@ export type WorkItemEvent =
   | { type: 'pr.closed' }
   | { type: 'budget.exceeded'; reason: string }
   /** Docs/decisions/0033: resumed again and again without progress; a person looks before more is spent. */
-  | { type: 'stalled'; reason: string };
+  | { type: 'stalled'; reason: string }
+  /**
+   * Docs/decisions/0066: every escalated task was escalated by something that no longer applies (a retired check).
+   * The item goes back to work and those tasks are decided again on their runs.
+   */
+  | { type: 'escalation.obsolete'; reason: string };
 
 export type WorkItemEffect =
   | { type: 'judge'; checkpoint: 'intake.triage' }
@@ -136,6 +141,7 @@ export type WorkItemEffect =
   | { type: 'runs.kill' }
   | { type: 'tasks.retry_escalated' }
   | { type: 'tasks.approve_escalated' }
+  | { type: 'tasks.redecide_escalated'; reason: string }
   | { type: 'schedule' }
   | { type: 'status.sync' };
 
@@ -522,6 +528,17 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
             { type: 'attention.clear' },
             { type: 'tasks.retry_escalated' },
             { type: 'schedule' },
+            { type: 'status.sync' },
+          ],
+        };
+      }
+      if (event.type === 'escalation.obsolete') {
+        return {
+          next: ctx.pausedFrom ?? 'in_progress',
+          pausedFrom: null,
+          effects: [
+            { type: 'attention.clear' },
+            { type: 'tasks.redecide_escalated', reason: event.reason },
             { type: 'status.sync' },
           ],
         };

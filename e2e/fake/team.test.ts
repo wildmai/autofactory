@@ -1,0 +1,194 @@
+// Docs/decisions/0066, fake mode: small issues get a small plan, agents build on each other's verified results, a
+// round that changes nothing goes to the supervisor and then a person, a check the host cannot run goes to a person,
+// work the retired change-size limit escalated is decided again, and the console reads the PDCA timing.
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { checks, decisions, eq } from '@factory/db';
+import { choice } from '@factory/fake-jev';
+import { releaseRetiredEscalations } from '@factory/orchestrator/testing';
+import { afterEach, describe, expect, it } from 'vitest';
+import { greetFiles, report } from './helpers';
+import { KINDS, type Stack, brokenGreet, edgeTest, featurePlan, plan, startStack, turns } from './pdca';
+
+const scratch = mkdtempSync(join(tmpdir(), 'e2e-team-'));
+let stack: Stack | null = null;
+afterEach(async () => {
+  await stack?.stop();
+  stack = null;
+});
+
+const sized = (size: string) => ({
+  checkpoint: 'intake.triage',
+  answers: {
+    kind: choice(KINDS, 'bug', 0.95),
+    high_risk: { noul: 0.05 },
+    size: choice(['XS', 'S', 'M', 'L', 'XL'], size, 0.9),
+  },
+});
+
+type Timing = {
+  totalMs: number;
+  open: boolean;
+  byPhase: Record<'Plan' | 'Do' | 'Check' | 'Act' | 'Wait', number>;
+  tasks: Array<{ key: string; cycles: Array<{ cycle: number; attempts: Array<{ status: string }> }> }>;
+  itemRuns: Array<{ role: string; label: string | null; status: string }>;
+  agentMs: number;
+};
+
+describe('a team toward one objective (0066)', () => {
+  it('plans a small issue as one task, and the checker builds on the checks that already passed', async () => {
+    const one = plan([
+      {
+        key: 'fix',
+        role: 'backend',
+        title: 'Fix greet() and test it',
+        depends_on: [],
+        allowed_paths: ['src/**', 'tests/**'],
+      },
+    ]);
+    stack = await startStack(
+      scratch,
+      [sized('S')],
+      {
+        turns: [
+          // Only a plan briefing that names the small-issue path gets this one-task plan.
+          { when: { prompt_includes: '## Small issue (size S)' }, report: one },
+          turns.task('fix', greetFiles),
+          // Only a checker briefing that says the full checks already passed on its commit gets an answer.
+          {
+            when: { prompt_includes: 'already ran the full checks on this merged commit' },
+            report: report({
+              summary: 'greet() works end to end',
+              files_changed: [],
+              acceptance: [{ id: 'ISSUE', met: true, evidence: 'node -e greet(Ava) printed Hello, Ava!' }],
+            }),
+          },
+        ],
+      },
+      { policies: { checker: true } },
+    );
+    const issue = await stack.openIssue();
+    await stack.reach(issue.externalKey, 'awaiting_approval');
+    const d = await stack.detail(issue.externalKey);
+    expect(d.tasks.map((t) => [t.key, t.state])).toEqual([['fix', 'accepted']]);
+
+    // The timing of every PDCA phase, the task's attempts and the item's own runs.
+    const timing = (await stack.app.request('GET', `/api/work-items/${d.item.id}/timing`)).json as Timing;
+    expect(timing.open).toBe(true);
+    expect(timing.byPhase.Plan).toBeGreaterThan(0);
+    expect(timing.byPhase.Do).toBeGreaterThan(0);
+    expect(timing.byPhase.Check).toBeGreaterThan(0);
+    expect(timing.tasks).toMatchObject([
+      { key: 'fix', cycles: [{ cycle: 1, attempts: [{ status: 'succeeded' }] }] },
+    ]);
+    expect(timing.itemRuns.map((r) => [r.role, r.label])).toEqual(
+      expect.arrayContaining([
+        ['supervisor', 'plan'],
+        ['checker', null],
+      ]),
+    );
+    expect(timing.totalMs).toBeGreaterThanOrEqual(timing.byPhase.Do);
+  });
+
+  it('a round that changes nothing goes to the supervisor once, then to a person', async () => {
+    stack = await startStack(scratch, [], {
+      turns: [
+        turns.plan(featurePlan()),
+        // The developer hands in the same broken change every round.
+        { ...turns.task('be', brokenGreet), times: 5 },
+        {
+          when: { prompt_includes: 'Mode: recover' },
+          report: {
+            action: 'rework',
+            reason: 'Try a different fix.',
+            rework_instructions: 'Return "Hello, <name>!" exactly.',
+            question_for_human: null,
+          },
+        },
+      ],
+    });
+    const issue = await stack.openIssue();
+    await stack.reach(issue.externalKey, 'escalated');
+    const d = await stack.detail(issue.externalKey);
+    const be = d.tasks.find((t) => t.key === 'be')!;
+    const mine = d.decisions.filter((x) => x.taskId === be.id).map((x) => [x.ruleId, x.action]);
+    // R9 rework; the same result again: NP goes to the supervisor, which reworks (R14); the same once more: NP2.
+    expect(mine).toEqual([
+      ['R9', 'rework'],
+      ['R14', 'rework'],
+      ['NP2', 'escalate'],
+    ]);
+    expect(d.decisions.find((x) => x.ruleId === 'R14')!.reason).toMatch(
+      /No progress: the rework round ended/,
+    );
+    expect(d.decisions.find((x) => x.ruleId === 'NP2')!.reason).toMatch(/A person decides/);
+    expect(be).toMatchObject({ state: 'escalated', cycle: 3 });
+  });
+
+  it('a check the host cannot run waits for a person instead of reworking the task', async () => {
+    stack = await startStack(
+      scratch,
+      [],
+      { turns: [turns.plan(featurePlan()), turns.task('be', greetFiles)] },
+      { checks: { test: "node --test 'tests/*.test.js'", lint: 'no-such-linter --check .' } },
+    );
+    const issue = await stack.openIssue();
+    await stack.reach(issue.externalKey, 'escalated');
+    const d = await stack.detail(issue.externalKey);
+    expect(d.decisions.map((x) => [x.ruleId, x.action])).toEqual([['ENV', 'escalate']]);
+    expect(d.decisions[0]!.reason).toMatch(/lint \(exit 127\) could not run on this host/);
+    // No supervisor recovery run: the host is a person's to fix.
+    expect(d.runs.filter((r) => r.kind === 'supervisor')).toHaveLength(1);
+  });
+
+  it('decides again on work the retired change-size limit escalated, without running it again', async () => {
+    stack = await startStack(
+      scratch,
+      [],
+      {
+        turns: [
+          turns.plan(featurePlan()),
+          turns.task('be', greetFiles),
+          turns.task('qa', edgeTest),
+          turns.review('rv'),
+        ],
+      },
+      { checks: { test: "node --test 'tests/*.test.js'", lint: 'no-such-linter --check .' } },
+    );
+    const issue = await stack.openIssue();
+    await stack.reach(issue.externalKey, 'escalated');
+    let d = await stack.detail(issue.externalKey);
+    const be = d.tasks.find((t) => t.key === 'be')!;
+    const workerRuns = d.runs.filter((r) => r.kind === 'worker').length;
+    // Make it look like an escalation by the old diff_size check: its row as migration 0008 leaves it.
+    const db = stack.app.ctx.db;
+    await db
+      .update(checks)
+      .set({
+        name: 'diff_size',
+        detail: { required: false, retired: true },
+        summary: '900 changed lines (max 800)',
+      })
+      .where(eq(checks.name, 'lint'));
+    await db
+      .update(decisions)
+      .set({ ruleId: 'R13', reason: 'Nothing else applies' })
+      .where(eq(decisions.taskId, be.id));
+    // The project no longer runs the missing linter either.
+    await stack.app.request('PUT', `/api/projects/${stack.projectId}/settings`, {
+      ...((await stack.app.request('GET', `/api/projects/${stack.projectId}/settings`)).json as object),
+      checks: { test: "node --test 'tests/*.test.js'" },
+    });
+
+    expect(await releaseRetiredEscalations(stack.app.ctx)).toEqual([d.item.id]);
+    await stack.reach(issue.externalKey, 'awaiting_approval');
+    d = await stack.detail(issue.externalKey);
+    expect(d.tasks.find((t) => t.key === 'be')).toMatchObject({ state: 'accepted', cycle: 1 });
+    expect(d.decisions.filter((x) => x.taskId === be.id).map((x) => x.ruleId)).toEqual(['R13', 'R5']);
+    // be's work was decided on its existing run; only qa and rv ran.
+    expect(d.runs.filter((r) => r.kind === 'worker').length).toBe(workerRuns + 1);
+    // Released once: nothing is escalated any more.
+    expect(await releaseRetiredEscalations(stack.app.ctx)).toEqual([]);
+  });
+});

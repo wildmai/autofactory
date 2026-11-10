@@ -79,7 +79,6 @@ describe('runChecks', () => {
         test: 'test -f ok.txt',
         lint: 'echo lint-failed && exit 3',
         typecheck: null,
-        max_diff_lines: 2,
         custom: [{ id: 'opt', command: 'false', required: false }],
       },
       allowedPaths: ['*.txt'],
@@ -88,11 +87,8 @@ describe('runChecks', () => {
     });
     const by = Object.fromEntries(res.map((r) => [r.name, r]));
     expect(by.forbidden_paths).toMatchObject({ ok: false, detail: { violations: ['deploy.yml'] } });
-    expect(by.diff_size).toMatchObject({
-      ok: false,
-      summary: expect.stringContaining('3 changed lines (max 2)'),
-    });
-    // The integration branch runs without a size limit and says so.
+    // Docs/decisions/0066: there is no change-size check, however large the change.
+    expect(by.diff_size).toBeUndefined();
     const unlimited = await runChecks({
       cwd: path,
       baseRef: 'factory/gh-1',
@@ -101,7 +97,6 @@ describe('runChecks', () => {
         test: null,
         lint: null,
         typecheck: null,
-        max_diff_lines: -1,
         custom: [],
       },
       allowedPaths: [],
@@ -120,10 +115,7 @@ describe('runChecks', () => {
       summary: "The role does not allow this: changed deploy.yml; ran bash -lc 'curl -s https://example.com'",
     });
     expect(by.role_rules).toBeUndefined();
-    expect(unlimited.find((r) => r.name === 'diff_size')).toMatchObject({
-      ok: true,
-      summary: '3 changed lines (no limit) in 2 file(s)',
-    });
+    expect(unlimited.map((r) => r.name as string)).not.toContain('diff_size');
     expect(by.test!.ok).toBe(true);
     expect(by.lint).toMatchObject({
       ok: false,

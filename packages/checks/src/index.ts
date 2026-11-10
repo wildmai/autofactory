@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathGlobs } from '@factory/contracts';
-import { changedFiles, diffStat } from '@factory/workspace';
+import { changedFiles } from '@factory/workspace';
 import { execa } from 'execa';
 import picomatch from 'picomatch';
 
@@ -10,7 +10,6 @@ export type CheckName =
   | 'test'
   | 'lint'
   | 'typecheck'
-  | 'diff_size'
   | 'forbidden_paths'
   | 'role_rules'
   | `custom:${string}`;
@@ -28,8 +27,6 @@ export type ChecksConfig = {
   test?: string | null;
   lint?: string | null;
   typecheck?: string | null;
-  /** -1: no limit (docs/decisions/0065). */
-  max_diff_lines: number;
   custom: Array<{ id: string; command: string; required: boolean }>;
 };
 
@@ -54,6 +51,13 @@ export type RoleDenies = {
 };
 
 const TAIL_LINES = 60;
+
+/**
+ * Docs/decisions/0066: checks the factory no longer runs. Rows stored under these names (the change-size limit,
+ * `diff_size`) are history: they never block a task, never feed rework, and are not shown as results.
+ */
+export const RETIRED_CHECKS: ReadonlySet<string> = new Set(['diff_size']);
+export const isRetiredCheck = (name: string): boolean => RETIRED_CHECKS.has(name);
 
 export function tail(text: string, lines = TAIL_LINES): string {
   return text.split('\n').slice(-lines).join('\n');
@@ -141,7 +145,6 @@ export function roleRuleViolations(
 export async function runChecks(input: ChecksInput): Promise<CheckOutcome[]> {
   const out: CheckOutcome[] = [];
   const changed = await changedFiles(input.cwd, input.baseRef);
-  const stat = await diffStat(input.cwd, input.baseRef);
 
   const violations = pathViolations(changed, input.allowedPaths, input.forbiddenPaths);
   out.push({
@@ -172,18 +175,6 @@ export async function runChecks(input: ChecksInput): Promise<CheckOutcome[]> {
       required: true,
     });
   }
-  const lines = stat.added + stat.removed;
-  const max = input.config.max_diff_lines;
-  const limited = max >= 0;
-  out.push({
-    name: 'diff_size',
-    ok: !limited || lines <= max,
-    summary: `${lines} changed lines (${limited ? `max ${max}` : 'no limit'}) in ${stat.files} file(s)`,
-    detail: { ...stat },
-    logPath: null,
-    required: true,
-  });
-
   for (const c of commandChecks(input.config))
     out.push(await runCommand(c.name, c.command, input, c.required));
   return out;

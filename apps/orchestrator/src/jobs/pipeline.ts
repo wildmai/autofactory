@@ -12,6 +12,7 @@ import { openInternalIssue } from '../schedules';
 import { dailyCapReached, limitText } from '../spend';
 import { checkerOn, placeFailedChecks } from './checker';
 import { markReady, publishPr } from './pr';
+import { headCommit } from './work';
 
 /**
  * Section 11.3: when every task is accepted, run the full checks on the integration branch, push it,
@@ -28,18 +29,21 @@ export async function integrateJob(ctx: AppContext, data: { workItemId: string }
   const results = await runChecks({
     cwd: checkout,
     baseRef: `origin/${config.project.default_branch}`,
-    config: { ...config.checks, max_diff_lines: -1, custom: config.checks.custom },
+    config: { ...config.checks, custom: config.checks.custom },
     allowedPaths: [],
     forbiddenPaths: config.policies.forbidden_paths,
     logDir: projectPath(ctx, project, 'runs', `integrate-${item.id}`),
   });
   const failed = results.filter((r) => !r.ok && r.required);
+  // Docs/decisions/0066: the commit the checks ran on, so the checker knows they passed on what it checks.
+  const head = await headCommit(checkout);
   await appendEvent(ctx.db, {
     projectId: project.id,
     workItemId: item.id,
     type: 'integration.checked',
     data: {
       ok: failed.length === 0,
+      head,
       checks: results.map((r) => ({ name: r.name, ok: r.ok, summary: r.summary })),
     },
   });

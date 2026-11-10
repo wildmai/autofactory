@@ -4,3 +4,8 @@ default_chain: developer or deployer by area → tester → reviewer
 requires: [tester, reviewer]
 order_rules: [tester_after_developers, reviewer_last]
 approval: required
+# Docs/decisions/0066: a small issue (size XS or S, not high risk) skips the chain above; the checker verifies.
+small:
+  sizes: [XS, S]
+  max_tasks: 2
+  chain: one developer or deployer task by area, which runs the checks that prove its change

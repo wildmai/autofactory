@@ -6,3 +6,4 @@ export * from './plan';
 export * from './engine';
 export * from './findings';
 export * from './check';
+export * from './timing';

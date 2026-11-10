@@ -41,6 +41,11 @@ export type TaskEvent =
   | { type: 'merge.conflict'; files: string[] }
   | { type: 'command.retry' }
   | { type: 'command.approve' }
+  /**
+   * Docs/decisions/0066: what escalated the task no longer applies (a retired check failed it). Act decides again on
+   * the same run, with today's rules; nothing reruns.
+   */
+  | { type: 'escalation.obsolete'; reason: string }
   | { type: 'cancel' }
   | { type: 'supersede' };
 
@@ -192,6 +197,8 @@ export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransiti
         return { next: 'ready', clearSession: true, effects: [{ type: 'schedule' }] };
       // Decision 0021: the Act job reads this transition from the ledger and accepts as a human decision.
       if (event.type === 'command.approve') return { next: 'deciding', effects: [{ type: 'act.decide' }] };
+      if (event.type === 'escalation.obsolete')
+        return { next: 'deciding', effects: [{ type: 'act.decide' }] };
       return null;
     default:
       return null;

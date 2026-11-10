@@ -19,7 +19,8 @@ export type ActInput = {
   run: { status: 'succeeded' | 'failed' | 'timeout' | 'invalid_output' | 'cancelled'; error: string | null };
   report: WorkReport | null;
   review: Review | null;
-  checks: Array<{ name: string; ok: boolean; required: boolean }>;
+  /** exitCode: a command check's exit code, when it ran (ENV, docs/decisions/0066). */
+  checks: Array<{ name: string; ok: boolean; required: boolean; exitCode?: number | null }>;
   /** check.acceptance answers: probability that each criterion is met, plus report_consistent. */
   acceptance: Array<{ id: string; p: number }>;
   thresholds: { auto: number; supervisor: number };
@@ -47,6 +48,12 @@ export type ActInput = {
    * them (none is in policies.forbidden_paths). Empty when any is forbidden by policy.
    */
   outsidePlan?: string[];
+  /**
+   * NP (docs/decisions/0066): the previous decision on this task started another round (rework, retry) and this round
+   * ended exactly where that one did: the same change, the same failed checks, the same unmet criteria. `repeated`:
+   * the supervisor already chose a way out of the same standstill, and it did not move either.
+   */
+  noProgress?: { repeated: boolean; what: string } | null;
 };
 
 export type ActOutcome =
@@ -119,8 +126,30 @@ export function stopAtQuota(o: ActOutcome, i: Pick<ActInput, 'quota' | 'run'>): 
   );
 }
 
+/**
+ * NP and NP2 (docs/decisions/0066): the last round changed nothing, and the rules would start the same kind of round
+ * again (rework, retry). Jev's or the supervisor's other answers (replan, accept, escalate) stand: only an identical
+ * round is stopped. A rule's round goes to the supervisor for a different way (NP, recovered by R14); the supervisor's
+ * own rework in a standstill is its way out once, and when that did not move either, a person decides (NP2).
+ */
+export function stopStandstill(o: ActOutcome, np: ActInput['noProgress']): ActOutcome {
+  if (!np || o.kind !== 'decision' || !['rework', 'retry'].includes(o.action) || o.ruleId === 'R2L') return o;
+  if (np.repeated)
+    return decide(
+      'escalate',
+      'NP2',
+      `No progress again: ${np.what}, after the supervisor's last way out. A person decides: correct the plan with \`/factory replan <note>\`, fix the settings or tools the failures point to, or \`/factory approve\` the work as it is.`,
+    );
+  if (o.decidedBy === 'supervisor') return o;
+  return decide(
+    'escalate',
+    'NP',
+    `No progress: ${np.what}. Another round of the same (${o.action}: ${o.reason}) would spend without moving; choose a different way (other instructions, a replan, accept, or a question for the author).`,
+  );
+}
+
 export function decideAct(i: ActInput): ActOutcome {
-  return stopFreeRound(stopAtQuota(decideRules(i), i), i.freeRound);
+  return stopFreeRound(stopAtQuota(stopStandstill(decideRules(i), i.noProgress), i), i.freeRound);
 }
 
 function decideRules(i: ActInput): ActOutcome {
@@ -151,6 +180,19 @@ function decideRules(i: ActInput): ActOutcome {
   // R3 invalid output (the adapter already spent its one repair turn)
   if (i.run.status === 'invalid_output') {
     return decide('retry', 'R3', 'The report did not match the schema after a repair turn; retrying.');
+  }
+  // ENV (docs/decisions/0066): a required check could not run at all on this host (the shell could not find or run
+  // its command). That is the host's or the settings' problem, not the work's: another round cannot fix it.
+  const unrunnable = i.checks.filter(
+    (c) => !c.ok && c.required && (c.exitCode === 127 || c.exitCode === 126),
+  );
+  if (unrunnable.length) {
+    const names = unrunnable.map((c) => `${c.name} (exit ${c.exitCode})`).join(', ');
+    return decide(
+      'escalate',
+      'ENV',
+      `The check ${names} could not run on this host: its command was not found or not executable. That is a problem with the host or the project's check commands, not with the work. Fix the command in Settings → Checks or install what it needs on the host, then \`/factory retry\`.`,
+    );
   }
   // F1 (docs/decisions/0028): the problem is in another task's work. Reopen it and check again afterwards, instead of
   // reworking this task, which may not change those files.
@@ -313,7 +355,14 @@ const withInstructions = (d: Decision): string =>
  * (R4, R11) and every failure go to the supervisor to recover first.
  */
 export function waitsForPerson(o: ActDecision): boolean {
-  return o.ruleId === 'R1' || o.ruleId === 'R15' || (o.ruleId === 'R8' && (o.questions?.length ?? 0) > 0);
+  return (
+    o.ruleId === 'R1' ||
+    o.ruleId === 'R15' ||
+    // Docs/decisions/0066: the host or settings (ENV), and a standstill the supervisor could not end (NP2).
+    o.ruleId === 'ENV' ||
+    o.ruleId === 'NP2' ||
+    (o.ruleId === 'R8' && (o.questions?.length ?? 0) > 0)
+  );
 }
 
 /**

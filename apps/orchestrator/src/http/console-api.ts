@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   events,
   and,
+  appendEvent,
   asc,
   channelMessages,
   desc,
@@ -377,6 +378,13 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
     } catch (err) {
       return bad(reply, (err as Error).message, 404);
     }
+    // Docs/decisions/0066: work in progress learns that its role changed (roles are shared by every project).
+    for (const p of await ctx.db.select({ id: projects.id }).from(projects))
+      await appendEvent(ctx.db, {
+        projectId: p.id,
+        type: 'role.published',
+        data: { role: id, version: Number(v) },
+      });
     return { published: Number(v) };
   });
 

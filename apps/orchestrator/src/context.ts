@@ -16,6 +16,7 @@ import {
   type McpLibrary,
   type Playbook,
   type SkillLibrary,
+  isSmallIssue,
   parseFactoryConfig,
 } from '@factory/registry';
 import type { NormalizedComment, Provider, TrackerClient } from '@factory/trackers';
@@ -246,6 +247,23 @@ export function playbookFor(
   const name =
     item.kind === 'scheduled' ? (item.triage as { playbook?: string } | null)?.playbook : item.kind;
   return name ? (registry.playbooks.get(name) ?? null) : null;
+}
+
+/**
+ * Docs/decisions/0066: the playbook's small-issue path applies: a small, low-risk issue whose merged work the checker
+ * verifies (items of kind question and idea skip the checker, so never take it).
+ */
+export function smallIssue(
+  playbook: Playbook | null,
+  item: Pick<WorkItemRow, 'kind' | 'triage'>,
+  config: FactoryConfig,
+): boolean {
+  const checkerOn = config.policies.checker && !['question', 'idea'].includes(item.kind ?? '');
+  return isSmallIssue(
+    playbook,
+    item.triage as { size?: string | null; highRisk?: boolean } | null,
+    checkerOn,
+  );
 }
 
 /** Without a reported reset time, a usage-limited harness is tried again after this long (0019). */

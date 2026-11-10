@@ -27,6 +27,7 @@ export function buildCodexArgv(req: RunRequest, paths: RunPaths, resumeSessionId
 }
 
 type CodexItem = {
+  id?: string;
   type?: string;
   text?: string;
   command?: string;
@@ -57,12 +58,21 @@ export function parseCodexLine(line: string): LineInfo {
           kind: 'tool',
           text: `Bash: ${item.command ?? ''} (exit ${item.exit_code ?? '?'})`,
         });
+        // Docs/decisions/0066: a completed command is its call and its result at once.
+        const id = String(item.id ?? `cmd-${ts}-${item.command ?? ''}`);
+        info.activity = [
+          { type: 'call', id, tool: 'Bash', command: item.command ?? null, writes: false },
+          { type: 'result', id, isError: item.exit_code !== 0 },
+        ];
       } else if (item.type === 'file_change') {
         info.events.push({
           ts,
           kind: 'tool',
           text: `Edit: ${(item.changes ?? []).map((c) => c.path).join(', ')}`,
         });
+        info.activity = [
+          { type: 'call', id: String(item.id ?? ts), tool: 'Edit', command: null, writes: true },
+        ];
       } else if (item.type === 'mcp_tool_call')
         info.events.push({ ts, kind: 'tool', text: `MCP ${item.server}.${item.tool}` });
       else if (item.type === 'error') info.events.push({ ts, kind: 'error', text: item.message ?? 'error' });

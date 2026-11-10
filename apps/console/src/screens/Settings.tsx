@@ -1075,22 +1075,6 @@ export function Settings() {
             </div>
 
             <div className="stack-8 divider">
-              <span className="strong">Change size</span>
-              <div className="row-16">
-                {/* Docs/decisions/0065: -1 in the settings document is no limit. */}
-                <CostField
-                  text="Max changed lines per task"
-                  value={(c.checks?.max_diff_lines ?? -1) < 0 ? null : c.checks.max_diff_lines}
-                  fallback={800}
-                  min={1}
-                  testId="max-diff-lines"
-                  hint="Added plus removed lines; a larger diff fails the diff_size check and the task reworks."
-                  onChange={(v) => set('checks.max_diff_lines', v === null ? -1 : v)}
-                />
-              </div>
-            </div>
-
-            <div className="stack-8 divider">
               <span className="strong">Deploys and merges</span>
               <Toggle
                 id="p-preview"

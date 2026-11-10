@@ -4,3 +4,8 @@ default_chain: architect scopes → developer → tester runs regressions → re
 requires: [architect, tester, reviewer]
 order_rules: [tester_after_developers, reviewer_last]
 approval: required
+# Docs/decisions/0066: a small issue (size XS or S, not high risk) skips the chain above; the checker verifies.
+small:
+  sizes: [XS, S]
+  max_tasks: 2
+  chain: one developer task that makes the change and keeps every existing test passing

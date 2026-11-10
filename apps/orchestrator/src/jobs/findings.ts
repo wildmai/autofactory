@@ -1,4 +1,5 @@
 // Docs/decisions/0028: problems one task finds in another task's work reopen the task that owns them.
+import { isRetiredCheck } from '@factory/checks';
 import type { Finding, Review, WorkReport } from '@factory/contracts';
 import {
   type Db,
@@ -122,6 +123,7 @@ export async function findingsFor(db: Db, task: TaskRow) {
           .select()
           .from(checks)
           .where(and(eq(checks.taskId, taskId), eq(checks.cycle, cycle), eq(checks.ok, false)))
+          .then((rows) => rows.filter((c) => !isRetiredCheck(c.name)))
       : [];
     out.push({
       from: from ? { key: from.key, role: from.roleId } : { key: 'checker', role: 'checker' },

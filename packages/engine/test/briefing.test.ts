@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  HANDOFF_RULE,
   REPRODUCE_SECTION,
   UNTRUSTED_LINE,
   capBriefing,
+  compileCheckerPrompt,
   compileWorkerPrompt,
   fenceUntrusted,
+  howToWork,
 } from '../src/briefing';
 
 const issue = {
@@ -233,5 +236,115 @@ describe('capBriefing (section 11)', () => {
     expect(text).toContain('log tail');
     expect(text).toContain('D'.repeat(500));
     expect(text.length).toBeLessThanOrEqual(800);
+  });
+});
+
+describe('handoffs and the team (docs/decisions/0066)', () => {
+  const task = {
+    key: 'qa',
+    title: 'Edge tests',
+    goal: 'Test the export edge cases',
+    cycle: 1,
+    criteria: [{ id: 'AC1', text: 'empty export is tested' }],
+    allowedPaths: ['tests/**'],
+  };
+  const handoff = {
+    key: 'be',
+    title: 'Export endpoint',
+    role: 'backend',
+    summary: 'Added GET /export.',
+    files: ['src/export.ts'],
+    acceptance: [{ id: 'AC1', met: true, evidence: 'src/export.ts:12 streams rows; npm test 14/14' }],
+    commands: [{ cmd: 'npm test', exit_code: 0 }],
+    verified: ['test: npm test passed', 'forbidden_paths: 1 changed file(s) within allowed paths'],
+    risks: ['large exports are not paged'],
+  };
+
+  it("hands on the dependency's evidence, commands and the factory's own passed checks, to build on", () => {
+    const p = compileWorkerPrompt({
+      task,
+      workItemKey: 'GH #142',
+      forbiddenPaths: [],
+      dependencies: [handoff],
+      issue,
+      nonce: 'n',
+    });
+    expect(p).toContain(HANDOFF_RULE);
+    expect(p).toContain('### be: Export endpoint (backend)');
+    expect(p).toContain('Verified by the factory: test: npm test passed; forbidden_paths');
+    expect(p).toContain('AC1 met: src/export.ts:12 streams rows; npm test 14/14');
+    expect(p).toContain('Commands it ran: `npm test` (exit 0)');
+    expect(p).toContain('Risks it noted: large exports are not paged');
+    // A read-only checker of that work relies on the evidence instead of proving it again.
+    expect(howToWork(true)).toMatch(/rely on it; check yourself only what it does not cover/);
+    expect(howToWork(false)).toMatch(/stop and report: do not widen the investigation/);
+  });
+
+  it("shows the plan's shared objective and who owns which task", () => {
+    const p = compileWorkerPrompt({
+      task,
+      workItemKey: 'GH #142',
+      forbiddenPaths: [],
+      dependencies: [],
+      team: {
+        summary: 'Add CSV export with tests.',
+        assumptions: ['CSV only; JSON is a follow-up'],
+        tasks: [
+          { key: 'be', role: 'backend', title: 'Export endpoint', state: 'accepted', mine: false },
+          { key: 'qa', role: 'tester', title: 'Edge tests', state: 'running', mine: true },
+        ],
+      },
+      issue,
+      nonce: 'n',
+    });
+    expect(p).toContain('## The team');
+    expect(p).toContain('Everyone works toward one plan: Add CSV export with tests.');
+    expect(p).toContain('- CSV only; JSON is a follow-up');
+    expect(p).toContain('**qa** (you): tester, running');
+  });
+
+  it('says what changed in the configuration since the last round, before the old failures', () => {
+    const p = compileWorkerPrompt({
+      task: { ...task, cycle: 2 },
+      workItemKey: 'GH #142',
+      forbiddenPaths: [],
+      dependencies: [],
+      rework: {
+        failedChecks: [],
+        lowAcceptance: [{ id: 'AC1', p: 0.2 }],
+        supervisorNote: null,
+        changes: ['A person allowed Bash(curl:*) for your role.'],
+      },
+      issue,
+      nonce: 'n',
+    });
+    const changed = p.indexOf('## Changed since your last round');
+    expect(changed).toBeGreaterThan(0);
+    expect(changed).toBeLessThan(p.indexOf('## Rework'));
+    expect(p).toContain('no longer applies');
+  });
+
+  it('tells the checker which full checks already passed on its commit, and to verify only what they miss', () => {
+    const input = {
+      workItemKey: 'GH #142',
+      planSummary: 'Add CSV export.',
+      tasks: [{ ...handoff, goal: 'Add GET /export' }],
+      criteria: [{ id: 'be/AC1', text: 'returns CSV' }],
+      checks: [{ name: 'test', command: 'npm test', required: true }],
+      recheck: null,
+      issue,
+      nonce: 'n',
+    };
+    const fresh = compileCheckerPrompt(input);
+    expect(fresh).toContain('and run the checks below');
+    expect(fresh).toContain('- test: `npm test`');
+    expect(fresh).toContain('Evidence: AC1 met (src/export.ts:12 streams rows');
+    const verified = compileCheckerPrompt({
+      ...input,
+      verified: { commit: '0123456789abcdef', checks: ['test: npm test passed'] },
+    });
+    expect(verified).not.toContain('and run the checks below');
+    expect(verified).toContain('already ran the full checks on this merged commit (0123456789ab)');
+    expect(verified).toContain('Do not run them again.');
   });
 });

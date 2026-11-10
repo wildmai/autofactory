@@ -24,7 +24,12 @@ export type WorkerBriefingInput = {
   /** The command checks the factory runs after the run (docs/decisions/0014). */
   checks?: Array<{ name: string; command: string; required: boolean }>;
   /** Work this task builds on; `files` are the files it changed (docs/decisions/0040). */
-  dependencies: Array<{ key: string; title: string; summary: string; files?: string[] }>;
+  dependencies: Array<Handoff>;
+  /**
+   * Docs/decisions/0066: the team's shared objective: the plan's summary and assumptions, and every task with its
+   * role and state, so each agent knows what it owns and what others own.
+   */
+  team?: TeamView | null;
   /** Docs/decisions/0040: the repository's layout, so the agent starts without surveying it. */
   project?: ProjectMap | null;
   /**
@@ -39,6 +44,8 @@ export type WorkerBriefingInput = {
     mergeConflicts?: string[];
     /** Tool calls the CLI refused in the last cycle (docs/decisions/0023). */
     deniedTools?: string[];
+    /** Docs/decisions/0066: configuration changes since the last decision (settings, the role, its tools). */
+    changes?: string[];
     /** Docs/decisions/0028: this accepted task was reopened for problems another task found in it. */
     findings?: Array<{
       from: { key: string; role: string };
@@ -57,6 +64,81 @@ export type WorkerBriefingInput = {
   /** Injected for deterministic tests. */
   nonce?: string;
 };
+
+/**
+ * Docs/decisions/0066: what an accepted task hands to the tasks that build on it: its report, the evidence for each
+ * criterion, the commands it ran, and the checks the factory itself ran and passed on that work.
+ */
+export type Handoff = {
+  key: string;
+  title: string;
+  summary: string;
+  files?: string[];
+  role?: string;
+  acceptance?: Array<{ id: string; met: boolean; evidence: string }>;
+  commands?: Array<{ cmd: string; exit_code: number | null }>;
+  /** The factory's own checks on the accepted cycle, as `name: summary`, all passed. */
+  verified?: string[];
+  risks?: string[];
+};
+
+export type TeamView = {
+  summary: string;
+  assumptions: string[];
+  tasks: Array<{ key: string; role: string; title: string; state: string; mine: boolean }>;
+};
+
+const clip = (s: string, n: number) => {
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+/** Docs/decisions/0066: the "build on it, do not redo it" rule every handoff carries. */
+export const HANDOFF_RULE =
+  'These tasks are accepted: the factory ran its checks on their work and judged their evidence. Your branch contains that work. Build on it: do not re-run, re-review or re-investigate what they established unless your change touches it or something you see contradicts it; if so, say what and why in your report.';
+
+export function handoffSection(deps: Handoff[]): string {
+  const blocks = deps.map((d) => {
+    const lines = [`### ${d.key}: ${d.title}${d.role ? ` (${d.role})` : ''}`, d.summary];
+    if (d.verified?.length) lines.push(`Verified by the factory: ${d.verified.join('; ')}.`);
+    if (d.acceptance?.length)
+      lines.push(
+        `Evidence:\n${list(d.acceptance.map((a) => `${a.id} ${a.met ? 'met' : 'not met'}: ${clip(a.evidence, 300)}`))}`,
+      );
+    if (d.commands?.length)
+      lines.push(
+        `Commands it ran: ${d.commands
+          .slice(0, 12)
+          .map((c) => `\`${clip(c.cmd, 120)}\` (exit ${c.exit_code ?? '?'})`)
+          .join(', ')}`,
+      );
+    if (d.risks?.length)
+      lines.push(
+        `Risks it noted: ${d.risks
+          .slice(0, 5)
+          .map((r) => clip(r, 200))
+          .join('; ')}`,
+      );
+    return lines.join('\n');
+  });
+  return `## Work this task builds on\n\n${HANDOFF_RULE}\n\n${blocks.join('\n\n')}`;
+}
+
+export function teamSection(t: TeamView): string {
+  return [
+    '## The team',
+    `Everyone works toward one plan: ${clip(t.summary, 1200)}`,
+    ...(t.assumptions.length
+      ? [`Decided for this plan:\n${list(t.assumptions.map((a) => clip(a, 300)))}`]
+      : []),
+    `Tasks (yours is marked; the others own their own paths, so report problems in their work as findings):\n${list(
+      t.tasks.map(
+        (x) =>
+          `${x.mine ? '**' : ''}${x.key}${x.mine ? '** (you)' : ''}: ${x.role}, ${x.state} — ${clip(x.title, 120)}`,
+      ),
+    )}`,
+  ].join('\n\n');
+}
 
 /** The top two levels of the repository's files and the head of its README (docs/decisions/0040). */
 export type ProjectMap = { entries: string[]; readme: string | null };
@@ -78,7 +160,8 @@ export function howToWork(readOnly: boolean): string {
   const steps = readOnly
     ? [
         'Read the files under "Start here", if any, and the ones your goal names. Open other files only when you need them.',
-        'Check each acceptance criterion against the change: open the file, run the test, look at the output.',
+        'Where the work you build on already gives evidence for a criterion, rely on it; check yourself only what it does not cover.',
+        'Check each remaining acceptance criterion against the change: open the file, run the test, look at the output.',
         'In your summary, give one line per criterion: its id, met or not met, and the evidence (file:line, test name or command output).',
         'Tie each finding to its criterion with `criterion_id`. Approve unless a blocker or major finding remains.',
       ]
@@ -87,6 +170,7 @@ export function howToWork(readOnly: boolean): string {
         "Make the smallest change that meets every acceptance criterion, inside your paths, in the project's existing style and structure.",
         'Run the checks as written and fix what fails in your paths.',
         'Report, for each criterion, where it is met (file:line) or the command you ran and what it showed.',
+        'Once every criterion is met and the checks pass, stop and report: do not widen the investigation or polish beyond the criteria. Follow-ups go under follow_ups.',
       ];
   return `## How to work\n\n${steps.map((x, n) => `${n + 1}. ${x}`).join('\n')}`;
 }
@@ -194,11 +278,8 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
       ].join('\n\n'),
     );
   }
-  if (i.dependencies.length) {
-    sections.push(
-      `## Work this task builds on\n\n${i.dependencies.map((d) => `### ${d.key}: ${d.title}\n${d.summary}`).join('\n\n')}`,
-    );
-  }
+  if (i.team) sections.push(teamSection(i.team));
+  if (i.dependencies.length) sections.push(handoffSection(i.dependencies));
   for (const f of i.rework?.findings ?? []) {
     const parts = [
       `## Findings from ${f.from.key} (${f.from.role})`,
@@ -227,6 +308,15 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
           ),
         ),
         ...r.fixes.map((f) => `### Fix by ${f.key}\n${f.summary}`),
+      ].join('\n\n'),
+    );
+  }
+  if (i.rework?.changes?.length) {
+    sections.push(
+      [
+        '## Changed since your last round',
+        list(i.rework.changes),
+        'Work to the current goal, criteria, checks and tools. A failure or note below that came from the old settings (a tool that was refused, a check or limit that is gone) no longer applies.',
       ].join('\n\n'),
     );
   }
@@ -293,9 +383,14 @@ export function capBriefing(sections: BriefingSection[], cap = SUPERVISOR_BRIEFI
 export type CheckerBriefingInput = {
   workItemKey: string;
   planSummary: string;
-  tasks: Array<{ key: string; title: string; goal: string; summary: string }>;
+  tasks: Array<{ key: string; title: string; goal: string; summary: string } & Partial<Handoff>>;
   criteria: Criterion[];
   checks: Array<{ name: string; command: string; required: boolean }>;
+  /**
+   * Docs/decisions/0066: the full checks the factory already ran on this exact merged commit, all passed. The checker
+   * does not run them again.
+   */
+  verified?: { commit: string; checks: string[] } | null;
   /** A later round: what the checker reported last time, and the owners' fixes since. */
   recheck: {
     items: Array<{ severity: string; file: string; line: number | null; title: string; owner: string }>;
@@ -311,11 +406,27 @@ export function compileCheckerPrompt(i: CheckerBriefingInput): string {
   const nonce = i.nonce ?? newNonce();
   const sections = [
     `# Check ${i.workItemKey}: the merged work`,
-    'Every task of the plan is accepted and merged into the branch in your worktree. Check the merged change against the issue, as a user would: build and run it, exercise what the issue asks for end to end, and run the checks below. Do not change files; your worktree is thrown away.',
-    `## Plan\n\n${i.planSummary}\n\n${list(i.tasks.map((t) => `${t.key}: ${t.title}. ${t.goal}\n  Report: ${t.summary}`))}`,
+    `Every task of the plan is accepted and merged into the branch in your worktree. Check the merged change against the issue, as a user would: build and run it, exercise what the issue asks for end to end${i.verified?.checks.length ? '' : ', and run the checks below'}. Do not change files; your worktree is thrown away. When every criterion has its evidence, stop and report.`,
+    `## Plan\n\n${i.planSummary}\n\n${list(
+      i.tasks.map((t) =>
+        [
+          `${t.key}: ${t.title}. ${t.goal}`,
+          `  Report: ${t.summary}`,
+          ...(t.acceptance?.length
+            ? [
+                `  Evidence: ${t.acceptance.map((a) => `${a.id} ${a.met ? 'met' : 'not met'} (${clip(a.evidence, 200)})`).join('; ')}`,
+              ]
+            : []),
+        ].join('\n'),
+      ),
+    )}`,
     `## Criteria\n\nFor each one, say whether it is met and give the evidence (the command you ran and what it showed). A criterion you cannot prove is not met.\n\n${list(i.criteria.map((c) => `${c.id}: ${c.text}`))}`,
   ];
-  if (i.checks.length)
+  if (i.verified?.checks.length)
+    sections.push(
+      `## Checks\n\nThe factory already ran the full checks on this merged commit (${i.verified.commit.slice(0, 12)}) and they passed:\n${list(i.verified.checks)}\n\nDo not run them again. Spend your time on what they do not cover: the issue's behaviour end to end, as a user would see it. The tasks' evidence above is accepted; check a criterion again only where the merged result could differ from what its task saw.`,
+    );
+  else if (i.checks.length)
     sections.push(
       `## Checks\n\n${list(i.checks.map((c) => `${c.name}${c.required ? '' : ' (optional)'}: \`${c.command}\``))}`,
     );
@@ -323,7 +434,7 @@ export function compileCheckerPrompt(i: CheckerBriefingInput): string {
     sections.push(
       [
         '## Recheck',
-        'You reported these problems last time. Their owners fixed them, and your worktree has the fixes. Check everything again, not only these.',
+        'You reported these problems last time. Their owners fixed them, and your worktree has the fixes. Check these fixes and whatever they could affect; what you verified last time and no fix touched stays verified.',
         list(
           i.recheck.items.map(
             (x) =>

@@ -14,9 +14,9 @@ import {
   newNonce,
 } from '@factory/engine';
 import { LEVEL_P } from '@factory/jev';
-import { parseRoleSpec, thresholdsFor } from '@factory/registry';
+import { type Playbook, parseRoleSpec, thresholdsFor } from '@factory/registry';
 import type { AppContext, LearnInput, PlanOutcome, ProjectRow, Supervisor, TriageResult } from '../context';
-import { configOf, playbookFor, roleUnavailable } from '../context';
+import { configOf, playbookFor, roleUnavailable, smallIssue } from '../context';
 import { peopleComments } from '../conversation';
 import { candidatesSection, duplicateCandidates } from '../duplicates';
 import { latestRun } from '../effects';
@@ -103,8 +103,11 @@ export const OPEN_POINTS = [
 // Docs/decisions/0022: only a question for the issue's author waits for a person; the supervisor decides the rest.
 const ESCALATE_RULE =
   'Escalate only when the issue lacks information that only its author can give, and put that one question in question_for_human. Do not escalate to pick between ways to continue, for a tool or permission the agent lacked, or for evidence it could not attach: choose the action yourself.';
-const DECIDE_RULES = `## Rules\n\nPick accept, rework, replan, retry or escalate. Never accept when a required check failed. Give rework instructions when you choose rework. ${ESCALATE_RULE}`;
-const RECOVER_RULES = `## Rules\n\nThe factory would escalate this task (the reason is in the facts). Finish the work without a person instead:\n- accept: the run succeeded, every required check passed, and the work is good enough; evidence that is missing can be proven by a later task.\n- rework: give the agent exact instructions. Answer its open questions yourself with best practice and the issue text, and say how to get around what blocked it.\n- retry: the failure looks transient.\n- replan: the task cannot succeed as planned (wrong role, a tool the role does not have, a wrong split). Say in the reason what the new plan must change.\n${ESCALATE_RULE}`;
+// Docs/decisions/0066: the supervisor judges from the facts; it does not redo the agent's or Jev's work.
+const JUDGE_RULE =
+  "Decide from the facts above: the agent's evidence per criterion, Jev's answers and the factory's own check results. Do not re-run the checks or re-investigate the change; when evidence is missing, that is a rework that says what to prove, not something to prove yourself. A problem with the factory's settings, tools or permissions, or with the plan itself, is not the agent's to fix by reworking: replan (a role or split that can do it) or escalate it.";
+const DECIDE_RULES = `## Rules\n\n${JUDGE_RULE}\n\nPick accept, rework, replan, retry or escalate. Never accept when a required check failed. Give rework instructions when you choose rework. ${ESCALATE_RULE}`;
+const RECOVER_RULES = `## Rules\n\n${JUDGE_RULE}\n\nThe factory would escalate this task (the reason is in the facts). Finish the work without a person instead:\n- accept: the run succeeded, every required check passed, and the work is good enough; evidence that is missing can be proven by a later task.\n- rework: give the agent exact instructions. Answer its open questions yourself with best practice and the issue text, and say how to get around what blocked it.\n- retry: the failure looks transient.\n- replan: the task cannot succeed as planned (wrong role, a tool the role does not have, a wrong split). Say in the reason what the new plan must change.\n${ESCALATE_RULE}`;
 
 /**
  * Docs/decisions/0040: a task's goal is the agent's whole assignment. Written for an agent new to the repository,
@@ -121,7 +124,24 @@ export const GOAL_RULES = [
  * it (a spec, a styling check, a test run and a review of nothing) cost four runs and a person's review of an empty PR.
  */
 export const NO_CHANGE_RULE =
-  'Read the code the issue is about before planning. If it already does what the issue asks (the reported bug does not happen, the requested feature is there), set no_change to the reason a person can check, naming the files and lines that show it, and return no tasks. Otherwise set no_change to null. Do not plan tasks that only confirm that nothing needs to change.';
+  'Open only the few files the issue, the triage areas or the repository map point to: enough to plan, not the investigation a task will do. If they already show that the code does what the issue asks (the reported bug does not happen, the requested feature is there), set no_change to the reason a person can check, naming the files and lines that show it, and return no tasks. Otherwise set no_change to null. Do not plan tasks that only confirm that nothing needs to change.';
+
+/**
+ * Docs/decisions/0066: the supervisor assigns and coordinates; the agents investigate. Each planned task does its own
+ * reading, and later tasks build on what earlier ones verified instead of verifying it again.
+ */
+export const TEAM_RULES = [
+  'You coordinate; the agents investigate. Put what you learned while planning into the goals (files, lines, decisions) so no task has to find it again.',
+  "Plan each fact to be established once: a later task receives the earlier tasks' reports, evidence and check results, so do not plan tasks that re-verify, re-review or write up accepted work. The factory's checker verifies the merged work against the issue at the end.",
+].join('\n');
+
+/** Docs/decisions/0066: the small-issue path of the playbook, as the supervisor reads it. */
+export function smallIssueSection(playbook: Playbook, size: string): BriefingSection {
+  return {
+    name: 'small',
+    full: `## Small issue (size ${size})\n\nPlan at most ${playbook.small.max_tasks} task(s): ${playbook.small.chain}. The playbook's other roles and order rules do not apply here: no analyst spec, separate tester, reviewer or report task. The checker verifies the merged work end to end.`,
+  };
+}
 
 /** Docs/decisions/0045: the commands the factory runs, so goals and criteria name real ones. */
 export function checksSection(config: ReturnType<typeof configOf>): BriefingSection {
@@ -177,6 +197,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     const config = configOf(project);
     const playbook = playbookFor(ctx.registry, item);
     const triage = item.triage as TriageResult | null;
+    const small = playbook && triage?.size && smallIssue(playbook, item, config) ? playbook : null;
     const installed = (['claude_code', 'codex'] as const).filter((h) => ctx.harnessAvailable(h, config));
     const sections: BriefingSection[] = [
       {
@@ -193,6 +214,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
           ? `## Playbook: ${playbook.kind}\n\nDefault chain: ${playbook.default_chain}\nRequired roles: ${playbook.requires.join(', ') || 'none'}\nOrder rules: ${playbook.order_rules.join(', ') || 'none'}${playbook.spec_when_readiness_below ? `\nAn analyst spec task comes first when readiness is below ${playbook.spec_when_readiness_below}.` : ''}`
           : '## Playbook\n\n(none for this kind)',
       },
+      ...(small ? [smallIssueSection(small, triage!.size!)] : []),
       { name: 'roles', full: await roleCatalog(ctx) },
       {
         name: 'limits',
@@ -250,7 +272,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     sections.push(await issueSection(ctx, project, item));
     sections.push({
       name: 'output',
-      full: `## Output\n\nReturn ${mode === 'replan' ? 'the next version of the plan' : 'a plan'} matching the provided schema: tasks a single role can finish in one cycle, with keys, roles, dependencies, allowed paths, acceptance criteria and estimates in minutes.\n\n${GOAL_RULES}${mode === 'replan' ? ' An accepted task listed again with the same key and role is kept as accepted and does not run again; give work that must be redone a new key.' : ''}\n\n${NO_CHANGE_RULE}`,
+      full: `## Output\n\nReturn ${mode === 'replan' ? 'the next version of the plan' : 'a plan'} matching the provided schema: tasks a single role can finish in one cycle, with keys, roles, dependencies, allowed paths, acceptance criteria and estimates in minutes.\n\n${TEAM_RULES}\n${GOAL_RULES}${mode === 'replan' ? ' An accepted task listed again with the same key and role is kept as accepted and does not run again; give work that must be redone a new key.' : ''}\n\n${NO_CHANGE_RULE}`,
     });
     const r = await runRole(ctx, {
       project,
@@ -260,6 +282,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       schema: getSchema('plan'),
       prompt: capBriefing(sections),
       label: mode,
+      scope: 'plan',
     });
     if (!r.ok || !r.output)
       return { ok: false, errors: [`The supervisor run failed: ${r.error ?? 'no output'}`], runId: r.runId };
@@ -290,6 +313,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       schema: getSchema('decision'),
       prompt,
       label: 'decide',
+      scope: 'judge',
     });
     if (!r.ok || !r.output) {
       return {
@@ -329,6 +353,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       schema: getSchema('triage'),
       prompt,
       label: 'triage',
+      scope: 'judge',
     });
     if (!r.ok || !r.output) {
       return {
@@ -375,6 +400,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       schema: getSchema('preferences'),
       prompt: learnPrompt(item, input),
       label: 'learn',
+      scope: 'judge',
     });
     const out = r.ok ? (r.output as Preferences | null) : null;
     return { preferences: out?.preferences ?? [], runId: r.runId };

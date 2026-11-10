@@ -444,7 +444,11 @@ export const events = pgTable(
     data: jsonb('data').notNull(),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
-  (t) => [index('events_project_id_id_idx').on(t.projectId, t.id)],
+  (t) => [
+    index('events_project_id_id_idx').on(t.projectId, t.id),
+    // Docs/decisions/0066: a work item's timeline (PDCA timing) reads its events in order.
+    index('events_work_item_id_id_idx').on(t.workItemId, t.id),
+  ],
 );
 
 /**

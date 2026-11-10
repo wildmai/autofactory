@@ -239,3 +239,27 @@ describe('widenNeededPaths (docs/decisions/0049)', () => {
     expect(widenNeededPaths(fe, new Map([['T1', ['infra/prod/a.tf']]]), ['infra/prod/']).widened).toEqual([]);
   });
 });
+
+describe('small issues (docs/decisions/0066)', () => {
+  const small = (kind: string) => ctx({ playbook: playbooks.get(kind)!, small: true, readiness: 2 });
+
+  it('accepts one developer task for a small bug or feature, without the playbook chain', () => {
+    const fix = plan([task('fix', 'backend', { allowed_paths: ['src/**', 'tests/**'] })]);
+    expect(validatePlan(fix, small('bug'))).toEqual([]);
+    expect(validatePlan(fix, small('feature'))).toEqual([]);
+    // The same plan for an issue that is not small misses the playbook's roles.
+    expect(validatePlan(fix, ctx({ playbook: playbooks.get('bug')! })).join()).toMatch(/requires role/);
+  });
+
+  it("rejects more tasks than the playbook's small path allows, and says why", () => {
+    const errors = validatePlan(featurePlan(), small('feature'));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/small issue: plan at most 2 task/);
+    expect(errors[0]).toMatch(/checker verifies the merged work/);
+  });
+
+  it('every playbook has a small path for sizes XS and S', () => {
+    for (const kind of ['bug', 'feature', 'refactor', 'ops', 'docs'])
+      expect(playbooks.get(kind)!.small).toMatchObject({ sizes: ['XS', 'S'], max_tasks: 2 });
+  });
+});

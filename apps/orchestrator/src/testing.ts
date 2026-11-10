@@ -64,6 +64,7 @@ export async function createTestApp(
 
 export type { Supervisor } from './context';
 export { skeletonSupervisor } from './strategies/skeleton';
+export { releaseRetiredEscalations } from './retired';
 
 /** Polls until `fn` returns a truthy value. */
 export async function waitFor<T>(

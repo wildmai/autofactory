@@ -1,3 +1,4 @@
+import { isRetiredCheck } from '@factory/checks';
 import type { Plan } from '@factory/contracts';
 import {
   type TxContext,
@@ -152,6 +153,15 @@ export class FactorySink implements EffectSink {
           for (const t of esc) await this.ctx.engine.task(t.id, { type: 'command.approve' }, { tx });
           break;
         }
+        case 'tasks.redecide_escalated': {
+          const esc = await tx.db
+            .select({ id: tasks.id })
+            .from(tasks)
+            .where(and(eq(tasks.workItemId, item.id), eq(tasks.state, 'escalated')));
+          for (const t of esc)
+            await this.ctx.engine.task(t.id, { type: 'escalation.obsolete', reason: e.reason }, { tx });
+          break;
+        }
         case 'schedule':
           await this.send(tx, 'tick', {}, 'tick');
           break;
@@ -216,7 +226,8 @@ export class FactorySink implements EffectSink {
           const failed = await tx.db
             .select({ name: checks.name, summary: checks.summary, detail: checks.detail })
             .from(checks)
-            .where(and(eq(checks.taskId, task.id), eq(checks.cycle, task.cycle), eq(checks.ok, false)));
+            .where(and(eq(checks.taskId, task.id), eq(checks.cycle, task.cycle), eq(checks.ok, false)))
+            .then((rows) => rows.filter((c) => !isRetiredCheck(c.name)));
           await this.comment(
             tx,
             item,

@@ -67,6 +67,7 @@ import { type NotifyData, notifyJob } from './notify';
 import { OutboxSender } from './outbox';
 import { type LearnJobData, learnJob } from './preferences';
 import { RESUMABLE_ITEM_STATES, resumeItemStep, resumeTask } from './resume';
+import { releaseRetiredEscalations } from './retired';
 import { schedulesJob, syncSchedules } from './schedules';
 import { createJevJudgments, jevClientFor } from './strategies/jev';
 import { roleTestJob } from './strategies/role-test';
@@ -585,6 +586,10 @@ export async function recover(ctx: AppContext): Promise<void> {
       ),
     );
   for (const w of items) await resumeItemStep(ctx, w);
+  // Docs/decisions/0066: work the retired change-size limit escalated is decided again.
+  await releaseRetiredEscalations(ctx).catch((err) =>
+    ctx.logger.error({ err }, 'could not release work escalated by a retired check'),
+  );
   if (abandoned.length || stale.length || stuck.length || items.length)
     ctx.logger.info(
       { jobs: abandoned.length, runs: stale.length, tasks: stuck.length, items: items.length },

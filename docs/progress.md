@@ -848,3 +848,9 @@ the Timing tab shows every PDCA phase and attempt, and the change-size limit is 
 - Tests: workspace (tidy, recreate after removal), harness (scratch removed, temp env), maintenance (cleanup rule),
   e2e/fake/tidy.test.ts (merged item, accepted tasks, a dead PR write revived on approval).
 
+
+## autofactory 0.9.0
+
+Decisions 0068 and 0069: text written while the change-size limit existed no longer steers agents (no more hunting
+for a `diff_size` guardrail), and finished work cleans up after itself: run temp files when a run ends, a task's
+worktree once it is merged, and a done item's PR check, worktrees and local branches right away.

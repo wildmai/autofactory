@@ -9,6 +9,7 @@ import { loadEnv } from '@factory/orchestrator/env';
 import { type LogFormat, guardProcess } from '@factory/orchestrator/logger';
 import { type ImportResult, importProject } from '@factory/orchestrator/projects';
 import { scheduleBackups } from './backup';
+import { type Gateway, caddyCheck, gatewayFrom, publicUrlOf, startGateway } from './gateway';
 import {
   DEFAULT_PG_PORT,
   DEFAULT_PORT,
@@ -53,6 +54,9 @@ export type RunningFactory = {
   home: string;
   database: { embedded: boolean; url: string };
   logFile: string | null;
+  /** Docs/decisions/0070: the HTTPS address Caddy serves the factory at, or FACTORY_PUBLIC_URL; null when local. */
+  publicUrl: string | null;
+  gateway: Gateway | null;
   /** The projects imported from project files at start (docs/decisions/0057). */
   projects: ImportResult[];
   checks: EnvCheck[];
@@ -75,8 +79,11 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
   const port = o.port ?? splitBind(settings.FACTORY_BIND)?.port ?? DEFAULT_PORT;
   const base = `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`;
   await assertPortFree(host, port, base);
+  // Docs/decisions/0070: Caddy in front for HTTPS; the factory stays on its local address behind it.
+  const gatewayConfig = gatewayFrom(settings);
+  const publicUrl = settings.FACTORY_PUBLIC_URL ?? (gatewayConfig ? publicUrlOf(gatewayConfig) : null);
   // Section 13.3: beyond localhost, the console and webhooks need FACTORY_PUBLIC_URL and TLS in front.
-  if (!['127.0.0.1', 'localhost', '::1'].includes(host) && !settings.FACTORY_PUBLIC_URL)
+  if (!['127.0.0.1', 'localhost', '::1'].includes(host) && !publicUrl)
     out.warn(
       `Listening on ${host} without FACTORY_PUBLIC_URL: put TLS in front and set it before exposing the console.`,
     );
@@ -87,6 +94,7 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
     embeddedPostgres: !externalDb,
     github: hasGithubToken(home, settings),
   });
+  if (gatewayConfig) checks.push(await caddyCheck(gatewayConfig));
   out.checks(formatChecks(checks));
   const fatal = checks.filter((c) => c.status === 'fail' && (c.id === 'node' || c.id === 'postgres'));
   if (fatal.length) throw new Error(`Cannot start: ${fatal.map((c) => `${c.label}: ${c.fix}`).join(' ')}`);
@@ -125,6 +133,7 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
     DATABASE_URL: databaseUrl,
     FACTORY_HOME: home,
     FACTORY_BIND: `${host}:${port}`,
+    ...(publicUrl ? { FACTORY_PUBLIC_URL: publicUrl } : {}),
     FACTORY_CONSOLE_DIR: settings.FACTORY_CONSOLE_DIR ?? assets.consoleDir,
     FACTORY_CONFIG_DIR: settings.FACTORY_CONFIG_DIR ?? assets.configDir,
     LOG_LEVEL: o.logLevel ?? settings.LOG_LEVEL ?? 'info',
@@ -183,6 +192,20 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
     }
   }
 
+  let gateway: Gateway | null = null;
+  if (gatewayConfig) {
+    const address = app.server?.server.address();
+    const actualPort = address && typeof address === 'object' ? address.port : port;
+    const local = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+    out.step(`Starting Caddy for ${publicUrlOf(gatewayConfig)}…`);
+    gateway = await startGateway({
+      home,
+      config: gatewayConfig,
+      upstream: `${local.includes(':') ? `[${local}]` : local}:${actualPort}`,
+      out,
+    });
+  }
+
   const signInUrl = `${base}/#token=${encodeURIComponent(appEnv.FACTORY_ADMIN_TOKEN)}`;
   // Docs/decisions/0060: the embedded database is this factory's alone, so it keeps a nightly backup of it.
   const stopBackups = pgOptions ? scheduleBackups(app.ctx.database.pool, home, app.ctx.logger) : () => {};
@@ -194,12 +217,15 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
     home,
     database: { embedded: pg !== null, url: databaseUrl },
     logFile,
+    publicUrl,
+    gateway,
     projects,
     checks,
     async stop() {
       if (stopped) return;
       stopped = true;
       stopBackups();
+      await gateway?.stop();
       await app.stop();
       await pg?.stop();
     },

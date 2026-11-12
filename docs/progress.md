@@ -854,3 +854,13 @@ the Timing tab shows every PDCA phase and attempt, and the change-size limit is 
 Decisions 0068 and 0069: text written while the change-size limit existed no longer steers agents (no more hunting
 for a `diff_size` guardrail), and finished work cleans up after itself: run temp files when a run ends, a task's
 worktree once it is merged, and a done item's PR check, worktrees and local branches right away.
+
+## HTTPS with Caddy (0070)
+
+- `factory gateway <domain|IP>` (status, off, `--email`, `--internal`, `--upstream`); `factory start` runs Caddy beside
+  the factory with the certificate in `~/.factory/gateway`: Let's Encrypt for a domain, its short-lived IP certificate
+  for a public IP, Caddy's own CA for a private one. Banner, `factory token` and `factory doctor` show it.
+- `scripts/install.sh --https <domain|IP|auto>` installs Caddy if missing or too old, allows ports 80/443, and runs
+  `factory gateway`.
+- Tests: apps/cli/test/gateway.test.ts (addresses, Caddyfiles, doctor check, the command, a supervised Caddy that
+  crashes once). Checked by hand with Caddy 2.11.9: every generated Caddyfile adapts; a live proxy streams SSE.

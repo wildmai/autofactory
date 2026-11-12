@@ -57,11 +57,36 @@ uses another file. Use `FACTORY_LINEAR_TOKEN` for Linear.
 | `factory doctor` | Check git, gh, claude, codex, docker and the database |
 | `factory logs [-f] [--level warn] [--json]` | Print or follow the log file |
 | `factory token` | Print the admin token and sign-in link |
+| `factory gateway <domain or IP> [--email e] [--internal]` | HTTPS with Caddy, certificate fetched and renewed by itself (below) |
+| `factory gateway [status\|off]` | Show or turn off the HTTPS gateway |
 | `factory uninstall [--yes] [--keep-data]` | Remove the service, stop the built-in Postgres and delete `~/.factory` |
 | `factory help` | All options |
 
 Useful `start` options: `--port`, `--host`, `--config`, `--database-url`, `--log-level`,
 `--log-format pretty|json`, `--log-file <path|none>`, `--no-open`.
+
+## HTTPS
+
+`factory gateway <address>` puts [Caddy](https://caddyserver.com) in front of the factory. `factory start` (and the
+service) then runs Caddy on ports 80 and 443 beside the factory, which stays on `127.0.0.1`. Caddy gets the
+certificate and renews it by itself:
+
+| Address | Certificate |
+| --- | --- |
+| A domain (`factory.example.com`) | Let's Encrypt. Point its DNS at this machine. |
+| A public IP (`54.12.3.4`), no domain | Let's Encrypt's short-lived IP certificate (about 6 days, renewed automatically). Needs Caddy 2.10 or newer. |
+| A private IP (`192.168.1.20`), or `--internal` | Caddy's own CA. Browsers trust it once its root (`~/.factory/gateway/data/caddy/pki/authorities/local/root.crt`) is installed; GitHub cannot send webhooks to it. |
+
+For Let's Encrypt, ports 80 and 443 must reach this machine from the internet (open them in the cloud firewall or
+security group). On Linux, Caddy needs the right to open them as your user:
+`sudo setcap cap_net_bind_service=+ep "$(command -v caddy)"`. The console is then at `https://<address>`, and the
+webhook URL is `https://<address>/webhooks/github`. Caddy's log is `~/.factory/logs/caddy.log`.
+
+`scripts/install.sh --https <domain|IP|auto>` does all of this in one go: it installs Caddy if missing (or too old),
+allows the ports, and runs `factory gateway`. `auto` uses this machine's public IP.
+
+Caddy on another machine (a gateway host): `factory gateway <address> --upstream <factory-host>:<port>` prints its
+Caddyfile and sets `FACTORY_PUBLIC_URL`; start the factory with `--host` on an address only the gateway can reach.
 
 ## Logs
 
@@ -81,7 +106,9 @@ current folder or a `DATABASE_URL` meant for another app.
 | `FACTORY_HOME` | `~/.factory` |
 | `FACTORY_DATABASE_URL` | unset: built-in Postgres on port 7301 (`FACTORY_PG_PORT`) |
 | `FACTORY_BIND` | `127.0.0.1:7300` |
-| `FACTORY_PUBLIC_URL` | unset. Set it, with TLS in front, to receive webhooks from GitHub or Linear; without it the factory polls every `FACTORY_POLL_SECONDS` |
+| `FACTORY_PUBLIC_URL` | unset, or `https://<address>` with a gateway. Set it, with TLS in front, to receive webhooks from GitHub or Linear; without it the factory polls every `FACTORY_POLL_SECONDS` |
+| `FACTORY_GATEWAY_ADDRESS`, `FACTORY_GATEWAY_EMAIL`, `FACTORY_GATEWAY_TLS` | unset. Written by `factory gateway`: the domain or IP Caddy serves, the ACME contact, `internal` for Caddy's own CA |
+| `FACTORY_CADDY_BIN` | `caddy` on the PATH |
 | `FACTORY_POLL_SECONDS` | `300`: how often each GitHub or Linear binding is checked for labelled issues and new comments; at least `30` |
 | `JEV_API_KEY` | unset: the supervisor agent makes the triage and acceptance judgments |
 | `LOG_LEVEL`, `FACTORY_LOG_FORMAT`, `FACTORY_LOG_FILE` | `info`, by terminal, `~/.factory/logs/factory.log` |

@@ -17,6 +17,7 @@ the first project and starts it:
 ```sh
 bash scripts/install.sh                                     # asks for the repository, token, label, test command
 bash scripts/install.sh --yes --repo acme/shop --test "npm test" --background
+bash scripts/install.sh --repo acme/shop --https auto       # + HTTPS on this machine's public IP (Caddy)
 curl -fsSL <where you host install.sh> | bash -s -- --repo acme/shop   # same, piped
 ```
 

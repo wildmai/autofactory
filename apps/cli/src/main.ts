@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { runDoctor } from '@factory/orchestrator/doctor';
 import type { LogFormat } from '@factory/orchestrator/logger';
 import { runBackup, runRestore } from './backup';
+import { caddyCheck, gatewayFrom, publicUrlOf, runGateway } from './gateway';
 import {
   DEFAULT_PORT,
   ENV_FILE,
@@ -29,6 +30,8 @@ Usage
   factory doctor              Check git, gh, claude, codex, docker and the database
   factory logs [-f]           Print (or follow) the log file
   factory token               Print the console admin token and sign-in link
+  factory gateway <address>   HTTPS with Caddy for a domain or IP: the certificate is fetched and renewed by itself
+  factory gateway [status|off]
   factory backup              Write a backup of the factory database to ~/.factory/backups (the newest 7 stay)
   factory restore <file>      Replace the factory database with a backup (with the factory stopped)
   factory service <action>    install | uninstall | status: run as a systemd user service that restarts itself
@@ -54,6 +57,13 @@ Init options
   --branch <name>       Default branch (default main)
   --test <command>      Test command run on every change
   --jev-key <key>       Jev API key
+
+Gateway options (docs/decisions/0070)
+  <address>             A domain (Let's Encrypt), a public IP (Let's Encrypt short-lived IP certificate),
+                        or a private IP (Caddy's own CA); \`factory start\` then runs Caddy on ports 80 and 443
+  --email <address>     Contact for the certificate authority (optional)
+  --internal            Use Caddy's own CA even for a public address
+  --upstream <host:port> Caddy runs on another machine: print its Caddyfile, proxying to this factory there
 
 Logs options
   -f, --follow          Keep printing new lines
@@ -107,6 +117,9 @@ const OPTIONS = {
   lines: { type: 'string', short: 'n' },
   level: { type: 'string' },
   json: { type: 'boolean' },
+  email: { type: 'string' },
+  internal: { type: 'boolean' },
+  upstream: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' },
 } as const;
@@ -119,7 +132,7 @@ function parse(argv: string[]) {
 
 export function parseCli(argv: string[]): Parsed {
   const { values, positionals } = parse(argv);
-  const max = positionals[0] === 'service' || positionals[0] === 'restore' ? 2 : 1;
+  const max = ['service', 'restore', 'gateway'].includes(positionals[0] ?? '') ? 2 : 1;
   if (positionals.length > max) throw new Error(`Unexpected argument: ${positionals[max]}`);
   let command = positionals[0] ?? 'start';
   if (values.help) command = 'help';
@@ -134,6 +147,7 @@ export function parseCli(argv: string[]): Parsed {
     'restore',
     'service',
     'uninstall',
+    'gateway',
     'version',
     'help',
   ];
@@ -175,6 +189,8 @@ export async function main(argv: string[]): Promise<number> {
         embeddedPostgres: !db,
         github: hasGithubToken(home, settings),
       });
+      const gateway = gatewayFrom(settings);
+      if (gateway) checks.push(await caddyCheck(gateway));
       for (const line of formatChecks(checks, true)) process.stdout.write(`${line}\n`);
       return checks.some((c) => c.status === 'fail') ? 1 : 0;
     }
@@ -245,11 +261,25 @@ export async function main(argv: string[]): Promise<number> {
       if (!token)
         throw new Error(`No admin token yet; run \`factory start\` or \`factory init\` (home ${home}).`);
       const bind = v.port ? `127.0.0.1:${v.port}` : (settings.FACTORY_BIND ?? `127.0.0.1:${DEFAULT_PORT}`);
+      const gateway = gatewayFrom({ ...settings, ...process.env });
+      const publicUrl =
+        process.env.FACTORY_PUBLIC_URL ??
+        settings.FACTORY_PUBLIC_URL ??
+        (gateway ? publicUrlOf(gateway) : null);
       process.stdout.write(
-        `${token}\nhttp://${bind.replace(/^0\.0\.0\.0/, '127.0.0.1')}/#token=${encodeURIComponent(token)}\n`,
+        `${token}\n${publicUrl ? `${publicUrl}/#token=${encodeURIComponent(token)}\n` : ''}http://${bind.replace(/^0\.0\.0\.0/, '127.0.0.1')}/#token=${encodeURIComponent(token)}\n`,
       );
       return 0;
     }
+    case 'gateway':
+      return runGateway({
+        home,
+        action,
+        email: v.email,
+        internal: v.internal,
+        upstream: v.upstream,
+        out,
+      });
     case 'init': {
       const ask = v.yes || !process.stdin.isTTY ? undefined : terminalAsk();
       try {

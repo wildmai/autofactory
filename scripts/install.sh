@@ -28,6 +28,10 @@ START=1
 BACKGROUND=0
 OPEN=1
 INSTALL_CLAUDE="${AUTOFACTORY_INSTALL_CLAUDE:-ask}"
+HTTPS="${AUTOFACTORY_HTTPS:-}"
+HTTPS_EMAIL="${AUTOFACTORY_HTTPS_EMAIL:-}"
+HTTPS_INTERNAL="${AUTOFACTORY_HTTPS_INTERNAL:-0}"
+CADDY_MIN="2.10.0"
 
 usage() {
   cat <<'EOF'
@@ -47,6 +51,12 @@ Usage: install.sh [options]
   --version <v>            Package version, default latest           (AUTOFACTORY_VERSION)
   --yes                    No questions; use flags, environment and defaults (AUTOFACTORY_YES=1)
   --install-claude         Install Claude Code with npm if it is missing, without asking
+  --https <address>        Serve the console and webhooks over HTTPS with Caddy, installed if missing (AUTOFACTORY_HTTPS):
+                           a domain, a public IP, or "auto" (this machine's public IP). The certificate is fetched
+                           and renewed by itself: Let's Encrypt (a short-lived one for an IP); a private IP gets
+                           Caddy's own CA. Ports 80 and 443 must reach this machine.
+  --https-email <address>  Contact for the certificate authority (optional) (AUTOFACTORY_HTTPS_EMAIL)
+  --https-internal         Caddy's own CA even for a public address     (AUTOFACTORY_HTTPS_INTERNAL=1)
   --no-start               Install and configure only
   --background             Start in the background; logs in <home>/logs
   --no-open                Do not open the browser
@@ -71,6 +81,9 @@ while [ $# -gt 0 ]; do
     --version) need_value "$@"; VERSION="$2"; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --install-claude) INSTALL_CLAUDE=yes; shift ;;
+    --https) need_value "$@"; HTTPS="$2"; shift 2 ;;
+    --https-email) need_value "$@"; HTTPS_EMAIL="$2"; shift 2 ;;
+    --https-internal) HTTPS_INTERNAL=1; shift ;;
     --no-start) START=0; shift ;;
     --background) BACKGROUND=1; shift ;;
     --no-open) OPEN=0; shift ;;
@@ -145,6 +158,116 @@ else
   else
     warn "No agent CLI (claude or codex): work waits until one is installed and signed in"
   fi
+fi
+
+# ---- HTTPS with Caddy (docs/decisions/0070) ------------------------------------------------------------------
+OS="$(uname -s)"
+is_windows() { case "$OS" in MINGW*|MSYS*|CYGWIN*) return 0 ;; *) return 1 ;; esac; }
+as_root() { if [ "$(id -u)" = 0 ] || is_windows; then "$@"; elif have sudo; then sudo "$@"; else return 1; fi; }
+CADDY_BIN=""
+
+# The machine's public IPv4: a public address on an interface, else what the internet sees (a cloud VM behind NAT).
+public_ip() {
+  local ip=''
+  if have ip; then
+    ip="$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 |
+      grep -Ev '^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)' | head -1)"
+  fi
+  if [ -z "$ip" ]; then
+    for url in https://api.ipify.org https://checkip.amazonaws.com https://ifconfig.me/ip; do
+      ip="$(curl -fsS --max-time 5 "$url" 2>/dev/null | tr -d '[:space:]')" && [ -n "$ip" ] && break
+    done
+  fi
+  [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && printf '%s' "$ip"
+}
+is_ip() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ || "$1" == *:* ]]; }
+is_private_ip() { [[ "$1" =~ ^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.) || "$1" =~ ^(::1$|[fF][cdCD]|[fF][eE][89abAB]) ]]; }
+version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
+caddy_version() { "$1" version 2>/dev/null | head -1 | sed -E 's/^v?([0-9]+\.[0-9]+\.[0-9]+).*/\1/'; }
+
+# Caddy from caddyserver.com into ~/.autofactory/bin: no root needed, any Linux, macOS or Windows.
+download_caddy() {
+  local os arch dir file
+  case "$OS" in Linux) os=linux ;; Darwin) os=darwin ;; *) os=windows ;; esac
+  case "$(uname -m)" in
+    x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; armv7*) arch='arm&arm=7' ;; *) return 1 ;;
+  esac
+  dir="$HOME/.autofactory/bin"; mkdir -p "$dir"
+  file="$dir/caddy"; [ "$os" = windows ] && file="$dir/caddy.exe"
+  curl -fsSL --max-time 300 -o "$file.part" "https://caddyserver.com/api/download?os=${os}&arch=${arch}" || return 1
+  mv "$file.part" "$file"; chmod +x "$file"
+  CADDY_BIN="$file"
+}
+
+# Caddy from the system's package manager (official repositories, which follow Caddy's releases).
+package_caddy() {
+  if [ "$OS" = Darwin ] && have brew; then brew install caddy >&2 || brew upgrade caddy >&2
+  elif is_windows && have winget; then
+    winget install --id CaddyServer.Caddy -e --accept-source-agreements --accept-package-agreements >&2
+  elif have apt-get; then
+    as_root apt-get install -y debian-keyring debian-archive-keyring apt-transport-https curl gnupg >&2 &&
+      curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' |
+      as_root gpg --batch --yes --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg &&
+      curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' |
+      as_root tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null &&
+      as_root apt-get update >&2 && as_root apt-get install -y caddy >&2
+  elif have dnf; then
+    as_root dnf install -y 'dnf-command(copr)' >&2 && as_root dnf copr enable -y @caddy/caddy >&2 &&
+      as_root dnf install -y caddy >&2
+  elif have pacman; then as_root pacman -S --noconfirm caddy >&2
+  else return 1
+  fi
+}
+
+setup_caddy() { # setup_caddy <minimum version>
+  local min="$1" v=''
+  if have caddy; then CADDY_BIN="$(command -v caddy)"; v="$(caddy_version "$CADDY_BIN")"; fi
+  if [ -n "$CADDY_BIN" ] && version_ge "${v:-0.0.0}" "$min"; then
+    ok "Caddy $v"
+  else
+    [ -n "$CADDY_BIN" ] && warn "Caddy $v is older than $min; installing a newer one"
+    step "Installing Caddy"
+    CADDY_BIN=''
+    if package_caddy && have caddy && version_ge "$(caddy_version "$(command -v caddy)")" "$min"; then
+      CADDY_BIN="$(command -v caddy)"
+    elif ! download_caddy; then
+      die "Could not install Caddy; install it yourself (https://caddyserver.com/docs/install) and run this again"
+    fi
+    ok "Caddy $(caddy_version "$CADDY_BIN") at $CADDY_BIN"
+  fi
+  if [ "$OS" = Linux ]; then
+    # The package starts its own Caddy on port 80; the factory runs Caddy itself, with its own Caddyfile.
+    if have systemctl && systemctl is-enabled caddy >/dev/null 2>&1; then
+      as_root systemctl disable --now caddy >&2 && ok "Disabled the system Caddy service (the factory runs Caddy)" ||
+        warn "The system Caddy service holds port 80/443: sudo systemctl disable --now caddy"
+    fi
+    # Ports 80 and 443 as a normal user.
+    if [ "$(id -u)" != 0 ]; then
+      local real; real="$(readlink -f "$CADDY_BIN")"
+      if have setcap && as_root setcap cap_net_bind_service=+ep "$real"; then
+        ok "Caddy may open ports 80 and 443"
+      else
+        warn "Caddy may not open ports 80 and 443: sudo setcap cap_net_bind_service=+ep $real"
+      fi
+    fi
+    if have ufw && as_root ufw status 2>/dev/null | grep -q '^Status: active'; then
+      as_root ufw allow 80/tcp >/dev/null && as_root ufw allow 443/tcp >/dev/null && ok "Firewall (ufw): ports 80 and 443 open"
+    fi
+  fi
+}
+
+if [ -z "$HTTPS" ] && [ "$TTY" = 1 ]; then
+  HTTPS="$(ask "Serve the console over HTTPS with Caddy? A domain, a public IP, or auto (this machine's public IP); Enter to skip:" "")"
+fi
+if [ -n "$HTTPS" ]; then
+  HTTPS="${HTTPS#http://}"; HTTPS="${HTTPS#https://}"; HTTPS="${HTTPS%%/*}"
+  if [ "$HTTPS" = auto ]; then
+    HTTPS="$(public_ip)" || true
+    [ -n "$HTTPS" ] || die "Could not find this machine's public IP; pass --https <domain or IP>"
+    ok "Public IP $HTTPS"
+  fi
+  # Caddy asks Let's Encrypt for an IP certificate under its short-lived profile, which needs Caddy 2.10.
+  if is_ip "$HTTPS" && ! is_private_ip "$HTTPS" && [ "$HTTPS_INTERNAL" != 1 ]; then setup_caddy "$CADDY_MIN"; else setup_caddy 2.0.0; fi
 fi
 
 if [ "$(id -u)" = 0 ] && [ -z "$DATABASE_URL_OPT" ] && [ -z "${FACTORY_DATABASE_URL:-}" ]; then
@@ -222,6 +345,23 @@ if [ -n "$REPO" ]; then
   cat "$tmp" >"$env_file"
   rm -f "$tmp"
   chmod 600 "$env_file"
+fi
+
+if [ -n "$HTTPS" ]; then
+  step "HTTPS for $HTTPS"
+  env_file="${HOME_DIR:-${FACTORY_HOME:-$HOME/.factory}}/factory.env"
+  # A Caddy outside PATH (downloaded into ~/.autofactory/bin) is named in factory.env.
+  if [ "$(command -v caddy 2>/dev/null)" != "$CADDY_BIN" ]; then
+    tmp="$(mktemp)"; grep -v '^FACTORY_CADDY_BIN=' "$env_file" >"$tmp" || true
+    caddy_setting="$CADDY_BIN"
+    # Node on Windows needs C:\... rather than Git Bash's /c/... path.
+    is_windows && have cygpath && caddy_setting="$(cygpath -w "$CADDY_BIN")"
+    printf 'FACTORY_CADDY_BIN=%s\n' "$caddy_setting" >>"$tmp"; cat "$tmp" >"$env_file"; rm -f "$tmp"; chmod 600 "$env_file"
+  fi
+  gateway=(gateway "$HTTPS" ${common[@]+"${common[@]}"})
+  [ -n "$HTTPS_EMAIL" ] && gateway+=(--email "$HTTPS_EMAIL")
+  [ "$HTTPS_INTERNAL" = 1 ] && gateway+=(--internal)
+  "$FACTORY" "${gateway[@]}" || die "factory gateway failed"
 fi
 
 "$FACTORY" doctor ${common[@]+"${common[@]}"} || warn "Some checks failed (above); the factory still starts"

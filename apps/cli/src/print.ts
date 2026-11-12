@@ -43,9 +43,25 @@ export function printer(write: (s: string) => void = (s) => process.stderr.write
         (p) =>
           `${p.project.slug} (${p.action}${p.bound.length ? `; ${p.bound.join(', ')} bound, verifying` : ''})`,
       );
-      const rows: Array<[string, string]> = [
-        ['Console', f.url],
-        ['Sign in', f.signInUrl],
+      const token = f.signInUrl.slice(f.signInUrl.indexOf('#'));
+      const rows: Array<[string, string]> = f.publicUrl
+        ? [
+            ['Console', f.publicUrl],
+            ['Sign in', `${f.publicUrl}/${token}`],
+            ['Local', f.url],
+            [
+              'HTTPS',
+              f.gateway
+                ? `Caddy, certificate in ${f.home}/gateway  ${dim(`(${f.gateway.logFile})`)}`
+                : 'in front of the factory (FACTORY_PUBLIC_URL)',
+            ],
+            ['Webhooks', `${f.publicUrl}/webhooks/github  ${dim('(or /webhooks/linear)')}`],
+          ]
+        : [
+            ['Console', f.url],
+            ['Sign in', f.signInUrl],
+          ];
+      rows.push(
         [
           'Database',
           f.database.embedded
@@ -54,7 +70,7 @@ export function printer(write: (s: string) => void = (s) => process.stderr.write
         ],
         ['Logs', f.logFile ? `${f.logFile}  ${dim('(factory logs -f)')}` : 'stdout only'],
         ['Settings', extra.envFile],
-      ];
+      );
       projects.forEach((p, i) =>
         rows.push([i === 0 ? (projects.length > 1 ? 'Projects' : 'Project') : '', p]),
       );

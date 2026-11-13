@@ -116,12 +116,13 @@ describe('runChecks', () => {
     });
     expect(by.role_rules).toBeUndefined();
     expect(unlimited.map((r) => r.name as string)).not.toContain('diff_size');
-    expect(by.test!.ok).toBe(true);
+    // Docs/decisions/0074: lint runs before test and failed, so test and the custom check are not run.
+    expect(by.test).toMatchObject({ ok: false, required: false, detail: { skipped: true } });
     expect(by.lint).toMatchObject({
       ok: false,
       detail: { exit_code: 3, tail: expect.stringContaining('lint-failed') },
     });
-    expect(by['custom:opt']).toMatchObject({ ok: false, required: false });
+    expect(by['custom:opt']).toMatchObject({ ok: false, required: false, detail: { skipped: true } });
     expect(by.build).toBeUndefined();
     expect(allRequiredOk(res)).toBe(false);
     expect(
@@ -130,5 +131,87 @@ describe('runChecks', () => {
         { ok: false, required: false },
       ]),
     ).toBe(true);
+  });
+});
+
+describe('check cache and first failure (docs/decisions/0074)', () => {
+  const { execFileSync } = require('node:child_process') as typeof import('node:child_process');
+  const repo = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'checks-cache-'));
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, stdio: 'pipe' });
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 't@example.com');
+    git('config', 'user.name', 't');
+    writeFileSync(join(dir, 'a.txt'), 'a\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+    return { dir, git };
+  };
+  const memory = () => {
+    const m = new Map<string, string>();
+    return {
+      m,
+      cache: {
+        get: async (t: string, c: string) => (m.has(`${t}|${c}`) ? { summary: m.get(`${t}|${c}`)! } : null),
+        put: async (t: string, c: string, s: string) => void m.set(`${t}|${c}`, s),
+      },
+    };
+  };
+  const input = (cwd: string, config: object, extra: object = {}) => ({
+    cwd,
+    baseRef: 'HEAD',
+    config: { custom: [], ...config },
+    allowedPaths: [],
+    forbiddenPaths: [],
+    logDir: mkdtempSync(join(tmpdir(), 'logs-')),
+    ...extra,
+  });
+
+  it('reuses a pass on the same clean tree, and never a dirty one', async () => {
+    const { dir } = repo();
+    const { m, cache } = memory();
+    const marker = join(dir, '..', `ran-${Date.now()}`);
+    const config = { test: `echo x >> ${marker}` };
+    expect((await runChecks(input(dir, config, { cache }))).find((c) => c.name === 'test')?.ok).toBe(true);
+    const again = (await runChecks(input(dir, config, { cache }))).find((c) => c.name === 'test')!;
+    expect(again.summary).toContain('cached');
+    expect(require('node:fs').readFileSync(marker, 'utf8')).toBe('x\n');
+    writeFileSync(join(dir, 'b.txt'), 'untracked\n');
+    const dirty = (await runChecks(input(dir, config, { cache }))).find((c) => c.name === 'test')!;
+    expect(dirty.summary).not.toContain('cached');
+    expect(m.size).toBe(1);
+  });
+
+  it('stops after the first required failure; the rest are not run and not failures', async () => {
+    const { dir } = repo();
+    const res = await runChecks(input(dir, { build: 'exit 3', lint: 'true', test: 'true' }));
+    const byName = Object.fromEntries(res.map((c) => [c.name, c]));
+    expect(byName.build).toMatchObject({ ok: false, required: true });
+    expect(byName.lint).toMatchObject({ ok: false, required: false, detail: { skipped: true } });
+    expect(byName.test!.summary).toBe('true not run: build failed first');
+    expect(allRequiredOk(res)).toBe(false);
+  });
+
+  it('an optional check fails without stopping the rest', async () => {
+    const { dir } = repo();
+    const res = await runChecks(
+      input(
+        dir,
+        { test: 'exit 1', custom: [{ id: 'x', command: 'true', required: true }] },
+        { optional: ['test'] },
+      ),
+    );
+    expect(res.find((c) => c.name === 'test')).toMatchObject({ ok: false, required: false });
+    expect(res.find((c) => c.name === 'custom:x')).toMatchObject({ ok: true });
+  });
+
+  it('runs commands with only the environment it is given', async () => {
+    const { dir } = repo();
+    process.env.FACTORY_TEST_SECRET = 'leak';
+    const res = await runChecks(
+      input(dir, { test: 'test -z "$FACTORY_TEST_SECRET"' }, { env: { PATH: process.env.PATH! } }),
+    );
+    expect(res.find((c) => c.name === 'test')?.ok).toBe(true);
+    process.env.FACTORY_TEST_SECRET = '';
   });
 });

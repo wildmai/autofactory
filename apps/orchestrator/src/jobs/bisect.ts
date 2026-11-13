@@ -1,6 +1,6 @@
 // Docs/decisions/0029: a check that fails on the merged branch is placed on the task merge that broke it, in code.
 import { join } from 'node:path';
-import { type CheckOutcome, type CommandCheck, runCommandCheck } from '@factory/checks';
+import { type CheckCache, type CheckOutcome, type CommandCheck, runCommandCheck } from '@factory/checks';
 import type { WorkspaceManager } from '@factory/workspace';
 
 /**
@@ -39,11 +39,21 @@ export async function bisectCheck(i: {
   /** The integration branch's checkout, where the check failed. */
   checkout: string;
   logDir: string;
+  /** Docs/decisions/0074, 0077: probes reuse passes by tree; every run gets the checks' environment. */
+  cache?: CheckCache;
+  env?: Record<string, string>;
 }): Promise<BisectResult> {
   let probes = 0;
   const run = async (cwd: string, tag: string) => {
     probes++;
-    return runCommandCheck(i.check, { cwd, logDir: join(i.logDir, tag) });
+    // The rerun asks whether the failure repeats, so it always runs; probes of other commits may use the cache.
+    const cache = tag === 'rerun' ? undefined : i.cache;
+    return runCommandCheck(i.check, {
+      cwd,
+      logDir: join(i.logDir, tag),
+      ...(cache ? { cache } : {}),
+      ...(i.env ? { env: i.env } : {}),
+    });
   };
   const again = await run(i.checkout, 'rerun');
   if (again.ok) return { kind: 'flaky', check: again };

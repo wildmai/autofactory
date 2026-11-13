@@ -92,6 +92,11 @@ export interface TrackerClient {
   apply(op: OutboxOp): Promise<ApplyResult>;
   actorCanCommand(login: string): Promise<boolean>;
   verifyWebhook(headers: Headers, rawBody: Buffer): { ok: boolean; deliveryId: string; eventType: string };
+  /**
+   * Docs/decisions/0075: the issues (any state, any label) updated at or after `since`, by ref, in one call. A poll
+   * then re-reads only those of its tracked issues; without it, it re-reads every one.
+   */
+  changedSince?(since: string): Promise<Set<ExternalRef>>;
   /** Docs/decisions/0050: what happened to a pull request the factory opened. Trackers without PRs leave it out. */
   getPullRequest?(number: string): Promise<PullRequestState>;
 }

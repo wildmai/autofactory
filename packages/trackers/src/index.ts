@@ -27,3 +27,4 @@ export { FACTORY_PREFIX, factoryLabels, isFactoryLabel, mergeLabels } from './la
 export * from './render/markdown';
 export * from './types';
 export { hmacHex, safeEqual, verifyGithubSignature, verifyLinearSignature } from './webhook';
+export * from './cached';

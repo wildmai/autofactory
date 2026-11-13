@@ -6,6 +6,7 @@ import {
   allRequiredOk,
   commandChecks,
   isRetiredCheck,
+  isSkippedCheck,
   pathViolations,
   runChecks,
   tail,
@@ -52,6 +53,7 @@ import {
   codexCommands,
   isUnrestricted,
   namedEnv,
+  passthroughEnv,
   refusalText,
   roleDenies,
   throttleEvents,
@@ -67,6 +69,7 @@ import {
   tierModel,
 } from '@factory/registry';
 import { changedFiles, diffExcerpt, diffStat, integrationBranch } from '@factory/workspace';
+import { checkCacheFor } from '../check-cache';
 import {
   type AppContext,
   configOf,
@@ -160,13 +163,14 @@ async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow)
   return {
     findings: await findingsFor(ctx.db, task),
     recheck,
-    failedChecks: (recheck ? [] : failed.filter((c) => !isRetiredCheck(c.name) && running.has(c.name))).map(
-      (c) => ({
-        name: c.name,
-        summary: c.summary,
-        logTail: String((c.detail as { tail?: string } | null)?.tail ?? ''),
-      }),
-    ),
+    failedChecks: (recheck
+      ? []
+      : failed.filter((c) => !isRetiredCheck(c.name) && !isSkippedCheck(c) && running.has(c.name))
+    ).map((c) => ({
+      name: c.name,
+      summary: c.summary,
+      logTail: String((c.detail as { tail?: string } | null)?.tail ?? ''),
+    })),
     lowAcceptance: recheck ? [] : acceptance.filter((a) => a.p < auto),
     supervisorNote: decision?.decidedBy === 'supervisor' ? decision.reason : null,
     mergeConflicts: conflicts,
@@ -428,7 +432,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     },
     'run started',
   );
-  const controller = ctx.runs.register(runId, item.id, task.id);
+  const controller = ctx.runs.register(runId, item.id, task.id, task.harness as HarnessKind);
   const publish = logAgentEvents(
     log,
     runId,
@@ -559,7 +563,16 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
         }
       : undefined;
 
+  // Docs/decisions/0044: a bug's reproduce task writes a test that must fail, so its test check is not required, and
+  // (0074) its failure does not stop the checks after it.
+  const reproduces = (await reproduceKeys(ctx, task, item)).has(task.key);
+  // Docs/decisions/0077: a stop or kill of the task ends its checks too.
+  const controller = ctx.runs.register(`checks:${task.id}`, item.id, task.id);
   const outcomes = await runChecks({
+    signal: controller.signal,
+    cache: checkCacheFor(ctx.db, project.id),
+    env: checkEnv(config),
+    ...(reproduces ? { optional: ['test'] } : {}),
     cwd: task.worktreePath!,
     baseRef: integrationBranch(item.externalKey),
     config: readOnly
@@ -569,15 +582,12 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
     forbiddenPaths: config.policies.forbidden_paths,
     roleRules,
     logDir: projectPath(ctx, project, 'runs', run?.id ?? task.id, 'checks'),
-  });
-  // Docs/decisions/0044: a bug's reproduce task writes a test that must fail, so its test check is not required.
-  if ((await reproduceKeys(ctx, task, item)).has(task.key)) {
+  }).finally(() => ctx.runs.release(`checks:${task.id}`));
+  if (controller.signal.aborted) return;
+  if (reproduces)
     for (const c of outcomes)
-      if (c.name === 'test') {
-        c.required = false;
+      if (c.name === 'test' && !c.ok)
         c.summary = `${c.summary} (not required: this task reproduces the bug, so its new test is expected to fail)`;
-      }
-  }
   for (const c of outcomes) {
     await ctx.db.insert(checks).values({
       id: newId(),
@@ -613,12 +623,14 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
     task,
     cycle: task.cycle,
     report: run?.output ?? null,
-    checks: outcomes.map((c) => ({
-      name: c.name,
-      ok: c.ok,
-      summary: c.summary,
-      tail: (c.detail?.tail as string | undefined) ?? null,
-    })),
+    checks: outcomes
+      .filter((c) => !isSkippedCheck(c))
+      .map((c) => ({
+        name: c.name,
+        ok: c.ok,
+        summary: c.summary,
+        tail: (c.detail?.tail as string | undefined) ?? null,
+      })),
     diffStat:
       reviewed?.diffStat ?? (await diffStat(task.worktreePath!, integrationBranch(item.externalKey))).text,
     ...(reviewed ? { changedFiles: reviewed.changedFiles } : {}),
@@ -724,12 +736,14 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       task,
       cycle: task.cycle,
       report: output,
-      checks: current.map((c) => ({
-        name: c.name,
-        ok: c.ok,
-        summary: c.summary,
-        tail: String((c.detail as { tail?: string } | null)?.tail ?? ''),
-      })),
+      checks: current
+        .filter((c) => !isSkippedCheck(c))
+        .map((c) => ({
+          name: c.name,
+          ok: c.ok,
+          summary: c.summary,
+          tail: String((c.detail as { tail?: string } | null)?.tail ?? ''),
+        })),
       diffStat: '',
       lastDecision: last ? `${last.action}: ${last.reason}` : null,
     });
@@ -765,7 +779,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       `Criteria (Jev's probability that each is met, and the agent's evidence):\n${criteriaFacts(task, acceptance, output)}`,
       `Run: ${input.run.status}${input.run.error ? ` (${input.run.error})` : ''}`,
       `Refused tool calls: ${denied.length ? denied.join('; ') : 'none'}`,
-      `Checks: ${current.map((c) => `${c.name}=${c.ok ? 'ok' : 'FAILED'} (${c.summary})`).join('; ')}`,
+      `Checks: ${current.map((c) => `${c.name}=${c.ok ? 'ok' : isSkippedCheck(c) ? 'not run' : 'FAILED'} (${c.summary})`).join('; ')}`,
       `Acceptance answers: ${acceptance.map((a) => `${a.id}=${a.p.toFixed(2)}`).join(', ')}`,
       `Failure class probabilities: ${input.failureClass ? JSON.stringify(input.failureClass) : 'not asked (nothing failed; only acceptance answers are below the auto threshold)'}`,
       `Report: ${reportFacts(output)}`,
@@ -1159,4 +1173,12 @@ export async function changePatch(
   const o = output as Partial<WorkReport> | null;
   const prefer = [...(o?.acceptance ?? []).map((a) => String(a.evidence ?? '')), ...(o?.files_changed ?? [])];
   return diffExcerpt(cwd, base, { maxChars, prefer }).catch(() => '');
+}
+
+/**
+ * Docs/decisions/0077: the environment check commands run with: the agents' (process basics, model-provider settings,
+ * the project's env_passthrough), never the orchestrator's own, which holds the factory's secrets.
+ */
+export function checkEnv(config: FactoryConfig): Record<string, string> {
+  return { ...passthroughEnv(process.env), ...namedEnv(config.harnesses.env_passthrough) };
 }

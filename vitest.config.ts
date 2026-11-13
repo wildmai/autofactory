@@ -12,6 +12,8 @@ export default defineConfig({
     // One fork at a time keeps memory low and lets DB tests share one database.
     pool: 'forks',
     poolOptions: { forks: { singleFork: true } },
+    // Docs/decisions/0077: one temporary root per run, removed at the end (FACTORY_KEEP_TEST_TMP=1 keeps it).
+    globalSetup: ['./tools/vitest/tmp-root.ts'],
     testTimeout: 20_000,
     hookTimeout: 30_000,
     projects: [

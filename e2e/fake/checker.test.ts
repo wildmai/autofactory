@@ -315,7 +315,13 @@ describe('the work item Check phase (0029)', () => {
         checks: {
           test: "node --test 'tests/*.test.js'",
           custom: [
-            { id: 'ci', command: 'case "$PWD" in */worktrees/*) exit 0;; esac; exit 1', required: true },
+            // Docs/decisions/0074: its result depends on where it runs, so its passes are not cached by tree.
+            {
+              id: 'ci',
+              command: 'case "$PWD" in */worktrees/*) exit 0;; esac; exit 1',
+              required: true,
+              cache: false,
+            },
           ],
         },
         policies: { checker: true },

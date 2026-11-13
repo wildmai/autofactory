@@ -39,10 +39,12 @@ describe('migrations', () => {
         // docs/decisions/0054
         'channel_messages',
         'channel_threads',
+        'check_cache',
         'checks',
         'commands',
         'decisions',
         'events',
+        'harness_limits',
         // docs/decisions/0028
         'findings',
         'inbound_events',
@@ -68,7 +70,7 @@ describe('migrations', () => {
     await migrateDown(database.db);
     expect(await tableNames()).toEqual([]);
     await migrateUp(database.db);
-    expect((await tableNames()).length).toBe(22);
+    expect((await tableNames()).length).toBe(24);
   });
 });
 

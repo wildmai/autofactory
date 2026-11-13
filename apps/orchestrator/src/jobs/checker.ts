@@ -34,6 +34,7 @@ import {
 import { throttleEvents } from '@factory/harness';
 import { currentRoleVersion, loadSkills, resolveRole, thresholdsFor, tierModel } from '@factory/registry';
 import { type WorkspaceManager, diffStat } from '@factory/workspace';
+import { checkCacheFor } from '../check-cache';
 import {
   type AppContext,
   type ProjectRow,
@@ -57,10 +58,11 @@ import {
   sessionCostBefore,
   spentSince,
 } from '../spend';
+import { assertNotLimited } from '../usage-limit';
 import { bisectCheck } from './bisect';
 import { type ItemFinding, checkerRecheckFor, recordItemFindings, unrouteRound } from './findings';
 import { markReady } from './pr';
-import { agentEnv, briefingOf, handoffOf, headCommit, roleQuotaUsd } from './work';
+import { agentEnv, briefingOf, checkEnv, handoffOf, headCommit, roleQuotaUsd } from './work';
 
 /** Items of these kinds have no PR, so they skip the checker. */
 const SKIPS_CHECKER = new Set(['question', 'idea']);
@@ -120,6 +122,8 @@ export async function placeFailedChecks(
       check,
       checkout,
       logDir: projectPath(ctx, project, 'runs', `bisect-${item.id}`, String(round), f.name.replace(':', '-')),
+      cache: checkCacheFor(ctx.db, project.id),
+      env: checkEnv(config),
     });
     await appendEvent(ctx.db, {
       projectId: project.id,
@@ -259,16 +263,9 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     dailyUsd: config.budgets.daily_usd,
   });
   const role = { ...resolved, budget: { ...resolved.budget, max_cost_usd: cost.capUsd } };
-  // Docs/decisions/0055: while the harness's account is out of usage, the checker waits for the reset (as tasks do).
-  const until = ctx.usageLimitedUntil[role.harness];
-  if (until && until.getTime() > Date.now()) {
-    await ctx.queue.send('checker', data, {
-      singletonKey: `checker:${item.id}:wait:${until.getTime()}`,
-      startAfter: until,
-    });
-    log.info({ until: until.toISOString() }, 'checker waits for the usage limit to reset');
-    return;
-  }
+  // Docs/decisions/0055, 0076: while the harness's account is out of usage, the checker waits for the reset: the job
+  // wrapper sends it again for then.
+  assertNotLimited(ctx, role.harness);
   const goals = new Map(
     ((plan?.body as { tasks?: Array<{ key: string; goal: string }> } | undefined)?.tasks ?? []).map((t) => [
       t.key,
@@ -374,7 +371,7 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     },
     'checker started',
   );
-  const controller = ctx.runs.register(runId, item.id, null);
+  const controller = ctx.runs.register(runId, item.id, null, role.harness);
   const publish = logAgentEvents(
     log,
     runId,

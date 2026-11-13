@@ -20,6 +20,7 @@ import {
 import { peopleComments } from './conversation';
 import { agentEnv } from './jobs/work';
 import { costCapFields, overBudget, refreshSpent, runCostCap } from './spend';
+import { assertNotLimited, throwIfLimited } from './usage-limit';
 
 /** The role asked when the supervisor names none, or one that cannot investigate. */
 export const DEFAULT_INVESTIGATOR = 'tester';
@@ -103,6 +104,8 @@ export async function investigate(
     dailyUsd: config.budgets.daily_usd,
   });
   const role = { ...resolved, budget: { ...resolved.budget, max_cost_usd: cost.capUsd } };
+  // Docs/decisions/0076: the supervisor's job waits for the reset instead of an investigation that cannot run.
+  assertNotLimited(ctx, role.harness);
   const runId = newId();
   const cwd = await ws.investigationWorktree(item.externalKey, runId.slice(-12), a.ref);
   const projectChecks = commandChecks(config.checks);
@@ -147,7 +150,7 @@ export async function investigate(
     { run: runId, role: role.id, ref: a.ref, request: a.request.slice(0, 300), ...costCapFields(cost) },
     'investigation started for the supervisor',
   );
-  const controller = ctx.runs.register(runId, item.id, null);
+  const controller = ctx.runs.register(runId, item.id, null, role.harness);
   const publish = logAgentEvents(
     log,
     runId,
@@ -210,6 +213,7 @@ export async function investigate(
     });
     log.info({ run: runId, status, cost_usd: r.usage.costUsd }, 'investigation finished');
     ctx.notify();
+    throwIfLimited(ctx, role.harness, r);
     const report = r.status === 'succeeded' ? (r.output as WorkReport) : null;
     return {
       role: role.id,

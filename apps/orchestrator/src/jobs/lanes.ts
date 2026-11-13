@@ -42,4 +42,6 @@ export const LANED = {
   analyst: { concurrency: 6, perProject: 2 },
   integrate: { concurrency: 6, perProject: 1 },
   act: { concurrency: 8, perProject: 3 },
+  // Docs/decisions/0077: one project's long test suite no longer holds up every other project's checks.
+  checks: { concurrency: 6, perProject: 2 },
 } as const;

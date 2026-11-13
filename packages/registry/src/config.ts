@@ -240,7 +240,15 @@ export const FactoryConfigSchema = z.object({
       // Docs/decisions/0066: no change-size limit. An older `max_diff_lines` in factory.yaml or the stored settings
       // still loads; the key is dropped.
       custom: z
-        .array(z.object({ id: z.string(), command: z.string(), required: z.boolean().default(true) }))
+        .array(
+          z.object({
+            id: z.string(),
+            command: z.string(),
+            required: z.boolean().default(true),
+            // Docs/decisions/0074: false for a check whose result depends on where it runs, not only on the files.
+            cache: z.boolean().default(true),
+          }),
+        )
         .default([]),
     })
     .prefault({}),

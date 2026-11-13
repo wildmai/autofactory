@@ -448,6 +448,8 @@ export const events = pgTable(
     index('events_project_id_id_idx').on(t.projectId, t.id),
     // Docs/decisions/0066: a work item's timeline (PDCA timing) reads its events in order.
     index('events_work_item_id_id_idx').on(t.workItemId, t.id),
+    // Docs/decisions/0077: a task's ledger (Act, rework feedback, standstill, approvals) reads its events by type.
+    index('events_task_id_type_idx').on(t.taskId, t.type, t.id),
   ],
 );
 
@@ -528,3 +530,28 @@ export const channelMessages = pgTable(
     index('channel_messages_work_item_idx').on(t.workItemId),
   ],
 );
+
+/**
+ * Docs/decisions/0074: command checks that passed, by the git tree they ran on. The same command on the same tree
+ * passes again, so a task's checks are not repeated on the integration branch, and bisect skips probed commits.
+ */
+export const checkCache = pgTable(
+  'check_cache',
+  {
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    tree: text('tree').notNull(),
+    command: text('command').notNull(),
+    summary: text('summary').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.tree, t.command] })],
+);
+
+/** Docs/decisions/0076: a harness account out of usage, until when; read on start so a restart still waits. */
+export const harnessLimits = pgTable('harness_limits', {
+  harness: text('harness').primaryKey(),
+  until: tstz('until').notNull(),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+});

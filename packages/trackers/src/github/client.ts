@@ -319,6 +319,20 @@ export class GithubClient implements TrackerClient {
     return { issues, cursor: issues.at(-1)?.updatedAt ?? cursor };
   }
 
+  async changedSince(since: string): Promise<Set<ExternalRef>> {
+    // The issues endpoint lists pull requests too; their numbers are refs as well (comments on the factory's PRs).
+    const out = new Set<ExternalRef>();
+    for (let page = 1; page <= 10; page++) {
+      const rows = await this.ghJson<Array<{ number: number }>>([
+        'api',
+        `repos/${this.repo}/issues?state=all&sort=updated&direction=desc&per_page=100&page=${page}&since=${encodeURIComponent(since)}`,
+      ]);
+      for (const r of rows) out.add(String(r.number));
+      if (rows.length < 100) break;
+    }
+    return out;
+  }
+
   async listCommentsSince(ref: ExternalRef, cursor: string): Promise<NormalizedComment[]> {
     const q = cursor ? `?since=${encodeURIComponent(cursor)}&per_page=100` : '?per_page=100';
     const comments = await this.ghJson<GhComment[]>(['api', `repos/${this.repo}/issues/${ref}/comments${q}`]);

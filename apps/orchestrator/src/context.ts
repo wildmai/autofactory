@@ -26,6 +26,7 @@ import type { Lark } from './channels/lark';
 import type { Env } from './env';
 import type { JobQueue } from './jobs/queue';
 import type { LogBuffer, Logger } from './logger';
+import { saveLimit } from './usage-limit';
 
 export type BindingRow = typeof bindings.$inferSelect;
 export type ProjectRow = typeof projects.$inferSelect;
@@ -124,12 +125,27 @@ export type LearnInput = {
 export class RunRegistry {
   private readonly runs = new Map<
     string,
-    { controller: AbortController; workItemId: string; taskId: string | null }
+    { controller: AbortController; workItemId: string; taskId: string | null; harness: HarnessKind | null }
   >();
-  register(runId: string, workItemId: string, taskId: string | null): AbortController {
+  /** `harness`: the CLI the run uses; null for work that is not an agent run (a task's checks). */
+  register(
+    runId: string,
+    workItemId: string,
+    taskId: string | null,
+    harness: HarnessKind | null = null,
+  ): AbortController {
     const controller = new AbortController();
-    this.runs.set(runId, { controller, workItemId, taskId });
+    this.runs.set(runId, { controller, workItemId, taskId, harness });
     return controller;
+  }
+  /**
+   * Docs/decisions/0077: agent runs on `harness` that are not a task's (supervisor, checker, analyst, investigation,
+   * conversation). With the running tasks, they fill the harness's slots.
+   */
+  controlRuns(harness: HarnessKind): number {
+    let n = 0;
+    for (const r of this.runs.values()) if (r.harness === harness && r.taskId === null) n++;
+    return n;
   }
   release(runId: string): void {
     this.runs.delete(runId);
@@ -275,7 +291,7 @@ export const USAGE_LIMIT_FALLBACK_MS = 15 * 60_000;
 
 /** Records a run that hit the account's usage limit, so runs on that harness wait until it resets (0019). */
 export function noteUsageLimit(
-  ctx: Pick<AppContext, 'usageLimitedUntil' | 'logger'>,
+  ctx: Pick<AppContext, 'usageLimitedUntil' | 'logger'> & Partial<Pick<AppContext, 'db'>>,
   harness: HarnessKind,
   result: { usageLimit?: { resetsAt: string | null } },
 ): void {
@@ -284,6 +300,11 @@ export function noteUsageLimit(
   const until = at ? new Date(at) : new Date(Date.now() + USAGE_LIMIT_FALLBACK_MS);
   ctx.usageLimitedUntil[harness] = until;
   ctx.logger.warn({ harness, until: until.toISOString() }, 'usage limit reached; runs on this harness wait');
+  // Docs/decisions/0076: kept across a restart.
+  if (ctx.db)
+    void saveLimit({ db: ctx.db }, harness, until).catch((err) =>
+      ctx.logger.warn({ err: String(err), harness }, 'usage limit not stored'),
+    );
 }
 
 /** Why a role cannot run on this host, or null (decision 0020): a container role needs a container runtime. */

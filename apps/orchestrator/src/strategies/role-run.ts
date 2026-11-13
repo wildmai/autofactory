@@ -20,6 +20,7 @@ import {
 import { agentEnv } from '../jobs/work';
 import { projectPath } from '../project-dir';
 import { costCapFields, refreshSpent, runCostCap } from '../spend';
+import { assertNotLimited, throwIfLimited } from '../usage-limit';
 
 export type RoleRunResult = {
   output: unknown | null;
@@ -86,6 +87,8 @@ export async function runRole(
     dailyUsd: config.budgets.daily_usd,
   });
   readOnly.budget = { ...role.budget, max_cost_usd: cost.capUsd };
+  // Docs/decisions/0076: no run starts while the harness's account is out of usage; the job waits for the reset.
+  assertNotLimited(ctx, role.harness);
   const runId = newId();
   if (itemId)
     await recordStart(ctx, { runId, itemId, projectId: a.project.id, kind: a.kind, role, label: a.label });
@@ -104,7 +107,7 @@ export async function runRole(
     },
     'run started',
   );
-  const controller = ctx.runs.register(runId, itemId ?? `project:${a.project.id}`, null);
+  const controller = ctx.runs.register(runId, itemId ?? `project:${a.project.id}`, null, role.harness);
   const publish = logAgentEvents(
     log,
     runId,
@@ -147,6 +150,8 @@ export async function runRole(
         },
       });
     ctx.notify();
+    // A run the limit ended is not a failure of the work it was for: that work waits for the reset.
+    throwIfLimited(ctx, role.harness, r);
     return {
       output: r.status === 'succeeded' ? r.output : null,
       ok: r.status === 'succeeded',

@@ -10,6 +10,7 @@
     "apps/orchestrator/test",
     "tools/*/src",
     "tools/*/test",
+    "tools/vitest",
     "e2e",
     "scripts",
     "vitest.config.ts"

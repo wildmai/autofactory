@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import { appendEvent } from '@factory/db';
 import {
+  CachedTracker,
   type Claim,
   type ExternalRef,
   type FactoryInstance,
@@ -37,7 +38,9 @@ export function factoryInstance(ctx: AppContext): Promise<FactoryInstance> {
   return p;
 }
 
-export async function botLoginOf(tracker: TrackerClient): Promise<string | null> {
+export async function botLoginOf(client: TrackerClient): Promise<string | null> {
+  // Docs/decisions/0075: the cache wraps the provider's client.
+  const tracker = client instanceof CachedTracker ? client.inner : client;
   return tracker instanceof GithubClient || tracker instanceof LinearClient
     ? await tracker.botLogin().catch(() => null)
     : ((tracker as { botLogin?: string }).botLogin ?? null);

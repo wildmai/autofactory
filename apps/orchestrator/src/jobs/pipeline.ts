@@ -4,6 +4,7 @@ import { and, appendEvent, asc, eq, plans, sql, tasks, withTx, workItems } from 
 import { marker } from '@factory/trackers';
 import type { Provider } from '@factory/trackers';
 import { integrationBranch } from '@factory/workspace';
+import { checkCacheFor } from '../check-cache';
 import { type AppContext, configOf, loadProject } from '../context';
 import { latestRun } from '../effects';
 import { enqueueOutbox, linkRef, linkText } from '../outbox';
@@ -12,7 +13,7 @@ import { openInternalIssue } from '../schedules';
 import { dailyCapReached, limitText } from '../spend';
 import { checkerOn, placeFailedChecks } from './checker';
 import { markReady, publishPr } from './pr';
-import { headCommit } from './work';
+import { checkEnv, headCommit } from './work';
 
 /**
  * Section 11.3: when every task is accepted, run the full checks on the integration branch, push it,
@@ -33,6 +34,9 @@ export async function integrateJob(ctx: AppContext, data: { workItemId: string }
     allowedPaths: [],
     forbiddenPaths: config.policies.forbidden_paths,
     logDir: projectPath(ctx, project, 'runs', `integrate-${item.id}`),
+    // Docs/decisions/0074: a tree a task's checks already passed on (a one-task plan) is not checked again.
+    cache: checkCacheFor(ctx.db, project.id),
+    env: checkEnv(config),
   });
   const failed = results.filter((r) => !r.ok && r.required);
   // Docs/decisions/0066: the commit the checks ran on, so the checker knows they passed on what it checks.
@@ -126,7 +130,11 @@ export async function tickJob(ctx: AppContext): Promise<void> {
 
   const busy = await ctx.db.execute<{ harness: string; n: number }>(sql`
     select harness, count(*)::int as n from tasks where state = 'running' group by harness`);
-  const running: Record<string, number> = Object.fromEntries(busy.rows.map((r) => [r.harness, r.n]));
+  // Docs/decisions/0077: the slots hold every agent run on the harness, the supervisor's and checker's too.
+  const running: Record<string, number> = Object.fromEntries(
+    busy.rows.map((r) => [r.harness, r.n + ctx.runs.controlRuns(r.harness as 'claude_code' | 'codex')]),
+  );
+  for (const h of ['claude_code', 'codex'] as const) running[h] ??= ctx.runs.controlRuns(h);
   const perItem = await ctx.db.execute<{ work_item_id: string; n: number }>(sql`
     select work_item_id, count(*)::int as n from tasks where state in ('running', 'checking', 'deciding') group by work_item_id`);
   const itemActive: Record<string, number> = Object.fromEntries(

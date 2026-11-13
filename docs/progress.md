@@ -888,3 +888,21 @@ worktree once it is merged, and a done item's PR check, worktrees and local bran
   criterion claimed and every Jev answer in the supervisor band when the checker verifies the merged work.
 - Tests: engine (resume, cap, R5C), sections, orchestrator replan sections, workspace diffExcerpt, jev state. Unit
   716 and e2e:fake 81 green.
+
+## Check cache, tracker cache, usage limits, slots and the ledger (0074–0077)
+
+- Command checks that pass on a clean tree are kept in `check_cache` (project, tree, command) and not run again on
+  that tree (integration after a one-task plan, bisect probes); after the first required failure the rest are not
+  run (`skipped`, never counted as failures). Checks get the agents' filtered environment, run in per-project lanes
+  and stop with the task.
+- Tracker clients are wrapped in `CachedTracker`: an issue is read once and kept until an intake event, a newer
+  listing, or a write of the factory's own changes it (15 minutes at most). GitHub polls ask once which issues
+  changed and re-read only those; a poll that moved nothing writes no cursor event.
+- A usage limit stops every run on the harness from starting (supervisor, analyst, investigations, checker, Jev
+  fallback, conversations): the job is sent again for the reset instead of failing or escalating. The limit is
+  stored in `harness_limits` and read on start.
+- Harness slots count supervisor, checker and other non-task runs. A replan that returns the plan it replaces is
+  rejected once, then goes to a person. The nightly cleanup prunes run logs of items settled 30+ days ago, old poll
+  cursors and old cache entries; index `events (task_id, type, id)`. Tests run under one temporary root per run.
+- Migration 0009 (with its down file). Tests: checks (cache, first failure, optional, env), trackers cached,
+  orchestrator efficiency.test.ts, db table list.

@@ -27,7 +27,7 @@ export type ChecksConfig = {
   test?: string | null;
   lint?: string | null;
   typecheck?: string | null;
-  custom: Array<{ id: string; command: string; required: boolean }>;
+  custom: Array<{ id: string; command: string; required: boolean; cache?: boolean }>;
 };
 
 export type ChecksInput = {
@@ -42,6 +42,18 @@ export type ChecksInput = {
   logDir: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Docs/decisions/0074: passes by tree; a command that passed on this tree is not run again. */
+  cache?: CheckCache;
+  /** Docs/decisions/0077: the commands' environment (the agents' filtered one); absent, the process's own. */
+  env?: Record<string, string>;
+  /** Command checks made optional before they run (a bug's reproduce task expects its test to fail, 0044). */
+  optional?: string[];
+};
+
+/** Docs/decisions/0074: where passed command checks are remembered, by git tree and command. */
+export type CheckCache = {
+  get(tree: string, command: string): Promise<{ summary: string } | null>;
+  put(tree: string, command: string, summary: string): Promise<void>;
 };
 
 /** The deny rules a role sets, as `roleDenies` in @factory/harness parses them. */
@@ -64,12 +76,53 @@ export function tail(text: string, lines = TAIL_LINES): string {
 }
 
 /** Where and how one command check runs. */
-export type CommandRunOptions = Pick<ChecksInput, 'cwd' | 'logDir' | 'timeoutMs' | 'signal'>;
+export type CommandRunOptions = Pick<
+  ChecksInput,
+  'cwd' | 'logDir' | 'timeoutMs' | 'signal' | 'env' | 'cache'
+>;
 
 /** Runs one configured command check (docs/decisions/0029: bisect probes one check at many commits). */
-export function runCommandCheck(check: CommandCheck, opts: CommandRunOptions): Promise<CheckOutcome> {
-  return runCommand(check.name, check.command, opts, check.required);
+export async function runCommandCheck(check: CommandCheck, opts: CommandRunOptions): Promise<CheckOutcome> {
+  const tree = opts.cache && check.cache !== false ? await cleanTree(opts.cwd) : null;
+  return cachedCommand(check.name, check.command, opts, check.required, tree);
 }
+
+/**
+ * Docs/decisions/0074: the tree of a checkout with nothing uncommitted or untracked, else null (its files are not
+ * what the tree says, so a pass on it cannot be stored or reused).
+ */
+export async function cleanTree(cwd: string): Promise<string | null> {
+  const status = await execa('git', ['status', '--porcelain'], { cwd, reject: false });
+  if (status.exitCode !== 0 || String(status.stdout).trim()) return null;
+  const tree = await execa('git', ['rev-parse', 'HEAD^{tree}'], { cwd, reject: false });
+  return tree.exitCode === 0 ? String(tree.stdout).trim() : null;
+}
+
+async function cachedCommand(
+  name: CheckName,
+  command: string,
+  input: CommandRunOptions,
+  required: boolean,
+  tree: string | null,
+): Promise<CheckOutcome> {
+  const hit = tree && input.cache ? await input.cache.get(tree, command).catch(() => null) : null;
+  if (hit)
+    return {
+      name,
+      ok: true,
+      summary: `${command} passed (cached: the same files passed before)`,
+      detail: { exit_code: 0, tail: '', cached: true, tree },
+      logPath: null,
+      required,
+    };
+  const out = await runCommand(name, command, input, required);
+  if (out.ok && tree && input.cache) await input.cache.put(tree, command, out.summary).catch(() => {});
+  return out;
+}
+
+/** A check not run because a required one before it failed (docs/decisions/0074); it never counts as failed. */
+export const isSkippedCheck = (c: { detail?: unknown }): boolean =>
+  (c.detail as { skipped?: boolean } | null | undefined)?.skipped === true;
 
 async function runCommand(
   name: CheckName,
@@ -84,7 +137,9 @@ async function runCommand(
     all: true,
     timeout: input.timeoutMs ?? 15 * 60_000,
     cancelSignal: input.signal,
-    env: { CI: '1', FORCE_COLOR: '0' },
+    // Docs/decisions/0077: given an environment, only that one (never the orchestrator's secrets).
+    ...(input.env ? { extendEnv: false } : {}),
+    env: { ...input.env, CI: '1', FORCE_COLOR: '0' },
   });
   const log = String(r.all ?? '');
   mkdirSync(input.logDir, { recursive: true });
@@ -175,12 +230,31 @@ export async function runChecks(input: ChecksInput): Promise<CheckOutcome[]> {
       required: true,
     });
   }
-  for (const c of commandChecks(input.config))
-    out.push(await runCommand(c.name, c.command, input, c.required));
+  const optional = new Set(input.optional ?? []);
+  const tree = input.cache ? await cleanTree(input.cwd) : null;
+  let failedFirst: string | null = null;
+  for (const c of commandChecks(input.config)) {
+    const required = c.required && !optional.has(c.name);
+    // Docs/decisions/0074: after a required failure, the rest would only report on code that is already sent back.
+    if (failedFirst) {
+      out.push({
+        name: c.name,
+        ok: false,
+        summary: `${c.command} not run: ${failedFirst} failed first`,
+        detail: { exit_code: null, tail: '', skipped: true },
+        logPath: null,
+        required: false,
+      });
+      continue;
+    }
+    const r = await cachedCommand(c.name, c.command, input, required, c.cache === false ? null : tree);
+    out.push(r);
+    if (!r.ok && required) failedFirst = c.name;
+  }
   return out;
 }
 
-export type CommandCheck = { name: CheckName; command: string; required: boolean };
+export type CommandCheck = { name: CheckName; command: string; required: boolean; cache?: boolean };
 
 /** The configured command checks, in the order runChecks runs them. */
 export function commandChecks(config: ChecksConfig): CommandCheck[] {
@@ -190,7 +264,12 @@ export function commandChecks(config: ChecksConfig): CommandCheck[] {
     if (cmd) out.push({ name, command: cmd, required: true });
   }
   for (const c of config.custom)
-    out.push({ name: `custom:${c.id}`, command: c.command, required: c.required });
+    out.push({
+      name: `custom:${c.id}`,
+      command: c.command,
+      required: c.required,
+      ...(c.cache === false ? { cache: false } : {}),
+    });
   return out;
 }
 

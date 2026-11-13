@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import {
   type Database,
@@ -19,6 +20,7 @@ import { Engine } from '@factory/engine';
 import { ClaudeCodeAdapter, CodexAdapter, type HarnessAdapter, type HarnessKind } from '@factory/harness';
 import { type FactoryConfig, loadMcpServers, loadPlaybooks, loadSkills, seedRoles } from '@factory/registry';
 import {
+  CachedTracker,
   GithubClient,
   LinearClient,
   type LinearRef,
@@ -60,7 +62,7 @@ import {
 } from './jobs/intake';
 import { LANED, Lanes } from './jobs/lanes';
 import { integrateJob, killJob, tickJob } from './jobs/pipeline';
-import { type JobQueue, PgBossQueue } from './jobs/queue';
+import { type JobQueue, PgBossQueue, type QueueName } from './jobs/queue';
 import { type TidyData, tidyJob } from './jobs/tidy';
 import { actJob, checksJob, harnessJob } from './jobs/work';
 import { LogBuffer, type Logger, createLogger } from './logger';
@@ -74,6 +76,7 @@ import { schedulesJob, syncSchedules } from './schedules';
 import { createJevJudgments, jevClientFor } from './strategies/jev';
 import { roleTestJob } from './strategies/role-test';
 import { createAgentSupervisor } from './strategies/supervisor';
+import { isUsageLimited, loadLimits } from './usage-limit';
 import { Watchdog, databaseProbe } from './watchdog';
 import { type PrRefreshData, prRefreshJob, proposeFollowUps, remindWaiting } from './watchers';
 
@@ -160,7 +163,8 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     if (o.trackerFactory) {
       const cached = trackerCache.get(binding.id);
       if (cached) return cached;
-      const client = await o.trackerFactory(binding);
+      // Docs/decisions/0075: issue reads are kept until the issue changes, for test trackers as for real ones.
+      const client = new CachedTracker(await o.trackerFactory(binding));
       trackerCache.set(binding.id, client);
       return client;
     }
@@ -196,8 +200,9 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       });
     }
     for (const k of trackerCache.keys()) if (k.startsWith(`${binding.id}:`)) trackerCache.delete(k);
-    trackerCache.set(key, client);
-    return client;
+    const wrapped = new CachedTracker(client);
+    trackerCache.set(key, wrapped);
+    return wrapped;
   };
 
   const ctx: AppContext = {
@@ -298,6 +303,19 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
         try {
           await fn(data);
         } catch (err) {
+          // Docs/decisions/0076: a run that could not start for a usage limit: the same job runs at the reset.
+          if (isUsageLimited(err)) {
+            const at = err.until;
+            await queue.send(name as QueueName, data as object, {
+              singletonKey: `${name}:limit:${at.getTime()}:${createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 16)}`,
+              startAfter: at,
+            });
+            logger.info(
+              { job: name, harness: err.harness, until: at.toISOString() },
+              'job waits for the usage limit',
+            );
+            return;
+          }
           logger.error({ err, job: name, data }, 'job failed');
           throw err;
         }
@@ -348,8 +366,8 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     );
     await queue.work(
       'checks',
-      { concurrency: 2 },
-      wrap('checks', (d: { taskId: string; cycle: number }) => checksJob(ctx, d)),
+      { concurrency: LANED.checks.concurrency },
+      laned('checks', (d: { taskId: string; cycle: number }) => checksJob(ctx, d)),
     );
     await queue.work(
       'act',
@@ -512,6 +530,8 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     },
     async start(mode: Mode) {
       await migrateUp(database.db, o.migrationsFolder);
+      // Docs/decisions/0076: a usage limit noted before a restart still holds.
+      await loadLimits(ctx);
       await seedRoles(database.db, configDir);
       await syncClaudeAgents(ctx);
       for (const p of await database.db.select().from(projects))

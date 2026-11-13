@@ -28,10 +28,12 @@ import {
   resolveRole,
   tierModel,
 } from '@factory/registry';
+import { pruneCheckCache } from './check-cache';
 import { type AppContext, type ProjectRow, configOf, loadProject } from './context';
 import { agentEnv } from './jobs/work';
 import { mainHealth } from './main-health';
 import { projectPath } from './project-dir';
+import { pruneEvents } from './prune';
 import { type MaintenanceJob, openInternalIssue } from './schedules';
 import { jevClientFor } from './strategies/jev';
 
@@ -228,7 +230,9 @@ export async function cleanup(ctx: AppContext, project: ProjectRow, now = new Da
           removed++;
         }
       }
-  await appendEvent(ctx.db, { projectId: project.id, type: 'cleanup.finished', data: { removed } });
+  // Docs/decisions/0077: old run logs and poll cursors, and passes the check cache no longer needs.
+  const pruned = (await pruneEvents(ctx.db, project.id, now)) + (await pruneCheckCache(ctx.db, now));
+  await appendEvent(ctx.db, { projectId: project.id, type: 'cleanup.finished', data: { removed, pruned } });
   return removed;
 }
 

@@ -26,6 +26,7 @@ import {
   type NormalizedIssue,
   type Provider,
   evaluateTrigger,
+  forgetIssue,
   isBotLogin,
   isFactoryComment,
   isFactoryLabel,
@@ -56,6 +57,7 @@ import { overBudget, quotaUsedUp, spentSince } from '../spend';
 import { RUN_PROFILES, runRole } from '../strategies/role-run';
 import { issueSection } from '../strategies/supervisor';
 import { TrackerSync } from '../sync';
+import { isUsageLimited } from '../usage-limit';
 import { roleQuotaUsd } from './work';
 
 /** Payload stored in inbound_events by the reconcile poll; webhooks store the provider's raw body. */
@@ -166,10 +168,13 @@ export async function intakeJob(ctx: AppContext, data: { inboundEventId: string 
   if (!binding) return void (await done('no binding for this event'));
   const { project, config } = await loadProject(ctx.db, binding.projectId);
   const tracker = await ctx.trackers.forBinding(binding);
+  // Docs/decisions/0075: an event says the issue changed; the next read of it goes to the tracker.
+  for (const ref of [issue?.externalId, comment?.issue, pr]) if (ref) forgetIssue(tracker, ref);
   if (payload.source === 'linear-webhook') {
     // The webhook only says what changed; the issue and its comments are read back through GraphQL.
     const parsed = fromLinearWebhook(payload.body as Record<string, unknown>);
     if (!parsed) return void (await done('not an issue or comment event'));
+    forgetIssue(tracker, parsed.issueId);
     issue = await tracker.getIssue(parsed.issueId);
     if (parsed.commentId) {
       comment = issue.comments.find((c) => c.id === parsed.commentId);
@@ -419,7 +424,7 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
     .limit(1);
   const cursors =
     (last?.data as { binding: string; issues: string; comments: string } | undefined)?.binding === binding.id
-      ? (last!.data as { issues: string; comments: string })
+      ? (last!.data as { issues: string; comments: string; polled?: string })
       : await latestCursor(ctx, binding);
 
   const { issues, cursor } = await tracker.listIssuesUpdatedSince(cursors.issues);
@@ -449,7 +454,13 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
     where l.project_id = ${binding.projectId} and l.provider = ${binding.provider} and l.entity_type = 'task'
       and t.state not in ('accepted', 'failed', 'superseded', 'cancelled')`);
   const refs = [...open.map((w) => w.externalId), ...subIssues.rows.map((r) => r.external_id)];
+  // Docs/decisions/0075: one call names the issues changed since the last poll; only those are read again. The
+  // others come from the cache (the resume pass needs their state), and without that call every one is read.
+  const since = cursors.polled ? new Date(Date.parse(cursors.polled) - 60_000).toISOString() : null;
+  const changed = since && tracker.changedSince ? await tracker.changedSince(since).catch(() => null) : null;
+  const polledAt = new Date().toISOString();
   for (const ref of refs.filter((r) => !listed.has(r))) {
+    if (!changed || changed.has(ref)) forgetIssue(tracker, ref);
     const issue = await tracker.getIssue(ref).catch(() => null);
     if (!issue) continue;
     seen.set(issue.externalId, issue);
@@ -490,10 +501,11 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
   }
   // Docs/decisions/0050: a person merged or closed the factory's pull request.
   await pollPullRequests(ctx, tracker, open);
+  // Docs/decisions/0077: the nightly cleanup keeps only the newest of these per binding.
   await appendEvent(ctx.db, {
     projectId: binding.projectId,
     type: 'reconcile.cursor',
-    data: { binding: binding.id, issues: cursor, comments: commentCursor, ingested },
+    data: { binding: binding.id, issues: cursor, comments: commentCursor, ingested, polled: polledAt },
   });
   await resumeStalled(ctx, binding, tracker, seen);
 }
@@ -501,7 +513,7 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
 async function latestCursor(
   ctx: AppContext,
   binding: BindingRow,
-): Promise<{ issues: string; comments: string }> {
+): Promise<{ issues: string; comments: string; polled?: string }> {
   const rows = await ctx.db
     .select()
     .from(events)
@@ -509,7 +521,12 @@ async function latestCursor(
     .orderBy(desc(events.id))
     .limit(50);
   const mine = rows.find((r) => (r.data as { binding?: string }).binding === binding.id);
-  return (mine?.data as { issues: string; comments: string } | undefined) ?? { issues: '', comments: '' };
+  return (
+    (mine?.data as { issues: string; comments: string; polled?: string } | undefined) ?? {
+      issues: '',
+      comments: '',
+    }
+  );
 }
 
 export async function ingest(
@@ -679,6 +696,7 @@ export async function supervisorJob(
   let note = data.note;
   let outcome: Awaited<ReturnType<typeof ctx.supervisor.plan>>;
   let finalErrors: string[];
+  let unchanged = false;
   for (;;) {
     if (await overBudget(ctx.db, item.id, project.id, config)) {
       await ctx.engine.workItem(item.id, {
@@ -705,6 +723,25 @@ export async function supervisorJob(
     const started = new Date();
     outcome = widen(await ctx.supervisor.plan(project, item, data.mode, note, attempt));
     finalErrors = await errorsOf(outcome);
+    // Docs/decisions/0077: a replan that returns the plan it replaces would fail the same way again.
+    if (
+      data.mode === 'replan' &&
+      outcome.ok &&
+      !finalErrors.length &&
+      (await replanAfterFailure(ctx, item.id)) &&
+      (await sameAsActivePlan(ctx, item.id, outcome.plan))
+    ) {
+      if (unchanged) {
+        await ctx.engine.workItem(item.id, {
+          type: 'plan.invalid',
+          attempt,
+          errors: [UNCHANGED_PLAN, 'The supervisor returned the same plan twice in a row; a person decides.'],
+        });
+        return;
+      }
+      unchanged = true;
+      finalErrors = [UNCHANGED_PLAN];
+    }
     if (outcome.ok && !finalErrors.length) break;
     await appendEvent(ctx.db, {
       projectId: project.id,
@@ -863,6 +900,8 @@ export async function analystJob(ctx: AppContext, data: { workItemId: string }):
     if (r.error === 'cancelled') return;
     report = r.output as WorkReport | null;
   } catch (err) {
+    // Docs/decisions/0076: out of usage, the questions wait for the reset rather than going out generic.
+    if (isUsageLimited(err)) throw err;
     ctx.logger.warn({ err, work_item: item.id }, 'clarify run failed; posting the generic question');
   }
   const questions = (report?.open_questions ?? []).slice(0, 5);
@@ -884,4 +923,49 @@ export async function analystJob(ctx: AppContext, data: { workItemId: string }):
     idempotencyKey,
   });
   ctx.notify();
+}
+
+export const UNCHANGED_PLAN =
+  'The new plan is the same as the plan it replaces (the same tasks, roles, goals, paths and criteria), so it would fail the same way. Change the approach: another split, role, goal or criterion, as the reports and decisions show.';
+
+/** Docs/decisions/0077: whether a plan has the same tasks as the item's active plan. */
+export async function sameAsActivePlan(ctx: AppContext, workItemId: string, plan: Plan): Promise<boolean> {
+  const [active] = await ctx.db
+    .select({ body: plans.body })
+    .from(plans)
+    .where(and(eq(plans.workItemId, workItemId), eq(plans.active, true)));
+  if (!active) return false;
+  return planShape(active.body as Plan) === planShape(plan);
+}
+
+/** The part of a plan that decides what runs: each task's key, role, goal, paths, order and criteria. */
+export function planShape(plan: Pick<Plan, 'tasks'>): string {
+  const norm = (x: unknown) =>
+    String(x ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  return JSON.stringify(
+    [...(plan.tasks ?? [])]
+      .map((t) => ({
+        key: t.key,
+        role: t.role,
+        goal: norm(t.goal),
+        paths: [...(t.allowed_paths ?? [])].sort(),
+        after: [...(t.depends_on ?? [])].sort(),
+        criteria: (t.acceptance ?? []).map((c) => norm((c as { text?: string }).text)),
+      }))
+      .sort((a, b) => a.key.localeCompare(b.key)),
+  );
+}
+
+/**
+ * Whether the item is replanning because a task's round failed (Act: R10, P1, F2, R14, C3), not because a person
+ * asked (`/factory replan`): a person may be told the plan stands.
+ */
+async function replanAfterFailure(ctx: AppContext, workItemId: string): Promise<boolean> {
+  const r = await ctx.db.execute<{ event: string | null }>(sql`
+    select data->>'event' as event from events
+    where work_item_id = ${workItemId} and type = 'work_item.state' and data->>'to' = 'replanning'
+    order by id desc limit 1`);
+  return r.rows[0]?.event === 'task.replan_requested';
 }

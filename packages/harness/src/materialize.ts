@@ -12,6 +12,7 @@ import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { harnessSchema } from '@factory/contracts';
 import { execa } from 'execa';
 import { stringify as stringifyToml } from 'smol-toml';
+import { agentPrompt } from './agents';
 import {
   copyLogin,
   operatorClaudeDir,
@@ -33,6 +34,8 @@ export type RunPaths = {
   schemaPath: string;
   promptPath: string;
   rolePromptPath: string;
+  /** Docs/decisions/0072: the run's agent definition (`--agents`), Claude Code 2.1.281 and later. */
+  agentsPath: string;
   mcpPath: string;
   settingsPath: string;
   codexHome: string;
@@ -65,6 +68,7 @@ export function runPaths(factoryHome: string, runId: string, projectSlug?: strin
     schemaPath: join(runDir, 'schema.json'),
     promptPath: join(runDir, 'prompt.md'),
     rolePromptPath: join(runDir, 'role-prompt.md'),
+    agentsPath: join(runDir, 'agents.json'),
     mcpPath: join(runDir, 'mcp.json'),
     settingsPath: join(runDir, 'settings.json'),
     codexHome: join(runDir, 'codex-home'),
@@ -148,12 +152,14 @@ export async function materializeClaude(
   req: RunRequest,
   paths: RunPaths,
   resolve: SecretResolver,
-  rolePrompt: string = req.role.prompt,
+  rolePrompt: string = agentPrompt(req.role),
   operator: OperatorConfig = {},
+  agents: Record<string, unknown> | null = null,
 ): Promise<void> {
   mkdirSync(paths.artifactDir, { recursive: true });
   writeFile(paths.schemaPath, JSON.stringify(harnessSchema(req.outputSchema as Record<string, unknown>)));
   writeFile(paths.rolePromptPath, rolePrompt);
+  if (agents) writeFile(paths.agentsPath, JSON.stringify(agents, null, 2));
   writeFile(paths.promptPath, req.prompt);
   const servers = await resolveServers(req.role.mcpServers, resolve);
   const mcpServers = Object.fromEntries(
@@ -184,7 +190,7 @@ export async function materializeClaude(
  * rest of a cut SKILL.md, a skill past the cap and the skill's other files (decision 0026).
  */
 export function codexPromptHeader(role: ResolvedRole): string {
-  const parts = [role.prompt.trim()];
+  const parts = [agentPrompt(role).trim()];
   const rules = isUnrestricted(role, 'codex') ? '' : codexRulesSection(role.tools.deny);
   if (rules) parts.push(rules);
   let budget = MAX_INLINED_SKILLS_CHARS;
@@ -222,7 +228,7 @@ function skillDescription(content: string): string | null {
  * repeats the role prompt and rules, and lists the skills by folder instead of inlining them again.
  */
 export function codexResumeHeader(role: ResolvedRole): string {
-  const parts = [role.prompt.trim()];
+  const parts = [agentPrompt(role).trim()];
   const rules = isUnrestricted(role, 'codex') ? '' : codexRulesSection(role.tools.deny);
   if (rules) parts.push(rules);
   if (role.skills.length) {
@@ -257,6 +263,8 @@ export function codexConfigToml(
   const config: Record<string, unknown> = {
     ...base,
     ...(model ? { model } : {}),
+    // Docs/decisions/0071: Codex has no `max`; its highest is `xhigh`.
+    ...(role.effort ? { model_reasoning_effort: role.effort === 'max' ? 'xhigh' : role.effort } : {}),
     sandbox_mode: role.permissions.codex.sandbox,
     approval_policy: 'never',
     sandbox_workspace_write: {

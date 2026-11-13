@@ -25,7 +25,7 @@ import { type Investigation, investigate, investigationsSection } from '../inves
 import { preferencesBriefing } from '../preferences';
 import { projectMap } from '../project-map';
 import { limitText } from '../spend';
-import { runRole } from './role-run';
+import { RUN_PROFILES, runRole } from './role-run';
 
 export async function issueSection(
   ctx: AppContext,
@@ -316,6 +316,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
         prompt: capBriefing([...sections.slice(0, -1), ...extra, sections.at(-1)!]),
         label: mode,
         scope: 'plan',
+        profile: RUN_PROFILES.plan,
       });
       if (!r.ok || !r.output)
         return {
@@ -382,6 +383,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
         prompt,
         label: 'decide',
         scope: 'judge',
+        profile: RUN_PROFILES.decide,
       });
       if (!r.ok || !r.output)
         return escalate(`The supervisor could not decide: ${r.error ?? 'no output'}`, r.runId);
@@ -422,6 +424,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       prompt,
       label: 'triage',
       scope: 'judge',
+      profile: RUN_PROFILES.triage,
     });
     if (!r.ok || !r.output) {
       return {
@@ -469,6 +472,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       prompt: learnPrompt(item, input),
       label: 'learn',
       scope: 'judge',
+      profile: RUN_PROFILES.learn,
     });
     const out = r.ok ? (r.output as Preferences | null) : null;
     return { preferences: out?.preferences ?? [], runId: r.runId };

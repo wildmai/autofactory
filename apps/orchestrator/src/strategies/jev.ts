@@ -24,7 +24,7 @@ import { thresholdsFor } from '@factory/registry';
 import type { AcceptanceInput, AppContext, Judgments, ProjectRow, TriageResult } from '../context';
 import { configOf } from '../context';
 import { peopleComments } from '../conversation';
-import { runRole } from './role-run';
+import { RUN_PROFILES, runRole } from './role-run';
 
 const AREAS = ['frontend', 'backend', 'data', 'infra'] as const;
 
@@ -109,6 +109,7 @@ export function createJevJudgments(
               prompt: f.prompt,
               label: `fallback ${f.checkpoint}`,
               scope: 'judge',
+              profile: RUN_PROFILES.jev_fallback,
             });
             if (!r.ok || !r.output) throw new Error(`supervisor fallback failed: ${r.error}`);
             return {

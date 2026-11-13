@@ -5,6 +5,9 @@ group: worker
 description: Checks the merged work against the issue, end to end, in the work item's Check phase.
 harness: claude_code
 model: null
+# Docs/decisions/0071: the model comes from the tier (harnesses.<h>.tiers) unless model is set.
+tier: standard
+effort: medium
 prompt_file: prompt.md
 workspace: worktree
 permissions:

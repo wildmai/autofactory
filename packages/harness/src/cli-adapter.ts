@@ -71,6 +71,8 @@ export type CliAdapterOptions = {
   container?: ContainerOptions;
   /** Where the operator's Claude and Codex config live (defaults: ~/.claude, ~/.claude.json, ~/.codex). */
   operator?: OperatorConfig;
+  /** Claude Code: run a role as its agent where the CLI can (docs/decisions/0072); false appends its prompt. */
+  agentDefinitions?: boolean;
 };
 
 export const REPAIR_PROMPT_HEADER =
@@ -96,6 +98,21 @@ export abstract class CliAdapter implements HarnessAdapter {
   async version(): Promise<string> {
     const out = await capture(this.opts.bin, ['--version'], this.baseEnv());
     return parseVersion(out);
+  }
+
+  /** The CLI's version, read once before the first run; null when it could not be read (docs/decisions/0072). */
+  protected detectedVersion: string | null = null;
+  private versionRead: Promise<void> | null = null;
+  private detectVersion(): Promise<void> {
+    this.versionRead ??= this.version().then(
+      (v) => {
+        this.detectedVersion = v;
+      },
+      () => {
+        this.detectedVersion = null;
+      },
+    );
+    return this.versionRead;
   }
 
   /** The operator's environment as far as the CLIs need it (local-config passthroughEnv), never factory secrets. */
@@ -156,6 +173,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         throw new Error('role needs workspace: container, but no runner image is configured (sandbox.image)');
       mkdirSync(paths.runDir, { recursive: true });
       mkdirSync(paths.scratchDir, { recursive: true });
+      await this.detectVersion();
       await this.materialize(req, paths, resolve);
       mkdirSync(dirname(paths.transcriptPath), { recursive: true });
 

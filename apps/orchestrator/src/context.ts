@@ -191,6 +191,8 @@ export type AppContext = {
   runs: RunRegistry;
   /** Whether FACTORY_CONTAINER_RUNTIME answered at start; roles with `workspace: container` need it (0020). */
   containerRuntime: boolean;
+  /** Docs/decisions/0072: where published roles are written as Claude Code agent files; null: nowhere. */
+  claudeAgentsDir: string | null;
   /** Until when each harness's account is out of usage (decision 0019); new runs wait. In memory only. */
   usageLimitedUntil: Partial<Record<HarnessKind, Date>>;
   /** Installed, matching the pin unless allow_unpinned (section 8.4), and not at its usage limit (0019). */

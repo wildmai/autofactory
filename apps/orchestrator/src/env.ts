@@ -24,6 +24,8 @@ const EnvSchema = z.object({
   FACTORY_NOTIFY_WEBHOOK: z.string().url().optional(),
   /** Docs/decisions/0054: the Feishu bot's lark-cli (a bot-only configuration and wrapper, as dsh-superagent uses). */
   FACTORY_FEISHU_CLI: z.string().optional(),
+  // Docs/decisions/0072: `append` runs Claude Code with the role prompt appended instead of as its agent.
+  FACTORY_CLAUDE_AGENTS_MODE: z.enum(['agent', 'append']).default('agent'),
   FACTORY_SMTP_URL: z.string().optional(),
   FACTORY_NOTIFY_EMAIL: z.string().optional(),
   FACTORY_NOTIFY_FROM: z.string().optional(),

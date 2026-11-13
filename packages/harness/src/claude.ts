@@ -1,4 +1,5 @@
 import { harnessSchema } from '@factory/contracts';
+import { AGENTS_FILE_SINCE, agentName, agentPrompt, runAgentDefinition, versionAtLeast } from './agents';
 import { CliAdapter, type LineInfo, jsonFromText } from './cli-adapter';
 import { type RunPaths, type SecretResolver, materializeClaude } from './materialize';
 import { WRITE_TOOLS, isUnrestricted, ruleTool, suggestRule } from './tool-rules';
@@ -92,7 +93,24 @@ export function runtimeRules(commands: string[]): string[] {
 const writes = (req: RunRequest) =>
   req.role.group !== 'control' && req.role.permissions.claude.permission_mode !== 'plan';
 
-export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[] {
+/**
+ * What the CLI on this host supports (docs/decisions/0071, 0072): `agents`, a run's agent definition in an --agents
+ * file selected with --agent, and `--effort`; both from 2.1.281. Older CLIs get the role prompt appended instead.
+ */
+export type ClaudeFeatures = { agents: boolean; effort?: boolean };
+
+/** The note a writing run gets about its scratch folder. */
+export const scratchNote = (req: RunRequest, paths: RunPaths): string =>
+  writes(req)
+    ? `\n\nFor scratch files outside the repository use ${paths.scratchDir} (also $TMPDIR), not /tmp.`
+    : '';
+
+export function buildClaudeArgv(
+  req: RunRequest,
+  paths: RunPaths,
+  resumeSessionId: string | null,
+  features: ClaudeFeatures = { agents: false, effort: false },
+): string[] {
   const control = req.role.group === 'control';
   const mode = control ? 'plan' : req.role.permissions.claude.permission_mode;
   const checks = req.checkCommands ?? [];
@@ -110,9 +128,6 @@ export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionI
             ...(writes(req) ? [...runtimeRules(checks), ...WORKER_UTILITIES] : []),
           ]),
         ];
-  const scratch = writes(req)
-    ? `\n\nFor scratch files outside the repository use ${paths.scratchDir} (also $TMPDIR), not /tmp.`
-    : '';
   const argv = [
     '-p',
     '--output-format',
@@ -120,8 +135,10 @@ export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionI
     '--verbose',
     '--json-schema',
     JSON.stringify(harnessSchema(req.outputSchema as Record<string, unknown>)),
-    '--append-system-prompt',
-    req.role.prompt + scratch,
+    // Docs/decisions/0072: the role's agent (the factory's norms and the role's prompt) is the system prompt.
+    ...(features.agents
+      ? ['--agents', paths.agentsPath, '--agent', agentName(req.role.id)]
+      : ['--append-system-prompt', agentPrompt(req.role, scratchNote(req, paths))]),
     '--permission-mode',
     mode,
   ];
@@ -132,6 +149,7 @@ export function buildClaudeArgv(req: RunRequest, paths: RunPaths, resumeSessionI
   const cap = req.role.budget.max_cost_usd;
   if (cap !== null && cap > 0) argv.push('--max-budget-usd', String(cap));
   if (req.role.model) argv.push('--model', req.role.model);
+  if (req.role.effort && features.effort) argv.push('--effort', req.role.effort);
   if (resumeSessionId) argv.push('--resume', resumeSessionId);
   return argv;
 }
@@ -321,12 +339,25 @@ export class ClaudeCodeAdapter extends CliAdapter {
   readonly kind = 'claude_code' as const;
   protected readonly costSource = 'reported' as const;
 
+  private features(): ClaudeFeatures {
+    const recent = versionAtLeast(this.detectedVersion, AGENTS_FILE_SINCE);
+    return { agents: recent && this.opts.agentDefinitions !== false, effort: recent };
+  }
+
   protected materialize(req: RunRequest, paths: RunPaths, resolve: SecretResolver): Promise<void> {
-    return materializeClaude(req, paths, resolve, req.role.prompt, this.opts.operator);
+    const extra = scratchNote(req, paths);
+    return materializeClaude(
+      req,
+      paths,
+      resolve,
+      agentPrompt(req.role, extra),
+      this.opts.operator,
+      this.features().agents ? runAgentDefinition(req.role, extra) : null,
+    );
   }
 
   protected buildArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[] {
-    return buildClaudeArgv(req, paths, resumeSessionId);
+    return buildClaudeArgv(req, paths, resumeSessionId, this.features());
   }
 
   protected childEnv(req: RunRequest, paths: RunPaths): Record<string, string> {

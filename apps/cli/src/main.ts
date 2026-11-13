@@ -1,7 +1,7 @@
 // The `factory` command (docs/decisions/0016); src/bin.ts runs it.
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { runDoctor } from '@factory/orchestrator/doctor';
+import { operatorClaudeDir, runDoctor } from '@factory/orchestrator/doctor';
 import type { LogFormat } from '@factory/orchestrator/logger';
 import { runBackup, runRestore } from './backup';
 import { caddyCheck, gatewayFrom, publicUrlOf, runGateway } from './gateway';
@@ -188,6 +188,7 @@ export async function main(argv: string[]): Promise<number> {
         databaseUrl: db,
         embeddedPostgres: !db,
         github: hasGithubToken(home, settings),
+        claudeMd: join(operatorClaudeDir(), 'CLAUDE.md'),
       });
       const gateway = gatewayFrom(settings);
       if (gateway) checks.push(await caddyCheck(gateway));

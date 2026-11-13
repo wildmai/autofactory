@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+import { operatorClaudeDir } from '@factory/harness';
 import { type Mode, createApp } from './app';
 import { loadEnv } from './env';
 import { guardProcess } from './logger';
@@ -12,7 +14,11 @@ export function parseMode(argv: string[]): Mode {
 async function main(): Promise<void> {
   const env = loadEnv();
   const mode = parseMode(process.argv.slice(2));
-  const app = await createApp(env);
+  // Docs/decisions/0072: `pnpm dev` writes the agent files as `factory start` does; FACTORY_CLAUDE_AGENT_FILES=0 stops it.
+  const app = await createApp(env, {
+    claudeAgentsDir:
+      process.env.FACTORY_CLAUDE_AGENT_FILES === '0' ? null : join(operatorClaudeDir(), 'agents'),
+  });
   guardProcess(app.ctx.logger);
   await app.start(mode);
   app.ctx.logger.info({ mode, bind: env.FACTORY_BIND }, 'orchestrator started');

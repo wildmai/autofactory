@@ -864,3 +864,15 @@ worktree once it is merged, and a done item's PR check, worktrees and local bran
   `factory gateway`.
 - Tests: apps/cli/test/gateway.test.ts (addresses, Caddyfiles, doctor check, the command, a supervised Caddy that
   crashes once). Checked by hand with Caddy 2.11.9: every generated Caddyfile adapts; a live proxy streams SSE.
+
+## Model tiers and roles as agents (0071, 0072)
+
+- Roles name a tier (`deep`, `standard`, `light`) and an effort; `harnesses.<h>.tiers` maps tiers to models (Claude
+  Code: opus, sonnet, haiku). Supervisor plan keeps deep/high; decide runs at medium effort, triage and Jev fallbacks
+  on standard/low, learn on light/low. Effort reaches Claude Code as `--effort`, Codex as `model_reasoning_effort`.
+- The factory's general norms are in every role's system prompt, no longer repeated in briefings. On Claude Code
+  2.1.281+ a run starts as its role's agent (`--agents` file, `--agent factory-<role>`); `factory start` and
+  `pnpm dev` write each role to `~/.claude/agents/factory-<role>.md`. `factory doctor` warns on a global CLAUDE.md
+  over 6,000 characters. `FACTORY_CLAUDE_AGENTS_MODE=append` and `FACTORY_CLAUDE_AGENT_FILES=0` turn these off.
+- Tests: harness agents.test.ts, registry tiers, apps/cli start (agent files in its own Claude config). Unit 698,
+  e2e:fake 81 green. Not run against a live CLI.

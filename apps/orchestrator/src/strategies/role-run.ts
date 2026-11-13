@@ -1,7 +1,14 @@
 import { appendEvent, eq, newId, runs } from '@factory/db';
 import type { WorkItemRow } from '@factory/engine';
 import { throttleEvents } from '@factory/harness';
-import { currentRoleVersion, loadSkills, resolveRole } from '@factory/registry';
+import {
+  type Effort,
+  type ModelTier,
+  currentRoleVersion,
+  loadSkills,
+  resolveRole,
+  tierModel,
+} from '@factory/registry';
 import {
   type AppContext,
   type ProjectRow,
@@ -44,6 +51,8 @@ export async function runRole(
      * starts no subagents. The agents investigate and execute; the supervisor coordinates.
      */
     scope?: 'judge' | 'plan';
+    /** Docs/decisions/0071: this run's tier and effort, when lighter than the role's (see RUN_PROFILES). */
+    profile?: RunProfile;
   },
 ): Promise<RoleRunResult> {
   const config = configOf(a.project);
@@ -54,7 +63,8 @@ export async function runRole(
   const role = resolveRole(row, {
     skills: loadSkills(ctx.registry.configDir, ws.repoDir),
     mcp: ctx.registry.mcp,
-    defaultModel: (h) => config.harnesses[h].model,
+    defaultModel: tierModel(config),
+    ...(a.profile ? { profile: a.profile } : {}),
   });
   // Outside a worktree nothing may change: force the read-only shape for every role run here. Every role keeps the
   // rules it was configured with (docs/decisions/0035, 0037); as a control run, write tools are denied on top.
@@ -148,6 +158,22 @@ export async function runRole(
     ctx.runs.release(runId);
   }
 }
+
+export type RunProfile = { tier?: ModelTier; effort?: Effort | null };
+
+/**
+ * Docs/decisions/0071: what each kind of role run needs. Planning keeps the role's own tier and effort (the supervisor
+ * is `deep`, `high`); deciding on a task reads a compiled briefing and needs less; triage, learning and a judgment
+ * answered for Jev are short classifications.
+ */
+export const RUN_PROFILES = {
+  plan: {},
+  decide: { effort: 'medium' },
+  triage: { tier: 'standard', effort: 'low' },
+  learn: { tier: 'light', effort: 'low' },
+  jev_fallback: { tier: 'standard', effort: 'low' },
+  clarify: { effort: 'low' },
+} as const satisfies Record<string, RunProfile>;
 
 /** Tools a control run never gets in a scope: running commands, subagents, and (to judge) the web. */
 const SCOPE_DENY: Record<'judge' | 'plan', string[]> = {

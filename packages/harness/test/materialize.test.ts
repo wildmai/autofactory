@@ -90,7 +90,9 @@ describe('materializeClaude', () => {
       operator: { codexHome: tmp() },
     });
     const prompt = readFileSync(paths.promptPath, 'utf8');
-    expect(prompt.startsWith('You are the backend developer.')).toBe(true);
+    // Docs/decisions/0072: the factory's norms, then the role's prompt.
+    expect(prompt.startsWith('# Working in the software factory')).toBe(true);
+    expect(prompt).toContain('# Your role\n\nYou are the backend developer.');
     expect(prompt).toContain('- Do not run `curl` (with any arguments)');
     expect(prompt).toContain(
       '- a11y-checks (Accessibility rules): .codex/skills/factory-a11y-checks/SKILL.md',

@@ -6,7 +6,7 @@ import { type WorkReport, getSchema } from '@factory/contracts';
 import { appendEvent, eq, newId, runs } from '@factory/db';
 import { type WorkItemRow, compileInvestigationPrompt } from '@factory/engine';
 import { throttleEvents } from '@factory/harness';
-import { currentRoleVersion, loadSkills, parseRoleSpec, resolveRole } from '@factory/registry';
+import { currentRoleVersion, loadSkills, parseRoleSpec, resolveRole, tierModel } from '@factory/registry';
 import {
   type AppContext,
   type ProjectRow,
@@ -91,7 +91,7 @@ export async function investigate(
   const resolved = resolveRole(row, {
     skills: loadSkills(ctx.registry.configDir, ws.repoDir),
     mcp: ctx.registry.mcp,
-    defaultModel: (h) => config.harnesses[h].model,
+    defaultModel: tierModel(config),
   });
   const cost = await runCostCap(ctx.db, {
     roleId,

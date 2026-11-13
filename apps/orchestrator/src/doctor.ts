@@ -1,5 +1,6 @@
 // Environment checks for `factory doctor`, `factory start` and the console's setup wizard (docs/decisions/0016).
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import pg from 'pg';
 
@@ -28,7 +29,32 @@ export type DoctorOptions = {
   github?: boolean;
   /** A project uses the Docker sandbox: docker becomes required. */
   docker?: boolean;
+  /** Docs/decisions/0072: the operator's global CLAUDE.md, which every agent run loads. */
+  claudeMd?: string | null;
 };
+
+/** Docs/decisions/0072: past this, the global CLAUDE.md is a cost on every agent turn. */
+export const CLAUDE_MD_WARN_CHARS = 6_000;
+
+/** The operator's global CLAUDE.md, when it holds more than general collaboration norms. */
+export function claudeMdCheck(path: string): EnvCheck | null {
+  let size: number;
+  try {
+    size = readFileSync(path, 'utf8').length;
+  } catch {
+    return null;
+  }
+  const big = size > CLAUDE_MD_WARN_CHARS;
+  return {
+    id: 'claude-md',
+    label: 'Global CLAUDE.md',
+    status: big ? 'warn' : 'ok',
+    detail: `${path}: ${size} characters, loaded into every agent run`,
+    fix: big
+      ? "Keep only general collaboration norms there; put a project's rules in that project's CLAUDE.md, and a role's in its agent (Agent roles in the console)."
+      : null,
+  };
+}
 
 function versionOf(out: string | null): string | null {
   if (!out) return null;
@@ -97,6 +123,9 @@ export async function runDoctor(o: DoctorOptions = {}): Promise<EnvCheck[]> {
     fix: docker ? null : 'Install Docker to run workers in containers (sandbox.mode: docker).',
   });
 
+  const md = o.claudeMd ? claudeMdCheck(o.claudeMd) : null;
+  if (md) add(md);
+
   if (o.embeddedPostgres) {
     const root = o.isRoot ?? userInfo().uid === 0;
     add({
@@ -141,3 +170,6 @@ export function redactUrl(url: string): string {
     return '(invalid URL)';
   }
 }
+
+/** Docs/decisions/0072: where the operator's Claude config lives, for the CLI (it has no harness dependency). */
+export { operatorClaudeDir } from '@factory/harness';

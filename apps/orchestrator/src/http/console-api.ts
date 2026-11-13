@@ -1,5 +1,3 @@
-// Section 13.1: the console's reads beyond the work-item routes (metrics, events, harnesses, the registry) and the
-// role editing flow (draft, discard, test run, publish, export).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -28,6 +26,9 @@ import { createDraft, parseRoleSpec, publishVersion } from '@factory/registry';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { stringify } from 'yaml';
 import { z } from 'zod';
+// Section 13.1: the console's reads beyond the work-item routes (metrics, events, harnesses, the registry) and the
+// role editing flow (draft, discard, test run, publish, export).
+import { syncClaudeAgents } from '../agent-files';
 import { type AppContext, configOf } from '../context';
 import { forgetPreference } from '../preferences';
 import { spendToday } from '../spend';
@@ -378,6 +379,7 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
     } catch (err) {
       return bad(reply, (err as Error).message, 404);
     }
+    await syncClaudeAgents(ctx);
     // Docs/decisions/0066: work in progress learns that its role changed (roles are shared by every project).
     for (const p of await ctx.db.select({ id: projects.id }).from(projects))
       await appendEvent(ctx.db, {
@@ -474,6 +476,7 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
         roleId: id,
         rule: body.data.rule.trim(),
       });
+      await syncClaudeAgents(ctx);
       ctx.notify();
       return r;
     } catch (err) {

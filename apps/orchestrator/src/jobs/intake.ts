@@ -53,7 +53,7 @@ import { resumeStalled } from '../resume';
 import { sandboxCheck } from '../sandbox';
 import { SCHEDULED_LABEL, readScheduledMarker } from '../schedules';
 import { overBudget, quotaUsedUp, spentSince } from '../spend';
-import { runRole } from '../strategies/role-run';
+import { RUN_PROFILES, runRole } from '../strategies/role-run';
 import { issueSection } from '../strategies/supervisor';
 import { TrackerSync } from '../sync';
 import { roleQuotaUsd } from './work';
@@ -857,6 +857,7 @@ export async function analystJob(ctx: AppContext, data: { workItemId: string }):
       schema: getSchema('work_report'),
       prompt,
       label: 'clarify',
+      profile: RUN_PROFILES.clarify,
     });
     // Stopped with the orchestrator (or the item): post nothing, so recover() runs it again on the next start.
     if (r.error === 'cancelled') return;

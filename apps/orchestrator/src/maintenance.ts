@@ -26,6 +26,7 @@ import {
   listRoleVersions,
   loadSkills,
   resolveRole,
+  tierModel,
 } from '@factory/registry';
 import { type AppContext, type ProjectRow, configOf, loadProject } from './context';
 import { agentEnv } from './jobs/work';
@@ -551,7 +552,7 @@ async function runRetro(
   const sup = resolveRole(row, {
     skills: loadSkills(ctx.registry.configDir, ws.repoDir),
     mcp: ctx.registry.mcp,
-    defaultModel: (h) => config.harnesses[h].model,
+    defaultModel: tierModel(config),
   });
   if (!ctx.harnessAvailable(sup.harness, config)) throw new Error(`harness ${sup.harness} is not available`);
   const runId = `retro-${roleId}-${Date.now()}`;

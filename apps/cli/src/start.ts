@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { type App, createApp } from '@factory/orchestrator/app';
-import { type EnvCheck, runDoctor } from '@factory/orchestrator/doctor';
+import { type EnvCheck, operatorClaudeDir, runDoctor } from '@factory/orchestrator/doctor';
 import { loadEnv } from '@factory/orchestrator/env';
 import { type LogFormat, guardProcess } from '@factory/orchestrator/logger';
 import { type ImportResult, importProject } from '@factory/orchestrator/projects';
@@ -93,6 +93,7 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
     databaseUrl: externalDb,
     embeddedPostgres: !externalDb,
     github: hasGithubToken(home, settings),
+    claudeMd: join(operatorClaudeDir(env), 'CLAUDE.md'),
   });
   if (gatewayConfig) checks.push(await caddyCheck(gatewayConfig));
   out.checks(formatChecks(checks));
@@ -146,6 +147,9 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
     app = await createApp(appEnv, {
       migrationsFolder: assets.migrationsDir,
       version: assets.version,
+      // Docs/decisions/0072: each role as an agent file in the operator's Claude config, unless turned off.
+      claudeAgentsDir:
+        settings.FACTORY_CLAUDE_AGENT_FILES === '0' ? null : join(operatorClaudeDir(env), 'agents'),
       // Docs/decisions/0059: the embedded Postgres is this process's to bring back; it starts it again when it stops
       // answering (a server already running is left alone). An external database is its operator's.
       watchdog: pgOptions

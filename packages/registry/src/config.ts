@@ -14,6 +14,25 @@ export const costLimit = (fallback: number | null) =>
     .transform((v): number | null => (v === 'unlimited' ? null : v));
 
 const nullableString = z.string().nullable().default(null);
+
+/**
+ * Docs/decisions/0071: model tiers. A role names a tier, not a model; each harness maps the tiers to models. `deep`
+ * plans and designs, `standard` writes, tests and reviews, `light` answers short questions.
+ */
+export const MODEL_TIERS = ['deep', 'standard', 'light'] as const;
+export type ModelTier = (typeof MODEL_TIERS)[number];
+/** Reasoning effort a run asks for (Claude Code `--effort`; Codex `model_reasoning_effort`). */
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+const tierModels = (defaults: Record<ModelTier, string | null>) =>
+  z
+    .object({
+      deep: z.string().nullable().default(defaults.deep),
+      standard: z.string().nullable().default(defaults.standard),
+      light: z.string().nullable().default(defaults.light),
+    })
+    .prefault({});
 const workStates = [
   'received',
   'triaging',
@@ -99,7 +118,9 @@ export const FactoryConfigSchema = z.object({
         .object({
           pinned_version: nullableString,
           slots: z.number().int().min(0).default(4),
+          // Docs/decisions/0071: set, every role without a model of its own runs on it, whatever its tier.
           model: nullableString,
+          tiers: tierModels({ deep: 'opus', standard: 'sonnet', light: 'haiku' }),
         })
         .prefault({}),
       codex: z
@@ -107,6 +128,8 @@ export const FactoryConfigSchema = z.object({
           pinned_version: nullableString,
           slots: z.number().int().min(0).default(4),
           model: nullableString,
+          // Null: the operator's own Codex model (~/.codex/config.toml).
+          tiers: tierModels({ deep: null, standard: null, light: null }),
         })
         .prefault({}),
       allow_unpinned: z.boolean().default(false),
@@ -321,4 +344,14 @@ export function thresholdsFor(
   checkpoint: string,
 ): { auto: number; supervisor: number } {
   return config.jev.checkpoint_thresholds[checkpoint] ?? config.jev.thresholds;
+}
+
+/**
+ * Docs/decisions/0071: the model a role without one of its own runs on: the harness's project-wide model when set,
+ * else its tier's model, else the CLI's default (null).
+ */
+export function tierModel(
+  config: Pick<FactoryConfig, 'harnesses'>,
+): (h: 'claude_code' | 'codex', tier: ModelTier) => string | null {
+  return (h, tier) => config.harnesses[h].model ?? config.harnesses[h].tiers[tier] ?? null;
 }

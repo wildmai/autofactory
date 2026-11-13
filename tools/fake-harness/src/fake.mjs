@@ -96,13 +96,24 @@ function sessionTotals(path, sessionId, resumed, cost, usage) {
   return now;
 }
 
+/** Docs/decisions/0072: the selected agent's prompt from an --agents file (or JSON string). */
+function agentPromptOf(agents, name) {
+  if (!agents || !name) return '';
+  try {
+    const defs = JSON.parse(agents.trim().startsWith('{') ? agents : readFileSync(agents, 'utf8'));
+    return defs[name]?.prompt ?? '';
+  } catch {
+    return '';
+  }
+}
+
 const out = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function runClaude() {
   const prompt = readStdin();
   const resume = flag('--resume');
-  const role = flag('--append-system-prompt') ?? '';
+  const role = flag('--append-system-prompt') ?? agentPromptOf(flag('--agents'), flag('--agent'));
   const { path, scenario } = loadScenario();
   const turn = pickTurn(path, scenario, { prompt, resume, role });
   const sessionId = resume ?? randomUUID();

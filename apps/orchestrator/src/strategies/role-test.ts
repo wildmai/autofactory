@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { getSchema } from '@factory/contracts';
 import { appendEvent } from '@factory/db';
 import { throttleEvents } from '@factory/harness';
-import { getRoleVersion, loadSkills, resolveRole } from '@factory/registry';
+import { getRoleVersion, loadSkills, resolveRole, tierModel } from '@factory/registry';
 import { type AppContext, loadProject, sandboxFor, storeRunLog } from '../context';
 import { agentEnv } from '../jobs/work';
 import { projectPath } from '../project-dir';
@@ -43,7 +43,7 @@ export async function roleTestJob(
   const role = resolveRole(row, {
     skills: loadSkills(ctx.registry.configDir, dir),
     mcp: ctx.registry.mcp,
-    defaultModel: (h) => config.harnesses[h].model,
+    defaultModel: tierModel(config),
   });
   const started = Date.now();
   const base = {

@@ -1,5 +1,8 @@
+export * from './agents';
 export {
   ClaudeCodeAdapter,
+  type ClaudeFeatures,
+  scratchNote,
   CONTROL_TOOLS,
   WORKER_UTILITIES,
   buildClaudeArgv,

@@ -4,6 +4,9 @@ group: worker
 description: Deploys to preview, runs smoke tests and prepares release notes.
 harness: claude_code
 model: null
+# Docs/decisions/0071: the model comes from the tier (harnesses.<h>.tiers) unless model is set.
+tier: light
+effort: low
 prompt_file: prompt.md
 workspace: container
 permissions:

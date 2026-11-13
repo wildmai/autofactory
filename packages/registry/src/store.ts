@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { type DbOrTx, and, desc, eq, roleVersions, roles } from '@factory/db';
 import type { HarnessKind, ResolvedRole } from '@factory/harness';
+import type { Effort, ModelTier } from './config';
 import { type McpLibrary, type RoleSpec, type SkillLibrary, loadRoles, parseRoleSpec } from './roles';
 
 export type RoleVersionRow = typeof roleVersions.$inferSelect;
@@ -136,8 +137,13 @@ export type ResolveOptions = {
   mcp: McpLibrary;
   /** Override the role's harness (a plan may name one per task). */
   harness?: HarnessKind | null;
-  /** Harness default model pinned in factory.yaml when the role says null. */
-  defaultModel?: (h: HarnessKind) => string | null;
+  /** The model for a role that names none: factory.yaml's harness model, else its tier's (tierModel, 0071). */
+  defaultModel?: (h: HarnessKind, tier: ModelTier) => string | null;
+  /**
+   * Docs/decisions/0071: a run's own tier and effort (a supervisor triage is lighter than its plan). The role's model,
+   * when it names one, still wins over the tier.
+   */
+  profile?: { tier?: ModelTier; effort?: Effort | null };
 };
 
 /** Turns a stored role version into what the harness adapter needs for one run. */
@@ -159,7 +165,8 @@ export function resolveRole(
     name: spec.name,
     group: spec.group,
     harness,
-    model: spec.model ?? opts.defaultModel?.(harness) ?? null,
+    model: spec.model ?? opts.defaultModel?.(harness, opts.profile?.tier ?? spec.tier) ?? null,
+    effort: opts.profile?.effort !== undefined ? opts.profile.effort : spec.effort,
     prompt: row.prompt,
     workspace: spec.workspace,
     permissions: spec.permissions,

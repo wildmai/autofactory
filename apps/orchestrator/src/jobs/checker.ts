@@ -30,7 +30,7 @@ import {
   itemCriteria,
 } from '@factory/engine';
 import { throttleEvents } from '@factory/harness';
-import { currentRoleVersion, loadSkills, resolveRole, thresholdsFor } from '@factory/registry';
+import { currentRoleVersion, loadSkills, resolveRole, thresholdsFor, tierModel } from '@factory/registry';
 import { type WorkspaceManager, diffStat } from '@factory/workspace';
 import {
   type AppContext,
@@ -244,7 +244,7 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
   const resolved = resolveRole(roleRow, {
     skills: loadSkills(ctx.registry.configDir, ws.repoDir),
     mcp: ctx.registry.mcp,
-    defaultModel: (h) => config.harnesses[h].model,
+    defaultModel: tierModel(config),
   });
   // Docs/decisions/0030: no more than the work item and the day have left.
   const cost = await runCostCap(ctx.db, {

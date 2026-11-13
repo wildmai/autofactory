@@ -18,6 +18,7 @@ import {
   resolveRole,
   seedRoles,
   thresholdsFor,
+  tierModel,
 } from '../src/index';
 
 const root = join(__dirname, '../../..');
@@ -221,5 +222,53 @@ describe('role versions', () => {
     await expect(
       createDraft(database.db, 'backend', { spec: v.spec, prompt: 'x', note: 'x', createdBy: 'x' }),
     ).rejects.toThrow(/does not match/);
+  });
+});
+
+describe('model tiers (docs/decisions/0071)', () => {
+  const project = { slug: 'demo', name: 'Demo' };
+  const lib = { skills: loadSkills(configDir), mcp: new Map() };
+  const spec = (over: Record<string, unknown> = {}) =>
+    parseRoleSpec({
+      id: 'r',
+      name: 'R',
+      group: 'worker',
+      harness: 'claude_code',
+      output_schema: 'work_report',
+      ...over,
+    });
+
+  it('maps tiers to models per harness; a harness model or a role model wins', () => {
+    const c = parseFactoryConfig({ project });
+    expect(c.harnesses.claude_code.tiers).toEqual({ deep: 'opus', standard: 'sonnet', light: 'haiku' });
+    const at = tierModel(c);
+    expect([at('claude_code', 'deep'), at('claude_code', 'light'), at('codex', 'deep')]).toEqual([
+      'opus',
+      'haiku',
+      null,
+    ]);
+    const pinned = parseFactoryConfig({ project, harnesses: { claude_code: { model: 'claude-haiku-4-5' } } });
+    expect(tierModel(pinned)('claude_code', 'deep')).toBe('claude-haiku-4-5');
+    const row = (s: ReturnType<typeof spec>) => ({ roleId: 'r', version: 1, spec: s, prompt: 'p' });
+    expect(resolveRole(row(spec({ tier: 'deep' })), { ...lib, defaultModel: at }).model).toBe('opus');
+    expect(resolveRole(row(spec({ tier: 'deep', model: 'x' })), { ...lib, defaultModel: at }).model).toBe(
+      'x',
+    );
+  });
+
+  it('a run profile changes the tier and effort, not a role model', () => {
+    const at = tierModel(parseFactoryConfig({ project }));
+    const row = { roleId: 'r', version: 1, spec: spec({ tier: 'deep', effort: 'high' }), prompt: 'p' };
+    expect(resolveRole(row, { ...lib, defaultModel: at })).toMatchObject({ model: 'opus', effort: 'high' });
+    expect(
+      resolveRole(row, { ...lib, defaultModel: at, profile: { tier: 'light', effort: 'low' } }),
+    ).toMatchObject({ model: 'haiku', effort: 'low' });
+  });
+
+  it('every seeded role names a tier and an effort', () => {
+    for (const { spec: s } of loadRoles(configDir)) {
+      expect(s.tier).toMatch(/^(deep|standard|light)$/);
+      expect(s.effort).not.toBeNull();
+    }
   });
 });

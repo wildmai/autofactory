@@ -5,7 +5,7 @@ import { SCHEMA_NAMES } from '@factory/contracts';
 import { COMMON_TOOLS, type McpServerSpec, type SkillBundle } from '@factory/harness';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
-import { costLimit } from './config';
+import { EFFORTS, MODEL_TIERS, costLimit } from './config';
 
 /** role.yaml (section 9). */
 export const RoleSpecSchema = z.object({
@@ -15,6 +15,9 @@ export const RoleSpecSchema = z.object({
   description: z.string().default(''),
   harness: z.enum(['claude_code', 'codex']),
   model: z.string().nullable().default(null),
+  // Docs/decisions/0071: with no model of its own, a role runs on its tier's model (harnesses.<h>.tiers), at its effort.
+  tier: z.enum(MODEL_TIERS).default('standard'),
+  effort: z.enum(EFFORTS).nullable().default(null),
   prompt_file: z.string().default('prompt.md'),
   workspace: z.enum(['worktree', 'readonly_checkout', 'container']).default('worktree'),
   permissions: z

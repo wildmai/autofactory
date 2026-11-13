@@ -16,6 +16,8 @@ export type ResolvedRole = {
   group: 'control' | 'worker';
   harness: HarnessKind;
   model: string | null;
+  /** Docs/decisions/0071: the reasoning effort the run asks for; null leaves the CLI's default. */
+  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null;
   prompt: string;
   workspace: 'worktree' | 'readonly_checkout' | 'container';
   permissions: {

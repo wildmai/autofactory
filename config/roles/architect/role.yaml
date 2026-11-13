@@ -4,6 +4,9 @@ group: worker
 description: Designs the smallest change and writes API contracts first.
 harness: claude_code
 model: null
+# Docs/decisions/0071: the model comes from the tier (harnesses.<h>.tiers) unless model is set.
+tier: deep
+effort: high
 prompt_file: prompt.md
 workspace: worktree
 permissions:

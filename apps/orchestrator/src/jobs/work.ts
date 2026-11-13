@@ -61,6 +61,7 @@ import {
   parseRoleSpec,
   resolveRole,
   thresholdsFor,
+  tierModel,
 } from '@factory/registry';
 import { changedFiles, diffStat, integrationBranch } from '@factory/workspace';
 import {
@@ -283,7 +284,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     skills: loadSkills(ctx.registry.configDir, ws.repoDir),
     mcp: ctx.registry.mcp,
     harness: task.harness,
-    defaultModel: (h) => config.harnesses[h].model,
+    defaultModel: tierModel(config),
   });
   // Docs/decisions/0030: the task keeps its pinned prompt and skills, but a run's limits are the current published
   // ones, and it may not spend more than the work item and the day have left. Its tool rules are the current ones

@@ -9,7 +9,8 @@
   "dependencies": {
     "@factory/contracts": "workspace:^",
     "execa": "^10.2.0",
-    "smol-toml": "^1"
+    "smol-toml": "^1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@factory/fake-harness": "workspace:^"

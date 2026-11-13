@@ -1,0 +1,120 @@
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fakeBin } from '@factory/fake-harness';
+import { describe, expect, it } from 'vitest';
+import { parse as parseYaml } from 'yaml';
+import {
+  FACTORY_NORMS,
+  MANAGED_MARK,
+  agentMarkdown,
+  agentTools,
+  runAgentDefinition,
+  syncAgentFiles,
+  versionAtLeast,
+} from '../src/agents';
+import { ClaudeCodeAdapter, buildClaudeArgv } from '../src/claude';
+import { runPaths } from '../src/materialize';
+import { gitRepo, request, role, scenario, tmp, validReport } from './helpers';
+
+const front = (md: string) => parseYaml(md.split('---\n')[1]!) as Record<string, unknown>;
+
+describe('agent definitions (docs/decisions/0072)', () => {
+  it('compares CLI versions', () => {
+    expect(versionAtLeast('2.1.281', '2.1.281')).toBe(true);
+    expect(versionAtLeast('2.1.322', '2.1.281')).toBe(true);
+    expect(versionAtLeast('2.2.0', '2.1.281')).toBe(true);
+    expect(versionAtLeast('2.1.128', '2.1.281')).toBe(false);
+    expect(versionAtLeast(null, '2.1.281')).toBe(false);
+    expect(versionAtLeast('unknown', '2.1.281')).toBe(false);
+  });
+
+  it("a run's definition carries the norms, the role prompt, its model and effort", () => {
+    const d = runAgentDefinition(role({ model: 'sonnet', effort: 'high' }), '\n\nscratch')[
+      'factory-backend'
+    ]!;
+    expect(d.prompt).toBe(`${FACTORY_NORMS}\n\n# Your role\n\nYou are the backend developer.\n\nscratch`);
+    expect(d).toMatchObject({ model: 'sonnet', effort: 'high' });
+    expect(runAgentDefinition(role())['factory-backend']).not.toHaveProperty('model');
+  });
+
+  it('tool names come from the allow rules; whole-tool denies are disallowed, scoped ones stay rules', () => {
+    expect(agentTools(role())).toEqual({ tools: ['Read', 'Edit', 'Bash'], disallowedTools: ['WebFetch'] });
+    const control = agentTools(role({ group: 'control', tools: { allow: ['Read', 'Edit'], deny: [] } }));
+    expect(control.tools).toEqual(['Read']);
+    expect(control.disallowedTools).toContain('Write');
+  });
+
+  it('writes a Markdown agent with tools, MCP servers and skills by name, never their secrets', () => {
+    const md = agentMarkdown(
+      role({
+        model: 'opus',
+        effort: 'xhigh',
+        mcpServers: [{ name: 'linear', command: 'x', args: [], env: { TOKEN: 'secret-value' } }],
+        skills: [{ name: 'api-contracts', sha256: '', files: [] }],
+      }),
+    );
+    expect(md.startsWith(`---\n${MANAGED_MARK}\n`)).toBe(true);
+    expect(front(md)).toMatchObject({
+      name: 'factory-backend',
+      model: 'opus',
+      effort: 'xhigh',
+      permissionMode: 'acceptEdits',
+      mcpServers: ['linear'],
+      skills: ['factory-api-contracts'],
+      tools: ['Read', 'Edit', 'Bash'],
+    });
+    expect(md).not.toContain('secret-value');
+    expect(md).toContain('# Your role');
+  });
+
+  it('syncs the folder: writes, rewrites only on change, removes its own stale files, leaves others alone', () => {
+    const dir = tmp();
+    writeFileSync(join(dir, 'factory-tester.md'), '---\nname: factory-tester\n---\nmine\n');
+    writeFileSync(join(dir, 'reviewer.md'), 'someone else');
+    const first = syncAgentFiles(dir, [role(), role({ id: 'tester' }), role({ id: 'old' })]);
+    expect(first).toEqual({
+      written: ['factory-backend.md', 'factory-old.md'],
+      removed: [],
+      skipped: ['factory-tester.md'],
+    });
+    expect(syncAgentFiles(dir, [role(), role({ id: 'old' })]).written).toEqual([]);
+    expect(syncAgentFiles(dir, [role()]).removed).toEqual(['factory-old.md']);
+    expect(readdirSync(dir).sort()).toEqual(['factory-backend.md', 'factory-tester.md', 'reviewer.md']);
+    expect(readFileSync(join(dir, 'factory-tester.md'), 'utf8')).toContain('mine');
+  });
+
+  it('a new CLI gets --agents and --agent and --effort; an old one the appended prompt and no --effort', () => {
+    const paths = runPaths('/fh', 'r1');
+    const req = request('/w', { role: role({ effort: 'high' }) });
+    const now = buildClaudeArgv(req, paths, null, { agents: true, effort: true });
+    expect(now.slice(now.indexOf('--agents'), now.indexOf('--agents') + 4)).toEqual([
+      '--agents',
+      paths.agentsPath,
+      '--agent',
+      'factory-backend',
+    ]);
+    expect(now).not.toContain('--append-system-prompt');
+    expect(now.slice(now.indexOf('--effort'), now.indexOf('--effort') + 2)).toEqual(['--effort', 'high']);
+    const old = buildClaudeArgv(req, paths, null);
+    expect(old).not.toContain('--agents');
+    expect(old).not.toContain('--effort');
+    const append = buildClaudeArgv(req, paths, null, { agents: false, effort: true });
+    expect(append).toContain('--append-system-prompt');
+    expect(append).toContain('--effort');
+    expect(old[old.indexOf('--append-system-prompt') + 1]).toContain(FACTORY_NORMS);
+  });
+
+  it('runs a role as its agent on a CLI that has --agents', async () => {
+    const sc = scenario({ turns: [{ when: { role_includes: 'backend developer' }, report: validReport }] });
+    const adapter = new ClaudeCodeAdapter({ bin: fakeBin('claude'), factoryHome: tmp(), killGraceMs: 200 });
+    const r = await adapter.run(
+      request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('succeeded');
+    expect(r.argv).toContain('--agent');
+    const agents = JSON.parse(readFileSync(r.argv[r.argv.indexOf('--agents') + 1]!, 'utf8'));
+    expect(Object.keys(agents)).toEqual(['factory-backend']);
+  });
+});

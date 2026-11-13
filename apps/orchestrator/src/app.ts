@@ -28,6 +28,7 @@ import {
 } from '@factory/trackers';
 import { WorkspaceManager } from '@factory/workspace';
 import type { FastifyInstance } from 'fastify';
+import { syncClaudeAgents } from './agent-files';
 import { consoleChannel } from './channels/console';
 import { type ChannelJobData, channelJob, feishuChannel, runFeishuConsumer } from './channels/feishu';
 import { type Lark, LarkCli } from './channels/lark';
@@ -102,6 +103,11 @@ export type AppOverrides = {
   };
   version?: string;
   /**
+   * Docs/decisions/0072: write each published role as an agent file here (`factory start`: ~/.claude/agents). Unset,
+   * nothing is written, as in tests.
+   */
+  claudeAgentsDir?: string | null;
+  /**
    * Docs/decisions/0059: the watchdog. `healDatabase` is what the host can do when the database stops answering
    * (`factory start` restarts its embedded Postgres); `false` turns the watchdog off.
    */
@@ -137,7 +143,11 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   const harnesses: Record<HarnessKind, HarnessAdapter> = {
     claude_code:
       o.harnesses?.claude_code ??
-      new ClaudeCodeAdapter({ ...adapterOpts, bin: fakeDir ? join(fakeDir, 'claude') : 'claude' }),
+      new ClaudeCodeAdapter({
+        ...adapterOpts,
+        bin: fakeDir ? join(fakeDir, 'claude') : 'claude',
+        agentDefinitions: env.FACTORY_CLAUDE_AGENTS_MODE === 'agent',
+      }),
     codex:
       o.harnesses?.codex ??
       new CodexAdapter({ ...adapterOpts, bin: fakeDir ? join(fakeDir, 'codex') : 'codex' }),
@@ -245,6 +255,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     supervisor: undefined as unknown as Supervisor,
     runs: new RunRegistry(),
     containerRuntime: false,
+    claudeAgentsDir: o.claudeAgentsDir ?? null,
     usageLimitedUntil: {},
     harnessAvailable(h: HarnessKind, config: FactoryConfig) {
       const v = ctx.harnessVersions[h];
@@ -502,6 +513,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     async start(mode: Mode) {
       await migrateUp(database.db, o.migrationsFolder);
       await seedRoles(database.db, configDir);
+      await syncClaudeAgents(ctx);
       for (const p of await database.db.select().from(projects))
         await syncSchedules(database.db, p.id, configOf(p)).catch((err) =>
           logger.error({ err, project: p.slug }, 'schedules not synced'),

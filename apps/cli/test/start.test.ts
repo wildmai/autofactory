@@ -101,8 +101,13 @@ describe('startFactory', () => {
         FACTORY_DATABASE_URL: TEST_DATABASE_URL,
         FACTORY_FAKE_HARNESS: FAKE_HARNESS_DIR,
         LOG_LEVEL: 'info',
+        // Docs/decisions/0072: the agent files go to this Claude config, never the developer's own.
+        CLAUDE_CONFIG_DIR: join(home, 'claude'),
       },
     });
+    expect(readFileSync(join(home, 'claude', 'agents', 'factory-supervisor.md'), 'utf8')).toContain(
+      'name: factory-supervisor',
+    );
     expect(lines.join('\n')).toContain('with new secrets');
     expect(f.database).toEqual({ embedded: false, url: TEST_DATABASE_URL });
     // No FACTORY_GITHUB_TOKEN, so nothing is bound (verification would call GitHub; setup.test.ts covers binding).

@@ -58,6 +58,8 @@ export function acceptanceState(i: {
   checks: CheckSummary[];
   diffStat: string;
   testTail: string;
+  /** Docs/decisions/0078: the change itself, so a claim can be checked against it. */
+  patch?: string;
 }) {
   return capState({
     checkpoint: 'check.acceptance',
@@ -66,7 +68,7 @@ export function acceptanceState(i: {
     checks: i.checks.map((c) => ({ name: c.name, ok: c.ok, summary: c.summary })),
     diff_stat: i.diffStat,
     untrusted: untrusted(
-      `Report claim for ${i.criterion.id}: ${i.claim ? `${i.claim.met ? 'met' : 'not met'} — ${i.claim.evidence}` : 'no claim'}\n\nTest output (tail):\n${i.testTail}`,
+      `Report claim for ${i.criterion.id}: ${i.claim ? `${i.claim.met ? 'met' : 'not met'} — ${i.claim.evidence}` : 'no claim'}\n\nTest output (tail):\n${i.testTail}${i.patch ? `\n\nThe change (patch):\n${i.patch}` : ''}`,
     ),
   });
 }
@@ -77,6 +79,7 @@ export function consistencyState(i: {
   checks: CheckSummary[];
   diffStat: string;
   changedFiles: string[];
+  patch?: string;
 }) {
   return capState({
     checkpoint: 'check.acceptance',
@@ -84,7 +87,9 @@ export function consistencyState(i: {
     task: i.task,
     checks: i.checks.map((c) => ({ name: c.name, ok: c.ok, summary: c.summary })),
     diff: { stat: i.diffStat, files: i.changedFiles },
-    untrusted: untrusted(JSON.stringify(i.report ?? null, null, 1)),
+    untrusted: untrusted(
+      `Report:\n${JSON.stringify(i.report ?? null)}${i.patch ? `\n\nThe change (patch):\n${i.patch}` : ''}`,
+    ),
   });
 }
 
@@ -103,7 +108,7 @@ export function failureClassState(i: {
     unmet_criteria: i.unmetCriteria,
     run_error: i.runError,
     last_decision: i.lastDecision,
-    untrusted: untrusted(JSON.stringify(i.report ?? null, null, 1)),
+    untrusted: untrusted(JSON.stringify(i.report ?? null)),
   });
 }
 

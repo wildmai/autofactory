@@ -48,6 +48,55 @@ export async function changedFiles(cwd: string, base: string, head = 'HEAD'): Pr
   return r.stdout ? r.stdout.split('\n') : [];
 }
 
+/** Files whose diff says nothing a judge can use: lockfiles, generated maps, minified bundles. */
+const NOISE =
+  /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|poetry\.lock|go\.sum)$|\.(min\.js|min\.css|map|snap)$/;
+
+/**
+ * Docs/decisions/0078: the change itself, for whoever judges it. Each file's patch (3 lines of context) in order:
+ * files named in `prefer` first (the ones the report's evidence cites), then the rest; lockfiles and generated files
+ * are named but not shown, and a file's patch is cut at `perFile` characters. The whole stops at `maxChars`.
+ */
+export async function diffExcerpt(
+  cwd: string,
+  base: string,
+  o: { maxChars?: number; perFile?: number; prefer?: string[] } = {},
+  head = 'HEAD',
+): Promise<string> {
+  const maxChars = o.maxChars ?? 12_000;
+  const perFile = o.perFile ?? 4_000;
+  const files = await changedFiles(cwd, base, head).catch(() => [] as string[]);
+  if (!files.length) return '';
+  const prefer = o.prefer ?? [];
+  const cited = (f: string) => prefer.some((p) => p.includes(f));
+  const ordered = [...files.filter(cited), ...files.filter((f) => !cited(f))];
+  const out: string[] = [];
+  const skipped: string[] = [];
+  let used = 0;
+  for (const f of ordered) {
+    if (NOISE.test(f)) {
+      skipped.push(f);
+      continue;
+    }
+    if (used >= maxChars) {
+      skipped.push(f);
+      continue;
+    }
+    const r = await git(cwd, ['diff', '--unified=3', '--no-color', `${base}...${head}`, '--', f], {
+      allowFail: true,
+    });
+    let patch = r.stdout;
+    if (!patch) continue;
+    const room = Math.min(perFile, maxChars - used);
+    if (patch.length > room)
+      patch = `${patch.slice(0, room)}\n[… ${patch.length - room} more characters of ${f}]`;
+    out.push(patch);
+    used += patch.length;
+  }
+  if (skipped.length) out.push(`[not shown: ${skipped.join(', ')}]`);
+  return out.join('\n');
+}
+
 export type DiffStat = { files: number; added: number; removed: number; text: string };
 
 export async function diffStat(cwd: string, base: string, head = 'HEAD'): Promise<DiffStat> {

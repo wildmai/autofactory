@@ -1,6 +1,7 @@
 // Section 8.3 prompt assembly and section 11 briefing caps. Prompts are compiled from the ledger, never chat history.
 import { randomBytes } from 'node:crypto';
 import { isRetiredCriterion, withRetiredNotice } from './retired';
+import { type Briefing, type Section, renderBriefing } from './sections';
 
 export type Criterion = { id: string; text: string; verify?: string };
 
@@ -250,27 +251,44 @@ const list = (items: string[], empty = '(none)') =>
   items.length ? items.map((i) => `- ${i}`).join('\n') : empty;
 
 export function compileWorkerPrompt(i: WorkerBriefingInput): string {
+  return renderBriefing(workerBriefing(i));
+}
+
+/**
+ * Docs/decisions/0073: the worker briefing as named sections. The factory's general rules (untrusted fences,
+ * findings, evidence) are in the role's system prompt (0072), not here.
+ */
+export function workerBriefing(i: WorkerBriefingInput): Briefing {
   const nonce = i.nonce ?? newNonce();
   // Docs/decisions/0068: a criterion about the retired change-size limit is not the agent's to meet.
   const t = { ...i.task, criteria: i.task.criteria.filter((c) => !isRetiredCriterion(c)) };
-  const sections: string[] = [
-    `# Task ${t.key}: ${t.title}\n\nWork item ${i.workItemKey} · cycle ${t.cycle}`,
+  const sections: Section[] = [];
+  const add = (name: string, text: string, fresh = false) => sections.push({ name, text, fresh });
+  add('header', `# Task ${t.key}: ${t.title}\n\nWork item ${i.workItemKey} · cycle ${t.cycle}`);
+  add(
+    'goal',
     `## Goal\n\n${t.goal}\n\n## Acceptance criteria\n\n${list(t.criteria.map((c) => `${c.id}: ${c.text}`))}`,
-    `## Paths\n\nYou may change only:\n${list(t.allowedPaths, '- (no files: this task is read-only)')}\n\nNever change:\n${list(i.forbiddenPaths)}\n\n${FINDINGS_RULE}`,
-  ];
+  );
+  add(
+    'paths',
+    `## Paths\n\nYou may change only:\n${list(t.allowedPaths, '- (no files: this task is read-only)')}\n\nNever change:\n${list(i.forbiddenPaths)}`,
+  );
   const start = [...new Set(i.dependencies.flatMap((d) => d.files ?? []))].slice(0, 40);
   if (start.length)
-    sections.push(
+    add(
+      'start',
       `## Start here\n\nThe work this task builds on changed these files. Read the ones that matter for your goal first:\n${list(start)}`,
     );
-  if (i.bug?.reproduce) sections.push(REPRODUCE_SECTION);
+  if (i.bug?.reproduce) add('reproduce', REPRODUCE_SECTION);
   if (i.bug?.fixes.length)
-    sections.push(
+    add(
+      'fixes',
       `## Make the failing test pass\n\n${i.bug.fixes.join(', ')} wrote a test that fails on the current code because of this bug. Fix the code so it passes; do not change or weaken that test.`,
     );
-  sections.push(howToWork(t.allowedPaths.length === 0));
+  add('how', howToWork(t.allowedPaths.length === 0));
   if (i.checks?.length) {
-    sections.push(
+    add(
+      'checks',
       [
         '## Checks',
         'When you finish, the factory runs these commands in your worktree; a required one that fails sends the task back:',
@@ -280,8 +298,8 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
       ].join('\n\n'),
     );
   }
-  if (i.team) sections.push(teamSection(i.team));
-  if (i.dependencies.length) sections.push(handoffSection(i.dependencies));
+  if (i.team) add('team', teamSection(i.team));
+  if (i.dependencies.length) add('handoffs', handoffSection(i.dependencies));
   for (const f of i.rework?.findings ?? []) {
     const parts = [
       `## Findings from ${f.from.key} (${f.from.role})`,
@@ -295,11 +313,12 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
     ];
     for (const c of f.failedChecks)
       parts.push(`### ${f.from.key}'s failed check: ${c.name}\n${c.summary}\n\n\`\`\`\n${c.logTail}\n\`\`\``);
-    sections.push(parts.join('\n\n'));
+    add(`findings:${f.from.key}`, parts.join('\n\n'), true);
   }
   if (i.rework?.recheck) {
     const r = i.rework.recheck;
-    sections.push(
+    add(
+      'recheck',
       [
         '## Recheck',
         'You reported these problems last cycle. Their owners fixed them, and your worktree now has the fixes. Check again: report what is still wrong, and finish your own task.',
@@ -311,15 +330,18 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
         ),
         ...r.fixes.map((f) => `### Fix by ${f.key}\n${f.summary}`),
       ].join('\n\n'),
+      true,
     );
   }
   if (i.rework?.changes?.length) {
-    sections.push(
+    add(
+      'changes',
       [
         '## Changed since your last round',
         list(i.rework.changes),
         'Work to the current goal, criteria, checks and tools. A failure or note below that came from the old settings (a tool that was refused, a check or limit that is gone) no longer applies.',
       ].join('\n\n'),
+      true,
     );
   }
   if (i.rework) {
@@ -341,29 +363,42 @@ export function compileWorkerPrompt(i: WorkerBriefingInput): string {
         `These tool calls were refused last cycle:\n${list(r.deniedTools)}\nDo the work another way: the project's check commands, the programs they run and everyday file tools are allowed, and scratch files go in $TMPDIR.`,
       );
     if (r.supervisorNote) parts.push(`Supervisor note:\n${r.supervisorNote}`);
-    if (parts.length > 1) sections.push(parts.join('\n\n'));
+    if (parts.length > 1) add('rework', parts.join('\n\n'), true);
   }
-  if (i.project) sections.push(projectMapSection(i.project));
+  if (i.project) add('project', projectMapSection(i.project));
   const prefs = preferencesSection(i.preferences ?? [], nonce);
-  if (prefs) sections.push(prefs);
-  sections.push(`## The issue\n\n${fenceUntrusted(i.issue, nonce)}`);
-  sections.push(
+  if (prefs) add('preferences', prefs);
+  add('issue', `## The issue\n\n${fenceUntrusted(i.issue, nonce)}`);
+  add(
+    'output',
     '## Output\n\nWhen you are done, finish by returning a report that matches the provided schema. Give evidence for every acceptance criterion by id.',
   );
-  return withRetiredNotice(`${sections.join('\n\n')}\n`);
+  return { title: `# Task ${t.key}: ${t.title}`, sections, nonce };
 }
 
 /**
  * A briefing section that can shrink: `full` is used when it fits; otherwise `reduced`
- * (a tail or a summary). Sections are reduced in `dropOrder` until the total fits.
+ * (a tail or a summary). Sections are reduced in `dropOrder` until the total fits. `keep` sections (the header, the
+ * issue, the rules and the output) are never cut when the briefing is still too long (docs/decisions/0073).
  */
-export type BriefingSection = { name: string; full: string; reduced?: string; dropOrder?: number };
+export type BriefingSection = {
+  name: string;
+  full: string;
+  reduced?: string;
+  dropOrder?: number;
+  keep?: boolean;
+};
 
 export const SUPERVISOR_BRIEFING_CAP = 40_000;
 
+/** Sections whose loss would make the briefing pointless; capBriefing cuts others first. */
+const KEPT = new Set(['header', 'issue', 'rules', 'output', 'facts']);
+
 /**
  * Section 11: cap at 40,000 characters, dropping in this order: oldest comments, full logs (keep tails),
- * dependency reports (keep summaries). Callers give those sections dropOrder 1, 2 and 3.
+ * dependency reports (keep summaries). Callers give those sections dropOrder 1, 2 and 3. Still too long, the largest
+ * section that is not kept is cut to fit, from its end (docs/decisions/0073: cutting the briefing's tail lost the
+ * issue and the output rules).
  */
 export function capBriefing(sections: BriefingSection[], cap = SUPERVISOR_BRIEFING_CAP): string {
   const chosen = sections.map((s) => s.full);
@@ -375,6 +410,17 @@ export function capBriefing(sections: BriefingSection[], cap = SUPERVISOR_BRIEFI
   for (const { s, idx } of order) {
     if (total() <= cap) break;
     chosen[idx] = s.reduced!;
+  }
+  const NOTE = `\n\n[cut to fit the ${cap}-character briefing]`;
+  for (let guard = 0; guard < sections.length && total() > cap; guard++) {
+    const cuttable = sections
+      .map((s, idx) => ({ idx, keep: s.keep ?? KEPT.has(s.name), len: chosen[idx]!.length }))
+      .filter((x) => !x.keep && x.len > NOTE.length + 200)
+      .sort((a, b) => b.len - a.len)[0];
+    if (!cuttable) break;
+    const over = total() - cap;
+    const room = Math.max(200, cuttable.len - over - NOTE.length);
+    chosen[cuttable.idx] = `${chosen[cuttable.idx]!.slice(0, room)}${NOTE}`;
   }
   let text = chosen.join('\n\n');
   if (text.length > cap) text = `${text.slice(0, cap - 40)}\n\n[briefing truncated at ${cap} characters]`;
@@ -442,37 +488,55 @@ export type CheckerBriefingInput = {
 };
 
 export function compileCheckerPrompt(input: CheckerBriefingInput): string {
+  return renderBriefing(checkerBriefing(input));
+}
+
+/** Docs/decisions/0073: the checker briefing as named sections; a later round resumes with what changed. */
+export function checkerBriefing(input: CheckerBriefingInput): Briefing {
   const i = { ...input, criteria: input.criteria.filter((c) => !isRetiredCriterion(c)) };
   const nonce = i.nonce ?? newNonce();
-  const sections = [
-    `# Check ${i.workItemKey}: the merged work`,
-    `Every task of the plan is accepted and merged into the branch in your worktree. Check the merged change against the issue, as a user would: build and run it, exercise what the issue asks for end to end${i.verified?.checks.length ? '' : ', and run the checks below'}. Do not change files; your worktree is thrown away. When every criterion has its evidence, stop and report.`,
-    `## Plan\n\n${i.planSummary}\n\n${list(
-      i.tasks.map((t) =>
-        [
-          `${t.key}: ${t.title}. ${t.goal}`,
-          `  Report: ${t.summary}`,
-          ...(t.acceptance?.length
-            ? [
-                `  Evidence: ${t.acceptance.map((a) => `${a.id} ${a.met ? 'met' : 'not met'} (${clip(a.evidence, 200)})`).join('; ')}`,
-              ]
-            : []),
-        ].join('\n'),
-      ),
-    )}`,
-    `## Criteria\n\nFor each one, say whether it is met and give the evidence (the command you ran and what it showed). A criterion you cannot prove is not met.\n\n${list(i.criteria.map((c) => `${c.id}: ${c.text}`))}`,
+  const sections: Section[] = [
+    { name: 'header', text: `# Check ${i.workItemKey}: the merged work` },
+    {
+      name: 'intro',
+      text: `Every task of the plan is accepted and merged into the branch in your worktree. Check the merged change against the issue, as a user would: build and run it, exercise what the issue asks for end to end${i.verified?.checks.length ? '' : ', and run the checks below'}. Do not change files; your worktree is thrown away. When every criterion has its evidence, stop and report.`,
+    },
+    {
+      name: 'plan',
+      text: `## Plan\n\n${i.planSummary}\n\n${list(
+        i.tasks.map((t) =>
+          [
+            `${t.key}: ${t.title}. ${t.goal}`,
+            `  Report: ${t.summary}`,
+            ...(t.acceptance?.length
+              ? [
+                  `  Evidence: ${t.acceptance.map((a) => `${a.id} ${a.met ? 'met' : 'not met'} (${clip(a.evidence, 200)})`).join('; ')}`,
+                ]
+              : []),
+          ].join('\n'),
+        ),
+      )}`,
+    },
+    {
+      name: 'criteria',
+      text: `## Criteria\n\nFor each one, say whether it is met and give the evidence (the command you ran and what it showed). A criterion you cannot prove is not met.\n\n${list(i.criteria.map((c) => `${c.id}: ${c.text}`))}`,
+    },
   ];
   if (i.verified?.checks.length)
-    sections.push(
-      `## Checks\n\nThe factory already ran the full checks on this merged commit (${i.verified.commit.slice(0, 12)}) and they passed:\n${list(i.verified.checks)}\n\nDo not run them again. Spend your time on what they do not cover: the issue's behaviour end to end, as a user would see it. The tasks' evidence above is accepted; check a criterion again only where the merged result could differ from what its task saw.`,
-    );
+    sections.push({
+      name: 'checks',
+      text: `## Checks\n\nThe factory already ran the full checks on this merged commit (${i.verified.commit.slice(0, 12)}) and they passed:\n${list(i.verified.checks)}\n\nDo not run them again. Spend your time on what they do not cover: the issue's behaviour end to end, as a user would see it. The tasks' evidence above is accepted; check a criterion again only where the merged result could differ from what its task saw.`,
+    });
   else if (i.checks.length)
-    sections.push(
-      `## Checks\n\n${list(i.checks.map((c) => `${c.name}${c.required ? '' : ' (optional)'}: \`${c.command}\``))}`,
-    );
+    sections.push({
+      name: 'checks',
+      text: `## Checks\n\n${list(i.checks.map((c) => `${c.name}${c.required ? '' : ' (optional)'}: \`${c.command}\``))}`,
+    });
   if (i.recheck)
-    sections.push(
-      [
+    sections.push({
+      name: 'recheck',
+      fresh: true,
+      text: [
         '## Recheck',
         'You reported these problems last time. Their owners fixed them, and your worktree has the fixes. Check these fixes and whatever they could affect; what you verified last time and no fix touched stays verified.',
         list(
@@ -483,15 +547,13 @@ export function compileCheckerPrompt(input: CheckerBriefingInput): string {
         ),
         ...i.recheck.fixes.map((f) => `### Fix by ${f.key}\n${f.summary}`),
       ].join('\n\n'),
-    );
-  sections.push(
-    '## Findings\n\nReport every problem in `findings` with the file it is in, what is wrong and the evidence. The factory sends it to the task that owns that file.',
-  );
+    });
   const prefs = preferencesSection(i.preferences ?? [], nonce);
-  if (prefs) sections.push(prefs);
-  sections.push(`## The issue\n\n${fenceUntrusted(i.issue, nonce)}`);
-  sections.push(
-    '## Output\n\nFinish with a report that matches the provided schema: `acceptance` has one entry per criterion id above, and `files_changed` is empty.',
-  );
-  return withRetiredNotice(`${sections.join('\n\n')}\n`);
+  if (prefs) sections.push({ name: 'preferences', text: prefs });
+  sections.push({ name: 'issue', text: `## The issue\n\n${fenceUntrusted(i.issue, nonce)}` });
+  sections.push({
+    name: 'output',
+    text: '## Output\n\nFinish with a report that matches the provided schema: `acceptance` has one entry per criterion id above, `findings` names the file of each problem, and `files_changed` is empty.',
+  });
+  return { title: `# Check ${i.workItemKey}`, sections, nonce };
 }

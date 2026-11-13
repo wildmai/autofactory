@@ -876,3 +876,15 @@ worktree once it is merged, and a done item's PR check, worktrees and local bran
   over 6,000 characters. `FACTORY_CLAUDE_AGENTS_MODE=append` and `FACTORY_CLAUDE_AGENT_FILES=0` turn these off.
 - Tests: harness agents.test.ts, registry tiers, apps/cli start (agent files in its own Claude config). Unit 698,
   e2e:fake 81 green. Not run against a live CLI.
+
+## Compact briefings, resumed sessions, Jev sees the change (0073, 0078)
+
+- Replan briefings describe the old plan, reports and decisions as facts (no pretty-printed JSON) and tell the
+  supervisor to converge; decide briefings carry the report as facts and the change's patch. `capBriefing` cuts the
+  largest unprotected section, never the issue or the output.
+- Worker and checker briefings are named sections; a resumed session gets only the fresh and changed sections
+  (hashes on `run.started`).
+- check.acceptance (catalog v2) sees the patch, cited files first. R5C accepts a task with nothing failed, every
+  criterion claimed and every Jev answer in the supervisor band when the checker verifies the merged work.
+- Tests: engine (resume, cap, R5C), sections, orchestrator replan sections, workspace diffExcerpt, jev state. Unit
+  716 and e2e:fake 81 green.

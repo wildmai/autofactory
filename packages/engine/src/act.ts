@@ -54,6 +54,11 @@ export type ActInput = {
    * the supervisor already chose a way out of the same standstill, and it did not move either.
    */
   noProgress?: { repeated: boolean; what: string } | null;
+  /**
+   * R5C (docs/decisions/0078): the checker verifies the merged work end to end after every task is accepted, so a
+   * task with nothing failed and no answer below the supervisor band needs no supervisor run first.
+   */
+  checkerVerifies?: boolean;
 };
 
 export type ActOutcome =
@@ -267,6 +272,24 @@ function decideRules(i: ActInput): ActOutcome {
       `All checks passed and all ${i.acceptance.length} acceptance answers are at or above ${auto}.`,
     );
   }
+  // R5C (docs/decisions/0078): everything passed and the agent claims every criterion with evidence; Jev's answers
+  // are short of `auto` but none is below the supervisor band, and the checker verifies the merged work afterwards.
+  // A supervisor run here only re-read the files Jev had judged (every R8 accept in the ledger said so).
+  if (
+    i.checkerVerifies &&
+    checksOk &&
+    i.report?.status === 'done' &&
+    reviewOk &&
+    i.acceptance.length > 0 &&
+    i.acceptance.every((a) => a.p >= supervisor) &&
+    claimsEveryCriterion(i)
+  ) {
+    return decide(
+      'accept',
+      'R5C',
+      `All checks passed, the agent gives evidence for every criterion and Jev's answers are all at or above ${supervisor}; the checker verifies the merged work.`,
+    );
+  }
   // R6 (a repeated failure class) is gone (docs/decisions/0063): the budget ends a loop, not a count.
   // Nothing failed (checks, report and review are fine), only acceptance answers fall short: there is no failure to
   // classify, so the supervisor decides as in R8 instead of R7 escalating an unclear class (docs/decisions/0013).
@@ -305,6 +328,18 @@ function decideRules(i: ActInput): ActOutcome {
   }
   // R13
   return decide('escalate', 'R13', `Nothing else applies: ${top.cls} at ${top.p.toFixed(2)}.`);
+}
+
+/** R5C: a review approves; a work report claims each judged criterion met, with evidence. */
+function claimsEveryCriterion(i: ActInput): boolean {
+  if (i.review) return i.review.verdict === 'approve';
+  const claims = new Map((i.report?.acceptance ?? []).map((c) => [c.id, c]));
+  return i.acceptance
+    .filter((a) => a.id !== 'report_consistent')
+    .every((a) => {
+      const c = claims.get(a.id);
+      return !!c?.met && String(c.evidence ?? '').trim().length > 0;
+    });
 }
 
 /** R8: apply the supervisor's action, but never accept with a failed check. */

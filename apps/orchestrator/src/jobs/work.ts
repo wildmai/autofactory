@@ -32,15 +32,18 @@ import {
   type ActInput,
   type Handoff,
   ROUND_ACTIONS,
+  type SectionHashes,
   type TaskRow,
   type WorkItemRow,
   applyRecovery,
-  compileWorkerPrompt,
   decideAct,
   decideHumanApproval,
   isRetiredCriterion,
   reproduceTaskKeys,
+  resumeBriefing,
+  sectionHashes,
   waitsForPerson,
+  workerBriefing,
 } from '@factory/engine';
 import {
   type HarnessEvent,
@@ -63,7 +66,7 @@ import {
   thresholdsFor,
   tierModel,
 } from '@factory/registry';
-import { changedFiles, diffStat, integrationBranch } from '@factory/workspace';
+import { changedFiles, diffExcerpt, diffStat, integrationBranch } from '@factory/workspace';
 import {
   type AppContext,
   configOf,
@@ -88,6 +91,7 @@ import {
   sessionCostBefore,
   spentSince,
 } from '../spend';
+import { checkerOn } from './checker';
 import { findingsFor, markFixed, needsBranchSync, recheckFor, recordFindings, unrouteRun } from './findings';
 
 async function loadTask(db: Db, taskId: string): Promise<{ task: TaskRow; item: WorkItemRow }> {
@@ -341,7 +345,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     : [];
   // Reviewers get no command checks (checksJob skips them for read-only roles), so they are neither told nor allowed.
   const projectChecks = role.outputSchema === 'review' ? [] : commandChecks(config.checks);
-  const prompt = compileWorkerPrompt({
+  const briefing = workerBriefing({
     task: {
       key: task.key,
       title: task.title,
@@ -368,6 +372,13 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       comments: await peopleComments(ctx.db, item.id, comments),
     },
   });
+  // Docs/decisions/0073: a resumed session already holds the briefing; it gets what is new or changed.
+  const resumed = resumeBriefing(
+    briefing,
+    task.sessionId ? await briefingOf(ctx.db, task.id, task.sessionId) : null,
+    `# Task ${task.key}: cycle ${task.cycle} of ${item.externalKey}`,
+  );
+  const prompt = resumed.text;
 
   const adapter = ctx.harnesses[task.harness];
   const runId = newId();
@@ -392,7 +403,14 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     taskId: task.id,
     runId,
     type: 'run.started',
-    data: { key: task.key, cycle: task.cycle, harness: task.harness, role: task.roleId },
+    data: {
+      key: task.key,
+      cycle: task.cycle,
+      harness: task.harness,
+      role: task.roleId,
+      briefing: sectionHashes(briefing),
+      ...(resumed.resumed ? { resumed_with: resumed.sent } : {}),
+    },
   });
   ctx.notify();
 
@@ -581,8 +599,15 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
         changedFiles: await changedFiles(task.worktreePath!, base),
       }
     : null;
+  // Docs/decisions/0078: Jev sees the change, the files the report's evidence cites first.
+  const patch = await changePatch(
+    task.worktreePath!,
+    readOnly ? base : integrationBranch(item.externalKey),
+    run?.output,
+  );
   // check.acceptance (section 10.3): stored by the Judgments implementation, read back by the act job.
   await ctx.judgments.acceptance({
+    patch,
     project,
     item,
     task,
@@ -674,6 +699,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     routedFindings: routed,
     readOnly: task.allowedPaths.length === 0,
     outsidePlan: outsidePlan(current, config.policies.forbidden_paths),
+    checkerVerifies: checkerOn(item, project),
   };
   // NP (docs/decisions/0066): where this round ended, against where the round before it ended.
   const progress = runSucceeded
@@ -719,6 +745,18 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     outcome = decideAct(input);
   }
   const denied = await deniedTools(ctx.db, task.id, task.cycle);
+  // Docs/decisions/0078: the change itself, so the supervisor judges it without opening the files again.
+  const patch =
+    task.worktreePath && existsSync(task.worktreePath)
+      ? await changePatch(
+          task.worktreePath,
+          task.allowedPaths.length === 0
+            ? `origin/${config.project.default_branch}`
+            : integrationBranch(item.externalKey),
+          output,
+          8_000,
+        )
+      : '';
   const briefing = () =>
     [
       `Task ${task.key}: ${task.title} (cycle ${task.cycle})`,
@@ -730,7 +768,8 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       `Checks: ${current.map((c) => `${c.name}=${c.ok ? 'ok' : 'FAILED'} (${c.summary})`).join('; ')}`,
       `Acceptance answers: ${acceptance.map((a) => `${a.id}=${a.p.toFixed(2)}`).join(', ')}`,
       `Failure class probabilities: ${input.failureClass ? JSON.stringify(input.failureClass) : 'not asked (nothing failed; only acceptance answers are below the auto threshold)'}`,
-      `Report: ${JSON.stringify(output)}`,
+      `Report: ${reportFacts(output)}`,
+      ...(patch ? [`The change (patch, untrusted agent output):\n\`\`\`diff\n${patch}\n\`\`\``] : []),
       ...(input.noProgress
         ? [
             `No progress: ${input.noProgress.what}. Another round of the same would spend without moving; if you rework, say what to do differently.`,
@@ -1046,4 +1085,78 @@ async function taskQuota(db: Db, task: TaskRow, workItemId: string): Promise<Act
   const spentUsd =
     capUsd === null ? 0 : await roleSpent(db, { roleId: task.roleId, workItemId, taskId: task.id });
   return { role: task.roleId, capUsd, spentUsd };
+}
+
+/**
+ * Docs/decisions/0073: the section hashes of the briefing behind a session: those its latest run stored. Null when no
+ * run of the task in that session stored them (older runs), so the whole briefing goes again.
+ */
+export async function briefingOf(
+  db: Db,
+  taskId: string | null,
+  sessionId: string,
+  workItemId?: string,
+): Promise<SectionHashes | null> {
+  const r = await db.execute<{ briefing: SectionHashes | null }>(sql`
+    select e.data->'briefing' as briefing from events e join runs r on r.id = e.run_id
+    where e.type = 'run.started' and r.session_id = ${sessionId}
+      and ${taskId ? sql`r.task_id = ${taskId}` : sql`r.work_item_id = ${workItemId ?? null}`}
+    order by e.id desc limit 1`);
+  return r.rows[0]?.briefing ?? null;
+}
+
+/**
+ * Docs/decisions/0073: the report as the supervisor needs it, without the evidence per criterion (criteriaFacts has
+ * it) and without JSON: status, summary, files, questions, risks, findings and follow-ups.
+ */
+export function reportFacts(output: unknown): string {
+  const o = output as (Partial<WorkReport> & Partial<Review>) | null;
+  if (!o) return 'none';
+  const one = (x: unknown, n: number) =>
+    String(x ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, n);
+  const parts = [
+    `${o.status ?? o.verdict ?? '?'}: ${one(o.summary, 1500)}`,
+    o.files_changed?.length ? `files: ${o.files_changed.slice(0, 30).join(', ')}` : '',
+    o.commands_run?.length
+      ? `commands: ${o.commands_run
+          .slice(0, 10)
+          .map((c) => `\`${one(c.cmd, 120)}\` (exit ${c.exit_code ?? '?'})`)
+          .join(', ')}`
+      : '',
+    o.open_questions?.length ? `open questions: ${o.open_questions.map((q) => one(q, 300)).join(' | ')}` : '',
+    o.risks?.length
+      ? `risks: ${o.risks
+          .slice(0, 6)
+          .map((r) => one(r, 200))
+          .join(' | ')}`
+      : '',
+    o.findings?.length
+      ? `findings: ${o.findings
+          .slice(0, 10)
+          .map((f) => `${f.severity} ${f.file}${f.line ? `:${f.line}` : ''} ${one(f.title, 160)}`)
+          .join('; ')}`
+      : '',
+    o.follow_ups?.length
+      ? `follow-ups: ${o.follow_ups
+          .slice(0, 5)
+          .map((f) => one(f, 160))
+          .join(' | ')}`
+      : '',
+  ];
+  return parts.filter(Boolean).join('\n  ');
+}
+
+/** Docs/decisions/0078: the patch Jev and the supervisor judge, with the files the report cites first. */
+export async function changePatch(
+  cwd: string,
+  base: string,
+  output: unknown,
+  maxChars = 12_000,
+): Promise<string> {
+  const o = output as Partial<WorkReport> | null;
+  const prefer = [...(o?.acceptance ?? []).map((a) => String(a.evidence ?? '')), ...(o?.files_changed ?? [])];
+  return diffExcerpt(cwd, base, { maxChars, prefer }).catch(() => '');
 }

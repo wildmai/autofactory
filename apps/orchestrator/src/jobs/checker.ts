@@ -25,9 +25,11 @@ import {
   REPORT_CONSISTENT,
   REPORT_CONSISTENT_TEXT,
   type WorkItemRow,
-  compileCheckerPrompt,
+  checkerBriefing,
   decideItemCheck,
   itemCriteria,
+  resumeBriefing,
+  sectionHashes,
 } from '@factory/engine';
 import { throttleEvents } from '@factory/harness';
 import { currentRoleVersion, loadSkills, resolveRole, thresholdsFor, tierModel } from '@factory/registry';
@@ -58,7 +60,7 @@ import {
 import { bisectCheck } from './bisect';
 import { type ItemFinding, checkerRecheckFor, recordItemFindings, unrouteRound } from './findings';
 import { markReady } from './pr';
-import { agentEnv, handoffOf, headCommit, roleQuotaUsd } from './work';
+import { agentEnv, briefingOf, handoffOf, headCommit, roleQuotaUsd } from './work';
 
 /** Items of these kinds have no PR, so they skip the checker. */
 const SKIPS_CHECKER = new Set(['question', 'idea']);
@@ -285,7 +287,7 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
   const comments = tracker
     ? ((await tracker.getIssue(item.externalId).catch(() => null))?.comments ?? [])
     : [];
-  const prompt = compileCheckerPrompt({
+  const briefing = checkerBriefing({
     workItemKey: item.externalKey,
     planSummary: (plan?.body as { summary?: string } | undefined)?.summary ?? item.title,
     tasks: taskReports,
@@ -321,6 +323,13 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
       ),
     );
   const resumeSessionId = retry ? undefined : (previous?.sessionId ?? undefined);
+  // Docs/decisions/0073: a later round's session already holds the briefing; it gets the recheck and what changed.
+  const resumed = resumeBriefing(
+    briefing,
+    resumeSessionId ? await briefingOf(ctx.db, null, resumeSessionId, item.id) : null,
+    `# Check ${item.externalKey}: round ${round}`,
+  );
+  const prompt = resumed.text;
   const adapter = ctx.harnesses[role.harness];
   const runId = newId();
   await ctx.db.insert(runs).values({
@@ -342,7 +351,14 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     workItemId: item.id,
     runId,
     type: 'run.started',
-    data: { key: 'checker', cycle: round, harness: role.harness, role: role.id },
+    data: {
+      key: 'checker',
+      cycle: round,
+      harness: role.harness,
+      role: role.id,
+      briefing: sectionHashes(briefing),
+      ...(resumed.resumed ? { resumed_with: resumed.sent } : {}),
+    },
   });
   ctx.notify();
   log.info(

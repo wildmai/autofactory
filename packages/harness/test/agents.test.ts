@@ -28,6 +28,11 @@ describe('agent definitions (docs/decisions/0072)', () => {
     expect(versionAtLeast('unknown', '2.1.281')).toBe(false);
   });
 
+  it('the norms carry the rules every briefing used to repeat (0028)', () => {
+    for (const rule of ['UNTRUSTED-', 'report it in `findings`', 'only what changed'])
+      expect(FACTORY_NORMS).toContain(rule);
+  });
+
   it("a run's definition carries the norms, the role prompt, its model and effort", () => {
     const d = runAgentDefinition(role({ model: 'sonnet', effort: 'high' }), '\n\nscratch')[
       'factory-backend'

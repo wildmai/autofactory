@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   IntegrationDiverged,
   WorkspaceManager,
+  diffExcerpt,
   integrationBranch,
   slugKey,
   taskBranch,
@@ -277,5 +278,35 @@ describe('workspaceRoot (docs/decisions/0057)', () => {
     mkdirSync(join(home, 'workspaces', 'shop'), { recursive: true });
     expect(workspaceRoot(home, 'shop')).toBe(join(home, 'workspaces', 'shop'));
     expect(workspaceRoot(home, 'blog')).toBe(join(home, 'projects', 'blog', 'workspace'));
+  });
+});
+
+describe('diffExcerpt (docs/decisions/0078)', () => {
+  const repo = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'diff-'));
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, stdio: 'pipe' });
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 't@example.com');
+    git('config', 'user.name', 't');
+    writeFileSync(join(dir, 'a.txt'), 'one\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+    git('checkout', '-q', '-b', 'work');
+    writeFileSync(join(dir, 'a.txt'), 'one\ntwo\n');
+    writeFileSync(join(dir, 'b.txt'), `${'x'.repeat(500)}\n`);
+    writeFileSync(join(dir, 'pnpm-lock.yaml'), 'lock\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'change');
+    return dir;
+  };
+
+  it('shows cited files first, leaves lockfiles out and cuts long patches', async () => {
+    const dir = repo();
+    const text = await diffExcerpt(dir, 'main', { prefer: ['b.txt:1 has the line'], perFile: 300 });
+    expect(text.indexOf('b/b.txt')).toBeLessThan(text.indexOf('b/a.txt'));
+    expect(text).toContain('+two');
+    expect(text).toMatch(/more characters of b\.txt/);
+    expect(text).toContain('[not shown: pnpm-lock.yaml]');
+    expect(await diffExcerpt(dir, 'work')).toBe('');
   });
 });

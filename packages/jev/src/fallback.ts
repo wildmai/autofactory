@@ -43,7 +43,7 @@ export function fallbackPrompt(
     '',
     '## State',
     '```json',
-    JSON.stringify(state, null, 1),
+    JSON.stringify(state),
     '```',
     '',
     '## Questions',

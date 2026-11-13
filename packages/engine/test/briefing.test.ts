@@ -8,7 +8,9 @@ import {
   compileWorkerPrompt,
   fenceUntrusted,
   howToWork,
+  workerBriefing,
 } from '../src/briefing';
+import { resumeBriefing, sectionHashes } from '../src/sections';
 
 const issue = {
   key: 'GH #142',
@@ -113,8 +115,23 @@ describe('compileWorkerPrompt (section 8.3)', () => {
     expect(compileWorkerPrompt({ ...base, checks: [] })).not.toContain('## Checks');
   });
 
-  it('tells every agent to report problems outside its paths as findings (0028)', () => {
-    expect(compileWorkerPrompt(base)).toContain('Report it in `findings`');
+  it("leaves the findings rule to the role's system prompt (0028, 0072)", () => {
+    expect(compileWorkerPrompt(base)).not.toContain('Report it in `findings`');
+  });
+
+  it('a resumed rework session gets the rework and changed sections only (0073)', () => {
+    const first = workerBriefing({ ...base, nonce: 'n1' });
+    const next = workerBriefing({
+      ...base,
+      nonce: 'n2',
+      task: { ...base.task, cycle: 3 },
+      rework: { failedChecks: [], lowAcceptance: [{ id: 'AC1', p: 0.3 }], supervisorNote: 'Stream it.' },
+    });
+    const r = resumeBriefing(next, sectionHashes(first), '# Task be: cycle 3');
+    expect(r.sent).toEqual(['rework']);
+    expect(r.text).toContain('Stream it.');
+    expect(r.text).not.toContain('## Goal');
+    expect(r.text).not.toContain('## The issue');
   });
 
   it("gives a reopened owner the reporter's findings and failed checks, without a rework section (0028)", () => {
@@ -236,6 +253,22 @@ describe('capBriefing (section 11)', () => {
     expect(text).toContain('log tail');
     expect(text).toContain('D'.repeat(500));
     expect(text.length).toBeLessThanOrEqual(800);
+  });
+
+  it('cuts the largest section, never the issue or the output at the end (0073)', () => {
+    const text = capBriefing(
+      [
+        { name: 'header', full: '# Supervisor briefing' },
+        { name: 'reports', full: 'R'.repeat(3000) },
+        { name: 'issue', full: '## The issue\n\nthe ask' },
+        { name: 'output', full: '## Output\n\nreturn a plan' },
+      ],
+      1000,
+    );
+    expect(text.length).toBeLessThanOrEqual(1000);
+    expect(text).toContain('the ask');
+    expect(text.endsWith('return a plan')).toBe(true);
+    expect(text).toContain('[cut to fit the 1000-character briefing]');
   });
 });
 

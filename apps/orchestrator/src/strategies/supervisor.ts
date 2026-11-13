@@ -24,6 +24,7 @@ import { latestRun } from '../effects';
 import { type Investigation, investigate, investigationsSection } from '../investigate';
 import { preferencesBriefing } from '../preferences';
 import { projectMap } from '../project-map';
+import { CONVERGE_RULE, decisionsSection, oldPlanSection, taskReportsSection } from '../replan-briefing';
 import { limitText } from '../spend';
 import { RUN_PROFILES, runRole } from './role-run';
 
@@ -128,7 +129,7 @@ const ESCALATE_RULE =
   'Escalate only when the issue lacks information that only its author can give, and put that one question in question_for_human. Do not escalate to pick between ways to continue, for a tool or permission the agent lacked, or for evidence it could not attach: choose the action yourself.';
 // Docs/decisions/0066: the supervisor judges from the facts; it does not redo the agent's or Jev's work.
 const JUDGE_RULE =
-  "Decide from the facts above: the agent's evidence per criterion, Jev's answers and the factory's own check results. You do not run commands. When a decision needs one run or a fact found (a test run, a reproduction, a log, a GitHub fact), set `investigate` to the worker role to ask (null: the tester) and the request; an agent does it in the task's work and you decide again with its answer. Otherwise set investigate to null. Do not re-investigate what the facts already show; when the agent's own evidence is missing, that is a rework that says what to prove. A problem with the factory's settings, tools or permissions, or with the plan itself, is not the agent's to fix by reworking: replan (a role or split that can do it) or escalate it.";
+  "Decide from the facts above: the agent's evidence per criterion, Jev's answers, the factory's own check results and the change's patch. Read the patch before opening any file, and open a file only for what the patch does not show. You do not run commands. When a decision needs one run or a fact found (a test run, a reproduction, a log, a GitHub fact), set `investigate` to the worker role to ask (null: the tester) and the request; an agent does it in the task's work and you decide again with its answer. Otherwise set investigate to null. Do not re-investigate what the facts already show; when the agent's own evidence is missing, that is a rework that says what to prove. A problem with the factory's settings, tools or permissions, or with the plan itself, is not the agent's to fix by reworking: replan (a role or split that can do it) or escalate it.";
 const DECIDE_RULES = `## Rules\n\n${JUDGE_RULE}\n\nPick accept, rework, replan, retry or escalate. Never accept when a required check failed. Give rework instructions when you choose rework. ${ESCALATE_RULE}`;
 const RECOVER_RULES = `## Rules\n\n${JUDGE_RULE}\n\nThe factory would escalate this task (the reason is in the facts). Finish the work without a person instead:\n- accept: the run succeeded, every required check passed, and the work is good enough; evidence that is missing can be proven by a later task.\n- rework: give the agent exact instructions. Answer its open questions yourself with best practice and the issue text, and say how to get around what blocked it.\n- retry: the failure looks transient.\n- replan: the task cannot succeed as planned (wrong role, a tool the role does not have, a wrong split). Say in the reason what the new plan must change.\n${ESCALATE_RULE}`;
 
@@ -264,39 +265,49 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       const oldTasks = old
         ? await ctx.db.select().from(tasks).where(eq(tasks.planId, old.id)).orderBy(asc(tasks.createdAt))
         : [];
-      const reports: string[] = [];
-      for (const t of oldTasks) {
-        const r = await latestRun(ctx, t.id);
-        reports.push(
-          `### ${t.key} (${t.roleId}, ${t.state}, cycle ${t.cycle})\n${JSON.stringify(r?.output ?? null, null, 1)}`,
-        );
-      }
+      // Docs/decisions/0073: the old plan, each task's report and the decisions as facts, not pretty-printed JSON.
+      const reports = [];
+      for (const t of oldTasks)
+        reports.push({
+          key: t.key,
+          role: t.roleId,
+          state: t.state,
+          output: (await latestRun(ctx, t.id))?.output,
+        });
+      const keyOf = new Map(oldTasks.map((t) => [t.id, t.key]));
       const decs = await ctx.db
         .select()
         .from(decisions)
         .where(eq(decisions.workItemId, item.id))
         .orderBy(asc(decisions.createdAt));
-      sections.push({
-        name: 'old-plan',
-        full: `## Current plan (being replaced)\n\n\`\`\`json\n${JSON.stringify(old?.body ?? null, null, 1)}\n\`\`\``,
-      });
-      sections.push({
-        name: 'reports',
-        full: `## Task reports\n\n${reports.join('\n\n')}`,
-        reduced: `## Task reports (summaries)\n\n${oldTasks.map((t) => `- ${t.key}: ${t.state}`).join('\n')}`,
-        dropOrder: 3,
-      });
-      sections.push({
-        name: 'decisions',
+      sections.push(
+        oldPlanSection(
+          (old?.body ?? null) as Partial<Plan> | null,
+          oldTasks.map((t) => ({
+            key: t.key,
+            role: t.roleId,
+            state: t.state,
+            cycle: t.cycle,
+            criteria: t.acceptance as Array<{ id: string; text: string }>,
+          })),
+        ),
+        taskReportsSection(reports),
         // Who decided, not the rule id: rule ids mean nothing to an agent and read like task keys (R1, F1).
-        full: `## Decisions so far\n\n${decs.map((d) => `- ${d.action} (by ${d.decidedBy}) — ${d.reason}`).join('\n') || '(none)'}`,
-      });
+        decisionsSection(
+          decs.map((d) => ({
+            action: d.action,
+            decidedBy: d.decidedBy,
+            reason: d.reason,
+            taskKey: d.taskId ? (keyOf.get(d.taskId) ?? null) : null,
+          })),
+        ),
+      );
     }
     if (note) sections.push({ name: 'note', full: `## Note\n\n${note}` });
     sections.push(await issueSection(ctx, project, item));
     sections.push({
       name: 'output',
-      full: `## Output\n\nReturn ${mode === 'replan' ? 'the next version of the plan' : 'a plan'} matching the provided schema: tasks a single role can finish in one cycle, with keys, roles, dependencies, allowed paths, acceptance criteria and estimates in minutes.\n\n${TEAM_RULES}\n${GOAL_RULES}${mode === 'replan' ? ' An accepted task listed again with the same key and role is kept as accepted and does not run again; give work that must be redone a new key.' : ''}\n\n${NO_CHANGE_RULE}`,
+      full: `## Output\n\nReturn ${mode === 'replan' ? 'the next version of the plan' : 'a plan'} matching the provided schema: tasks a single role can finish in one cycle, with keys, roles, dependencies, allowed paths, acceptance criteria and estimates in minutes.\n\n${TEAM_RULES}\n${GOAL_RULES}${mode === 'replan' ? ` An accepted task listed again with the same key and role is kept as accepted and does not run again; give work that must be redone a new key.\n\n${CONVERGE_RULE}` : ''}\n\n${NO_CHANGE_RULE}`,
     });
     // Docs/decisions/0067: what the supervisor needs run is run by an agent, then it plans again with the answer.
     const ref =

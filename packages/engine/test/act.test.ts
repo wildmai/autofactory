@@ -527,3 +527,31 @@ describe('NP and ENV (docs/decisions/0066)', () => {
     );
   });
 });
+
+describe('R5C: the checker verifies, the supervisor is not asked first (docs/decisions/0078)', () => {
+  const inBand = base({
+    acceptance: [
+      { id: 'AC1', p: 0.6 },
+      { id: 'report_consistent', p: 0.9 },
+    ],
+  });
+  it('accepts work with nothing failed, every criterion claimed and every answer in the band', () => {
+    expect(rule({ ...inBand, checkerVerifies: true })).toBe('R5C:accept');
+  });
+  it('asks the supervisor without the checker, below the band, or with a criterion not claimed', () => {
+    expect(rule(inBand)).toBe('need:supervisor');
+    expect(rule({ ...inBand, checkerVerifies: true, acceptance: [{ id: 'AC1', p: 0.4 }] })).toBe(
+      'need:supervisor',
+    );
+    const unclaimed = report({ acceptance: [{ id: 'AC1', met: true, evidence: ' ' }] });
+    expect(rule({ ...inBand, checkerVerifies: true, report: unclaimed })).toBe('need:supervisor');
+  });
+  it('never accepts a failed check or a report that is not done', () => {
+    expect(
+      rule({ ...inBand, checkerVerifies: true, checks: [{ name: 'test', ok: false, required: true }] }),
+    ).not.toBe('R5C:accept');
+    expect(rule({ ...inBand, checkerVerifies: true, report: report({ status: 'partial' }) })).not.toBe(
+      'R5C:accept',
+    );
+  });
+});

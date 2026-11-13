@@ -296,3 +296,19 @@ describe('JudgmentService', () => {
     expect(Object.keys(jev.requests.at(-1)!.questions)).toContain('duplicate');
   });
 });
+
+describe('acceptance state with the patch (docs/decisions/0078)', () => {
+  it('fences the patch with the claim, as untrusted', async () => {
+    const { acceptanceState } = await import('../src/state-builders');
+    const s = acceptanceState({
+      task: { key: 'fe', title: 'Page' },
+      criterion: { id: 'AC1', text: 'has a card' },
+      claim: { met: true, evidence: 'index.html:40' },
+      checks: [],
+      diffStat: '1 file',
+      testTail: '',
+      patch: '+<div class="card">',
+    });
+    expect(s.untrusted.fenced).toContain('The change (patch):\n+<div class="card">');
+  });
+});

@@ -58,6 +58,8 @@ export type AcceptanceInput = {
   diffStat: string;
   /** The files of `diffStat`, when the report does not list them (a review, docs/decisions/0031). */
   changedFiles?: string[];
+  /** Docs/decisions/0078: the change's patch, cut to fit (diffExcerpt); the evidence's files first. */
+  patch?: string;
 };
 
 /** Typed judgments at named checkpoints (section 10). M1 uses SkeletonJudgments; M2 uses Jev. */

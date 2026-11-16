@@ -906,3 +906,12 @@ worktree once it is merged, and a done item's PR check, worktrees and local bran
   cursors and old cache entries; index `events (task_id, type, id)`. Tests run under one temporary root per run.
 - Migration 0009 (with its down file). Tests: checks (cache, first failure, optional, env), trackers cached,
   orchestrator efficiency.test.ts, db table list.
+
+## autofactory 0.10.0
+
+Decisions 0070–0078: HTTPS with Caddy from install.sh. Each role has a model tier (opus, sonnet or haiku) and an
+effort, and runs as a Claude Code agent definition (`factory-<role>`, also synced to ~/.claude/agents). Briefings are
+compact sections, and a resumed session gets only the sections that changed. Jev and the supervisor judge the patch
+itself, and replans converge. Checks are cached by tree and command and stop at the first required failure. Tracker
+reads are cached until the issue changes. A usage limit pauses every run on that harness until the reset, and the
+limit survives a restart. Check runs take lane slots, and the ledger prunes old run logs and poll cursors.

@@ -36,6 +36,7 @@ const scenario = () => ({
           open_questions: [],
           risks: [],
           follow_ups: ['Publish the package with the next release'],
+          wait: null,
           findings: [],
         },
       },

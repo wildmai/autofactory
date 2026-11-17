@@ -95,6 +95,7 @@ import {
   sessionCostBefore,
   spentSince,
 } from '../spend';
+import { markResumed, waitOf, waitOnTimer, wakeNote } from '../timers';
 import { checkerOn } from './checker';
 import { findingsFor, markFixed, needsBranchSync, recheckFor, recordFindings, unrouteRun } from './findings';
 
@@ -387,7 +388,10 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   // Docs/decisions/0080: after a person decided a held call, the session goes on from that call: no prompt, the
   // decisions for the approval hook, and the briefing the session already holds.
   const approvals = await continuationOf(ctx.db, task);
-  const prompt = approvals ? '' : resumed.text;
+  // Docs/decisions/0083: after a wait, the run is told it is over, what it was for, and how many waits are left.
+  const woke = approvals ? null : await wakeNote(ctx.db, task);
+  const prompt = approvals ? '' : woke ? `${woke}\n\n${resumed.text}` : resumed.text;
+  if (woke) await markResumed(ctx.db, task);
 
   const adapter = ctx.harnesses[task.harness];
   const runId = newId();
@@ -422,6 +426,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         : {
             briefing: sectionHashes(briefing),
             ...(resumed.resumed ? { resumed_with: resumed.sent } : {}),
+            ...(woke ? { continues: 'timer' } : {}),
           }),
     },
   });
@@ -548,6 +553,17 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       call: result.deferred,
       ask: role.tools.ask ?? [],
     });
+    ctx.notify();
+    return;
+  }
+
+  // Docs/decisions/0083: blocked on something time will settle; the task waits, if it may wait again.
+  const wait = result.status === 'succeeded' ? waitOf(result.output) : null;
+  if (
+    wait &&
+    (await waitOnTimer(ctx, { task, item, runId, sessionId: result.sessionId ?? task.sessionId, wait }))
+  ) {
+    log.info({ run: runId, minutes: wait.minutes, reason: wait.reason }, 'the task waits on a timer');
     ctx.notify();
     return;
   }
@@ -1104,6 +1120,7 @@ function reviewAsReport(r: Review | null): WorkReport | null {
     open_questions: [],
     risks: r.findings.map((f) => `${f.severity}: ${f.title}`),
     follow_ups: [],
+    wait: null,
     findings: r.findings,
   };
 }

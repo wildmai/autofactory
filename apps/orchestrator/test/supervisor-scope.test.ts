@@ -125,6 +125,7 @@ describe('the supervisor delegates commands to agents (0067)', () => {
           open_questions: [],
           risks: [],
           follow_ups: [],
+          wait: null,
           findings: [],
         },
         'succeeded',

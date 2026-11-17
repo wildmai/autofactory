@@ -13,7 +13,9 @@ export type TaskState =
   | 'cancelled'
   | 'superseded'
   /** Docs/decisions/0080: a run deferred a call; the task waits for a person to allow or deny it. */
-  | 'held';
+  | 'held'
+  /** Docs/decisions/0083: a blocked report set a timer; the task waits for it (or `/factory wake`). */
+  | 'waiting';
 
 export const SETTLED_TASK_STATES: ReadonlySet<TaskState> = new Set([
   'accepted',
@@ -38,6 +40,10 @@ export type TaskEvent =
   | { type: 'run.deferred' }
   /** Docs/decisions/0080: a person allowed or denied the held call; the next run resumes the session. */
   | { type: 'approval.decided' }
+  /** Docs/decisions/0083: the run reported blocked with a wait the task may take. */
+  | { type: 'run.waiting' }
+  /** Docs/decisions/0083: the timer fired (or a person woke the task); the next run resumes the session. */
+  | { type: 'timer.fired' }
   | { type: 'run.failed' | 'run.timeout' | 'run.invalid_output'; error: string }
   | { type: 'checks.done' }
   /** `owners`: for recheck, the keys of the reopened tasks the reporter now waits for (docs/decisions/0028). */
@@ -74,7 +80,11 @@ export type TaskEffect =
   /** Docs/decisions/0080: ask people about the held call (comment, attention). */
   | { type: 'approval.ask' }
   /** Docs/decisions/0080: the task ended while its call was held; the approval is cancelled. */
-  | { type: 'approval.cancel' };
+  | { type: 'approval.cancel' }
+  /** Docs/decisions/0083: tell people until when the task waits, and why. */
+  | { type: 'timer.set' }
+  /** Docs/decisions/0083: the task ended while it waited; its timer is cancelled. */
+  | { type: 'timer.cancel' };
 
 export type TaskContext = { state: TaskState; cycle: number };
 export type TaskTransition = {
@@ -89,8 +99,13 @@ export type TaskTransition = {
 };
 
 export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransition | null {
-  // A held task has no run to kill; its approval is cancelled instead (docs/decisions/0080).
-  const end: TaskEffect[] = ctx.state === 'held' ? [{ type: 'approval.cancel' }] : [{ type: 'run.kill' }];
+  // A held or waiting task has no run to kill; its approval or timer is cancelled instead (0080, 0083).
+  const end: TaskEffect[] =
+    ctx.state === 'held'
+      ? [{ type: 'approval.cancel' }]
+      : ctx.state === 'waiting'
+        ? [{ type: 'timer.cancel' }]
+        : [{ type: 'run.kill' }];
   if (event.type === 'cancel' && !SETTLED_TASK_STATES.has(ctx.state)) {
     return { next: 'cancelled', effects: end };
   }
@@ -115,6 +130,7 @@ export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransiti
     case 'running':
       if (event.type === 'run.succeeded') return { next: 'checking', effects: [{ type: 'checks.run' }] };
       if (event.type === 'run.deferred') return { next: 'held', effects: [{ type: 'approval.ask' }] };
+      if (event.type === 'run.waiting') return { next: 'waiting', effects: [{ type: 'timer.set' }] };
       if (
         event.type === 'run.failed' ||
         event.type === 'run.timeout' ||
@@ -216,6 +232,9 @@ export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransiti
     case 'held':
       // Docs/decisions/0080: the same cycle and session; the next run resumes it with the decision.
       return event.type === 'approval.decided' ? { next: 'ready', effects: [{ type: 'schedule' }] } : null;
+    case 'waiting':
+      // Docs/decisions/0083: the same cycle and session; the next run resumes it with the wake-up note.
+      return event.type === 'timer.fired' ? { next: 'ready', effects: [{ type: 'schedule' }] } : null;
     default:
       return null;
   }

@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   events,
+  timers,
   and,
   appendEvent,
   asc,
@@ -111,6 +112,26 @@ export async function boardCards(
       sql`, `,
     )}) order by work_item_id, id desc`);
   const reasonOf = new Map(reasons.rows.map((r) => [r.work_item_id, r.reason]));
+  // Docs/decisions/0083: until when, and why, a task waits.
+  const waits = new Map(
+    (
+      await ctx.db
+        .select({ workItemId: timers.workItemId, fireAt: timers.fireAt, reason: timers.reason })
+        .from(timers)
+        .where(
+          and(
+            eq(timers.status, 'pending'),
+            inArray(
+              timers.workItemId,
+              open.map((i) => i.id),
+            ),
+          ),
+        )
+        .orderBy(asc(timers.fireAt))
+    )
+      .reverse()
+      .map((w) => [w.workItemId, w]),
+  );
   for (const i of open) {
     const mine = rows.filter((t) => t.workItemId === i.id);
     const running = mine.filter((t) => t.state === 'running');
@@ -142,7 +163,15 @@ export async function boardCards(
     else if (i.state === 'needs_info') [flag, tone] = ['Needs info from the author', 'warn'];
     // Docs/decisions/0080: a task holds a call for a person.
     else if (mine.some((t) => t.state === 'held')) [flag, tone] = ['A step waits for your approval', 'warn'];
-    else if (running.some((t) => t.cycle > 1)) [flag, tone] = [`Rework · cycle ${cycle}`, 'warn'];
+    else if (mine.some((t) => t.state === 'waiting')) {
+      const w = waits.get(i.id);
+      [flag, tone] = [
+        w
+          ? `Waits until ${w.fireAt.toISOString().slice(11, 16)} UTC · ${w.reason}`
+          : 'A task waits on a timer',
+        'idle',
+      ];
+    } else if (running.some((t) => t.cycle > 1)) [flag, tone] = [`Rework · cycle ${cycle}`, 'warn'];
     else if (i.riskFlags.length)
       [flag, tone] = [`Risk flag: ${i.riskFlags.join(', ').replace(/_/g, ' ')}`, 'warn'];
     out.set(i.id, {

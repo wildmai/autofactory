@@ -66,6 +66,16 @@ title: string
 detail: string
 criterion_id: (string | null)
 }[]
+/**
+ * Only with status blocked, when nothing is wrong with the work and only time will settle what blocks it (an upstream release that is due, CI on another pull request, a deploy that is propagating): ask to be woken in `minutes` (5 to 1440) to check again. Null otherwise.
+ */
+wait: ({
+minutes: number
+/**
+ * What you wait for, and what you will check.
+ */
+reason: string
+} | null)
 }
 
 export interface Review {

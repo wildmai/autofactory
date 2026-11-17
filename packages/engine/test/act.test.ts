@@ -18,6 +18,7 @@ const report = (over: Partial<WorkReport> = {}): WorkReport => ({
   open_questions: [],
   risks: [],
   follow_ups: [],
+  wait: null,
   findings: [],
   ...over,
 });

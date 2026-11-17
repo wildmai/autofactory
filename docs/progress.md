@@ -955,3 +955,13 @@ limit survives a restart. Check runs take lane slots, and the ledger prunes old 
 - One internal issue lists the changes; `/factory restore P-n` or Restore in the console's new Preferences card
   (Settings) undoes one. The card warns when more are active than briefings carry.
 - Tests: orchestrator preference-review (unit), the scheduled job through the fake harness (e2e).
+
+## A worker can wait (0083)
+
+- `work_report.wait` (`{ minutes, reason }` or null): a `blocked` report that sets it moves the task to the new
+  `waiting` state with a timer (table `timers`, migration 0013) instead of to the checks. The issue gets one comment
+  with until when and why; the board shows "Waits until …".
+- The schedules loop fires due timers (or `/factory wake [task]` earlier); the task is ready again and its next run
+  resumes the session after a note that the wait is over. 5 minutes to a day per wait, at most 3 per task; stopping
+  or replanning cancels the timer.
+- Tests: engine transitions, `waitOf`, fake e2e (fire, wake, cancel, cap).

@@ -12,19 +12,37 @@
     "open_questions",
     "risks",
     "follow_ups",
-    "findings"
+    "findings",
+    "wait"
   ],
   "properties": {
-    "status": { "type": "string", "enum": ["done", "partial", "blocked"] },
-    "summary": { "type": "string" },
-    "files_changed": { "type": "array", "items": { "type": "string" } },
+    "status": {
+      "type": "string",
+      "enum": ["done", "partial", "blocked"]
+    },
+    "summary": {
+      "type": "string"
+    },
+    "files_changed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "commands_run": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["cmd", "exit_code"],
-        "properties": { "cmd": { "type": "string" }, "exit_code": { "type": "integer" } }
+        "properties": {
+          "cmd": {
+            "type": "string"
+          },
+          "exit_code": {
+            "type": "integer"
+          }
+        }
       }
     },
     "acceptance": {
@@ -34,15 +52,36 @@
         "additionalProperties": false,
         "required": ["id", "met", "evidence"],
         "properties": {
-          "id": { "type": "string" },
-          "met": { "type": "boolean" },
-          "evidence": { "type": "string" }
+          "id": {
+            "type": "string"
+          },
+          "met": {
+            "type": "boolean"
+          },
+          "evidence": {
+            "type": "string"
+          }
         }
       }
     },
-    "open_questions": { "type": "array", "items": { "type": "string" } },
-    "risks": { "type": "array", "items": { "type": "string" } },
-    "follow_ups": { "type": "array", "items": { "type": "string" } },
+    "open_questions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "follow_ups": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "findings": {
       "description": "Problems in files outside this task's allowed paths: work it builds on but must not change (docs/decisions/0028).",
       "type": "array",
@@ -51,12 +90,40 @@
         "additionalProperties": false,
         "required": ["severity", "file", "line", "title", "detail", "criterion_id"],
         "properties": {
-          "severity": { "type": "string", "enum": ["blocker", "major", "minor"] },
-          "file": { "type": "string" },
-          "line": { "type": ["integer", "null"] },
-          "title": { "type": "string" },
-          "detail": { "type": "string" },
-          "criterion_id": { "type": ["string", "null"] }
+          "severity": {
+            "type": "string",
+            "enum": ["blocker", "major", "minor"]
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": ["integer", "null"]
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "criterion_id": {
+            "type": ["string", "null"]
+          }
+        }
+      }
+    },
+    "wait": {
+      "description": "Only with status blocked, when nothing is wrong with the work and only time will settle what blocks it (an upstream release that is due, CI on another pull request, a deploy that is propagating): ask to be woken in `minutes` (5 to 1440) to check again. Null otherwise.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["minutes", "reason"],
+      "properties": {
+        "minutes": {
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string",
+          "description": "What you wait for, and what you will check."
         }
       }
     }

@@ -25,6 +25,7 @@ import { type AppContext, configOf, loadProject } from './context';
 import type { QueueName } from './jobs/queue';
 import { enqueueOutbox, linkText } from './outbox';
 import { TrackerSync } from './sync';
+import { announceTimer, cancelTimers } from './timers';
 
 // Docs/decisions/0080: a held task is open work too: stop and replan end it.
 const ACTIVE_TASK = [
@@ -36,6 +37,7 @@ const ACTIVE_TASK = [
   'rework',
   'escalated',
   'held',
+  'waiting',
 ] as const;
 const TERMINAL_ITEM = ['done', 'rejected', 'cancelled', 'failed'];
 
@@ -285,6 +287,14 @@ export class FactorySink implements EffectSink {
           break;
         case 'approval.cancel':
           await cancelApprovals(tx, task);
+          break;
+        case 'timer.set': {
+          const { config } = await loadProject(tx.db, item.projectId);
+          await announceTimer(tx, item, task, config.project.timezone);
+          break;
+        }
+        case 'timer.cancel':
+          await cancelTimers(tx, task);
           break;
       }
     }

@@ -8,6 +8,7 @@ import { enqueueOutbox } from './outbox';
 import { restorePreference } from './preference-review';
 import { forgetPreference, queueLearn } from './preferences';
 import { dailyCapReached, limitOf, limitText, refreshSpent } from './spend';
+import { wakeTask } from './timers';
 
 export type CommandResult = { id: string; accepted: boolean; reason: string | null; duplicate: boolean };
 
@@ -30,6 +31,7 @@ function toEvent(c: ParsedCommand & { ok: true }, hasWriteAccess: boolean): Work
     case 'budget':
     case 'forget':
     case 'restore':
+    case 'wake':
     case 'allow':
     case 'deny':
       return null;
@@ -123,6 +125,7 @@ async function dispatch(
 ): Promise<string | null> {
   if (c.command === 'allow' || c.command === 'deny')
     return decideApproval(ctx, tx, item, { behavior: c.command, words: c.args, actor });
+  if (c.command === 'wake') return wakeTask(ctx, tx, item, { words: c.args, actor });
   if (c.command === 'restore')
     return restorePreference(tx, {
       projectId: item.projectId,

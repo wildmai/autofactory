@@ -60,6 +60,8 @@ describe('migrations', () => {
         'schedules',
         'secrets',
         'tasks',
+        // docs/decisions/0083
+        'timers',
         // docs/decisions/0080
         'tool_approvals',
         'tracker_links',
@@ -72,7 +74,7 @@ describe('migrations', () => {
     await migrateDown(database.db);
     expect(await tableNames()).toEqual([]);
     await migrateUp(database.db);
-    expect((await tableNames()).length).toBe(25);
+    expect((await tableNames()).length).toBe(26);
   });
 });
 

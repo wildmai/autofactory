@@ -14,6 +14,7 @@ const report = {
   open_questions: ['Which link?'],
   risks: [],
   follow_ups: [],
+  wait: null,
 };
 
 describe('replan briefing (docs/decisions/0073)', () => {

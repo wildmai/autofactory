@@ -7,6 +7,7 @@
     ".": "./src/main.ts",
     "./testing": "./src/testing.ts",
     "./maintenance": "./src/maintenance.ts",
+    "./timers": "./src/timers.ts",
     "./app": "./src/app.ts",
     "./env": "./src/env.ts",
     "./doctor": "./src/doctor.ts",

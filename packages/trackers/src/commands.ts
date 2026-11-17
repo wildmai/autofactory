@@ -10,6 +10,7 @@ export const COMMANDS = [
   'budget',
   'forget',
   'restore',
+  'wake',
   // Docs/decisions/0080: a call a role's ask rules held for a person.
   'allow',
   'deny',
@@ -67,6 +68,8 @@ export function checkCommand(command: string, args: string[]): ParsedCommand {
   // Docs/decisions/0080: `/factory allow [task]`, `/factory deny [task] [reason]`. Whether the first word names a
   // held task is the work item's to say, so the words are kept as they are.
   if (c === 'allow' || c === 'deny') return { ok: true, command: c, args: args.filter(Boolean) };
+  // Docs/decisions/0083: `/factory wake [task]` ends a wait now.
+  if (c === 'wake') return { ok: true, command: c, args: args.filter(Boolean).slice(0, 1) };
   return { ok: true, command: c, args: [] };
 }
 

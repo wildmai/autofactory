@@ -77,6 +77,7 @@ import { schedulesJob, syncSchedules } from './schedules';
 import { createJevJudgments, jevClientFor } from './strategies/jev';
 import { roleTestJob } from './strategies/role-test';
 import { createAgentSupervisor } from './strategies/supervisor';
+import { fireDueTimers } from './timers';
 import { isUsageLimited, loadLimits } from './usage-limit';
 import { Watchdog, databaseProbe } from './watchdog';
 import { type PrRefreshData, prRefreshJob, proposeFollowUps, remindWaiting } from './watchers';
@@ -520,6 +521,8 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     every(o.loops?.tickMs ?? 5_000, () => queue.send('tick', {}, { singletonKey: 'tick' }));
     every(o.loops?.schedulesMs ?? 30_000, async () => {
       if ((await schedulesJob(ctx)) > 0) ctx.notify();
+      // Docs/decisions/0083: workers' timers.
+      await fireDueTimers(ctx);
     });
     // Docs/decisions/0060: people who do not answer, and follow-ups to propose.
     every(o.loops?.watchMs ?? 60_000, async () => {

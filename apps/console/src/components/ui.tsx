@@ -34,6 +34,8 @@ const TASK_TONE: Record<string, string> = {
   escalated: 'tone-fail',
   // Docs/decisions/0080: waits for a person's approval.
   held: 'tone-warn',
+  // Docs/decisions/0083: waits on a timer it set.
+  waiting: 'tone-idle',
   failed: 'tone-fail',
   cancelled: 'tone-idle',
   superseded: 'tone-idle',

@@ -443,6 +443,19 @@ describe('task transitions (section 6.2)', () => {
       ['approval.cancel'],
     ],
     ['supersede a held task', t('held'), { type: 'supersede' }, 'superseded', ['approval.cancel']],
+    // docs/decisions/0083
+    ['running + waiting → waiting', t('running'), { type: 'run.waiting' }, 'waiting', ['timer.set']],
+    ['waiting + fired → ready, same cycle', t('waiting', 2), { type: 'timer.fired' }, 'ready', ['schedule']],
+    ['a timer only moves a waiting task', t('held'), { type: 'timer.fired' }, null],
+    ['waiting: no run event moves it', t('waiting'), { type: 'run.succeeded' }, null],
+    [
+      'cancel a waiting task: its timer, no run to kill',
+      t('waiting'),
+      { type: 'cancel' },
+      'cancelled',
+      ['timer.cancel'],
+    ],
+    ['supersede a waiting task', t('waiting'), { type: 'supersede' }, 'superseded', ['timer.cancel']],
   ];
   it.each(rows)('%s', (_name, ctx, event, next, effects) => {
     const r = transitionTask(ctx, event);

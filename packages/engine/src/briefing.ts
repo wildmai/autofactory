@@ -173,6 +173,7 @@ export function howToWork(readOnly: boolean): string {
         'Run the checks as written and fix what fails in your paths.',
         'Report, for each criterion, where it is met (file:line) or the command you ran and what it showed.',
         'Once every criterion is met and the checks pass, stop and report: do not widen the investigation or polish beyond the criteria. Follow-ups go under follow_ups.',
+        'If only time will settle what blocks you (an upstream release that is due, CI on another pull request, a deploy that is propagating), do not wait inside the run: report `blocked` with `wait` (`minutes`, `reason`) and you are woken to check again. Otherwise `wait` is null.',
       ];
   return `## How to work\n\n${steps.map((x, n) => `${n + 1}. ${x}`).join('\n')}`;
 }

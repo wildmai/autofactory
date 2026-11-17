@@ -9,6 +9,7 @@ export { SecretBox, SecretStore } from './secrets';
 export {
   and,
   asc,
+  count,
   desc,
   eq,
   gt,

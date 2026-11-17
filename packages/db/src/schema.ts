@@ -68,6 +68,7 @@ export const taskState = pgEnum('task_state', [
   'superseded',
   // Docs/decisions/0080: a run deferred a call; the task waits for a person to approve or decline it.
   'held',
+  'waiting',
 ]);
 export const harnessKind = pgEnum('harness_kind', ['claude_code', 'codex']);
 export const runKind = pgEnum('run_kind', [
@@ -482,6 +483,43 @@ export const preferences = pgTable(
     retiredAt: tstz('retired_at'),
   },
   (t) => [unique('preferences_project_number').on(t.projectId, t.number)],
+);
+
+/**
+ * Docs/decisions/0083: a worker's wait. A blocked report with `wait` sets one; the schedules loop fires it at
+ * `fire_at` (or `/factory wake` earlier) and the task's next run resumes the session with a note.
+ */
+export const timers = pgTable(
+  'timers',
+  {
+    id: uuid('id').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id),
+    runId: uuid('run_id'),
+    sessionId: text('session_id'),
+    fireAt: tstz('fire_at').notNull(),
+    minutes: integer('minutes').notNull(),
+    reason: text('reason').notNull(),
+    /** pending | fired | cancelled */
+    status: text('status').notNull().default('pending'),
+    /** Who ended the wait early (`/factory wake`); null when the time was up. */
+    firedBy: text('fired_by'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    firedAt: tstz('fired_at'),
+    /** When a run took the wake-up note. */
+    resumedAt: tstz('resumed_at'),
+  },
+  (t) => [
+    index('timers_status_fire_at_idx').on(t.status, t.fireAt),
+    index('timers_task_id_idx').on(t.taskId),
+  ],
 );
 
 /**

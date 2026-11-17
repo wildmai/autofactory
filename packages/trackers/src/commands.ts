@@ -9,6 +9,7 @@ export const COMMANDS = [
   'type',
   'budget',
   'forget',
+  'restore',
   // Docs/decisions/0080: a call a role's ask rules held for a person.
   'allow',
   'deny',
@@ -50,15 +51,15 @@ export function checkCommand(command: string, args: string[]): ParsedCommand {
       };
     return { ok: true, command: c, args: [String(usd)] };
   }
-  // Docs/decisions/0048: `/factory forget P-3` (or `3`) retires a project preference.
-  if (c === 'forget') {
+  // Docs/decisions/0048: `/factory forget P-3` (or `3`) retires a project preference; 0082: `restore` undoes it.
+  if (c === 'forget' || c === 'restore') {
     const n = (args[0] ?? '').match(/^(?:P-?)?(\d+)$/i)?.[1];
     if (!n || Number(n) < 1)
       return {
         ok: false,
         command: c,
         args,
-        reason: '`forget` needs a preference number, like `/factory forget P-3`',
+        reason: `\`${c}\` needs a preference number, like \`/factory ${c} P-3\``,
       };
     return { ok: true, command: c, args: [n] };
   }

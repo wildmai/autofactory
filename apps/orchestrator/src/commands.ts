@@ -5,6 +5,7 @@ import { type ParsedCommand, type Provider, marker } from '@factory/trackers';
 import { decideApproval } from './approvals';
 import { type AppContext, configOf, loadProject } from './context';
 import { enqueueOutbox } from './outbox';
+import { restorePreference } from './preference-review';
 import { forgetPreference, queueLearn } from './preferences';
 import { dailyCapReached, limitOf, limitText, refreshSpent } from './spend';
 
@@ -28,6 +29,7 @@ function toEvent(c: ParsedCommand & { ok: true }, hasWriteAccess: boolean): Work
       return { type: 'command.type', hasWriteAccess, kind: c.args[0] as 'feature' };
     case 'budget':
     case 'forget':
+    case 'restore':
     case 'allow':
     case 'deny':
       return null;
@@ -121,6 +123,13 @@ async function dispatch(
 ): Promise<string | null> {
   if (c.command === 'allow' || c.command === 'deny')
     return decideApproval(ctx, tx, item, { behavior: c.command, words: c.args, actor });
+  if (c.command === 'restore')
+    return restorePreference(tx, {
+      projectId: item.projectId,
+      workItemId: item.id,
+      number: Number(c.args[0]),
+      actor,
+    });
   if (c.command === 'forget')
     return forgetPreference(tx, {
       projectId: item.projectId,

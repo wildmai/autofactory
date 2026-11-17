@@ -945,3 +945,13 @@ limit survives a restart. Check runs take lane slots, and the ledger prunes old 
   `/internal/gh` with a per-run capability; the broker runs read-only `gh` commands with the operator's login in the
   run's folder and refuses writes (`api` only as GET or a GraphQL query).
 - Tests: workspace credentials, harness and orchestrator gh-broker, a live test through real Claude Code.
+
+## What the factory remembers stays tidy (0082)
+
+- A weekly `factory:preferences` job (Mondays 09:30) has the supervisor review a project's active preferences when
+  they changed since the last review: `merge` (several that say the same thing become one new P-n) and `supersede`
+  (a newer one reverses an older one). Code applies only valid proposals (active numbers, each once, older-then-newer,
+  at most 10) and records why each one was retired (`preferences.retired_reason`, migration 0012).
+- One internal issue lists the changes; `/factory restore P-n` or Restore in the console's new Preferences card
+  (Settings) undoes one. The card warns when more are active than briefings carry.
+- Tests: orchestrator preference-review (unit), the scheduled job through the fake harness (e2e).

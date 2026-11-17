@@ -19,7 +19,14 @@ import { enqueueOutbox } from './outbox';
 
 export const SCHEDULED_LABEL = 'factory:scheduled';
 
-export const MAINTENANCE_JOBS = ['harness-health', 'cleanup', 'calibration', 'retro', 'main-health'] as const;
+export const MAINTENANCE_JOBS = [
+  'harness-health',
+  'cleanup',
+  'calibration',
+  'retro',
+  'main-health',
+  'preferences',
+] as const;
 export type MaintenanceJob = (typeof MAINTENANCE_JOBS)[number];
 /** Section 15 internal jobs as built-in per-project schedules; their playbook column is `internal:<job>`. */
 export const BUILTIN_SCHEDULES: ReadonlyArray<{ name: string; cron: string; job: MaintenanceJob }> = [
@@ -27,6 +34,8 @@ export const BUILTIN_SCHEDULES: ReadonlyArray<{ name: string; cron: string; job:
   { name: 'factory:cleanup', cron: '0 3 * * *', job: 'cleanup' },
   { name: 'factory:calibration', cron: '0 4 * * *', job: 'calibration' },
   { name: 'factory:retro', cron: '0 9 * * 1', job: 'retro' },
+  // Docs/decisions/0082: the weekly review of what the factory remembers.
+  { name: 'factory:preferences', cron: '30 9 * * 1', job: 'preferences' },
   // Docs/decisions/0051: runs only with policies.watch_default_branch, and checks only a new head.
   { name: 'factory:main-health', cron: '*/15 * * * *', job: 'main-health' },
 ];

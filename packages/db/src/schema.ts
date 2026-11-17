@@ -476,6 +476,8 @@ export const preferences = pgTable(
     sourceCommentId: text('source_comment_id'),
     active: boolean('active').notNull().default(true),
     retiredBy: text('retired_by'),
+    /** Docs/decisions/0082: why the weekly review retired it (`merged into P-12`, `superseded by P-9`). */
+    retiredReason: text('retired_reason'),
     createdAt: tstz('created_at').notNull().defaultNow(),
     retiredAt: tstz('retired_at'),
   },

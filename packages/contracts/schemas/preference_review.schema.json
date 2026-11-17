@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PreferenceReview",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["changes"],
+  "properties": {
+    "changes": {
+      "type": "array",
+      "description": "Usually empty. merge: two or more preferences that say the same thing become one (title, decision). supersede: numbers [older, newer], the newer reverses the older; title and decision are empty.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action", "numbers", "title", "decision", "reason"],
+        "properties": {
+          "action": { "type": "string", "enum": ["merge", "supersede"] },
+          "numbers": { "type": "array", "items": { "type": "integer" } },
+          "title": { "type": "string" },
+          "decision": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    }
+  }
+}

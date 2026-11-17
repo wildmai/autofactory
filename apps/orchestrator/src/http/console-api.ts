@@ -31,6 +31,7 @@ import { z } from 'zod';
 import { syncClaudeAgents } from '../agent-files';
 import { pendingApprovals } from '../approvals';
 import { type AppContext, configOf } from '../context';
+import { restorePreference } from '../preference-review';
 import { forgetPreference } from '../preferences';
 import { spendToday } from '../spend';
 import { allowTool, dismissTool, pendingToolRequests } from '../tool-requests';
@@ -438,6 +439,20 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
     if (reason) return bad(reply, reason, 404);
     ctx.notify();
     return { forgotten: n };
+  });
+
+  // Docs/decisions/0082: Restore undoes a forget or a review's merge or supersede.
+  app.post('/api/projects/:id/preferences/:number/restore', async (req, reply) => {
+    const { id, number } = req.params as { id: string; number: string };
+    const n = Number(number);
+    if (!Number.isInteger(n) || n < 1) return bad(reply, 'number must be a positive integer');
+    const actor = (req.body as { actor?: string } | undefined)?.actor ?? 'console';
+    const reason = await withTx(ctx.database.pool, (tx) =>
+      restorePreference(tx, { projectId: id, workItemId: null, number: n, actor }),
+    );
+    if (reason) return bad(reply, reason, 404);
+    ctx.notify();
+    return { restored: n };
   });
 
   // Docs/decisions/0054: every message the factory sent or received on a chat channel, newest first, in one ledger.

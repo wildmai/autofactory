@@ -27,6 +27,7 @@ import type { Env } from './env';
 import type { GhBroker } from './gh-broker';
 import type { JobQueue } from './jobs/queue';
 import type { LogBuffer, Logger } from './logger';
+import type { ReviewedPreference } from './preference-review';
 import { saveLimit } from './usage-limit';
 
 export type BindingRow = typeof bindings.$inferSelect;
@@ -113,6 +114,11 @@ export interface Supervisor {
     item: WorkItemRow,
     input: LearnInput,
   ): Promise<{ preferences: Array<{ title: string; decision: string }>; runId: string | null }>;
+  /** Docs/decisions/0082: proposed merges and supersessions of the project's active preferences. */
+  reviewPreferences?(
+    project: ProjectRow,
+    active: ReviewedPreference[],
+  ): Promise<{ changes: unknown[]; runId: string | null }>;
 }
 
 /** A person's reply, what the factory had asked or reported before it, and the preferences already recorded. */

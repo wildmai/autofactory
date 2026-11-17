@@ -3,7 +3,14 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandChecks } from '@factory/checks';
-import { type Decision, type Plan, type Preferences, type Triage, getSchema } from '@factory/contracts';
+import {
+  type Decision,
+  type Plan,
+  type PreferenceReview,
+  type Preferences,
+  type Triage,
+  getSchema,
+} from '@factory/contracts';
 import { and, asc, decisions, eq, plans, roleVersions, roles, tasks } from '@factory/db';
 import {
   type BriefingSection,
@@ -22,6 +29,7 @@ import { peopleComments } from '../conversation';
 import { candidatesSection, duplicateCandidates } from '../duplicates';
 import { latestRun } from '../effects';
 import { type Investigation, investigate, investigationsSection } from '../investigate';
+import { type ReviewedPreference, reviewPrompt } from '../preference-review';
 import { preferencesBriefing } from '../preferences';
 import { projectMap } from '../project-map';
 import { CONVERGE_RULE, decisionsSection, oldPlanSection, taskReportsSection } from '../replan-briefing';
@@ -489,7 +497,23 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     return { preferences: out?.preferences ?? [], runId: r.runId };
   }
 
-  return { followsPlaybooks: true, plan, decide, triage, learn };
+  async function reviewPreferences(project: ProjectRow, active: ReviewedPreference[]) {
+    const r = await runRole(ctx, {
+      project,
+      item: null,
+      roleId: 'supervisor',
+      kind: 'supervisor',
+      schema: getSchema('preference_review'),
+      prompt: reviewPrompt(project, active),
+      label: 'preferences',
+      scope: 'judge',
+      profile: RUN_PROFILES.learn,
+    });
+    if (!r.ok) throw new Error(`the preferences review run failed: ${r.error ?? 'no output'}`);
+    return { changes: (r.output as PreferenceReview | null)?.changes ?? [], runId: null };
+  }
+
+  return { followsPlaybooks: true, plan, decide, triage, learn, reviewPreferences };
 }
 
 /**

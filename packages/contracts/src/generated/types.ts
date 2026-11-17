@@ -135,3 +135,16 @@ reply: (string | null)
 action: ("none" | "replan" | "pause" | "resume" | "stop" | "approve" | "retry" | "type" | "request")
 note: (string | null)
 }
+
+export interface PreferenceReview {
+/**
+ * Usually empty. merge: two or more preferences that say the same thing become one (title, decision). supersede: numbers [older, newer], the newer reverses the older; title and decision are empty.
+ */
+changes: {
+action: ("merge" | "supersede")
+numbers: number[]
+title: string
+decision: string
+reason: string
+}[]
+}

@@ -6,5 +6,6 @@ export const SCHEMA_NAMES = [
   'triage',
   'preferences',
   'interaction',
+  'preference_review',
 ] as const;
 export type SchemaName = (typeof SCHEMA_NAMES)[number];

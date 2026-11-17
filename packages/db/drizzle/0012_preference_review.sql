@@ -1,0 +1,1 @@
+ALTER TABLE "preferences" ADD COLUMN "retired_reason" text;

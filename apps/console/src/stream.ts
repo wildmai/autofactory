@@ -44,6 +44,12 @@ export const STREAM_TYPES = [
   // Docs/decisions/0080
   'tool_approval.requested',
   'tool_approval.decided',
+  // Docs/decisions/0048, 0082
+  'preference.recorded',
+  'preference.retired',
+  'preference.restored',
+  'preference.merged',
+  'preference.superseded',
 ] as const;
 
 function apply(e: FactoryEvent): void {
@@ -59,6 +65,7 @@ function apply(e: FactoryEvent): void {
   if (e.type === 'binding.verified') inv(['projects']);
   if (e.type === 'run.finished') inv(['tool-requests', e.projectId]);
   if (e.type.startsWith('tool_approval.') || e.type === 'task.state') inv(['tool-approvals', e.projectId]);
+  if (e.type.startsWith('preference.')) inv(['preferences', e.projectId]);
   inv(['work-items', e.projectId]);
   inv(['metrics', e.projectId]);
   inv(['events']);

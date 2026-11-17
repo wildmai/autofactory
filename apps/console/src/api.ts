@@ -414,6 +414,27 @@ export type ConversationEntry =
       note: string | null;
     };
 
+/** Docs/decisions/0048, 0082: a project preference, active or retired. */
+export type Preference = {
+  id: string;
+  number: number;
+  title: string;
+  decision: string;
+  author: string;
+  active: boolean;
+  retiredBy: string | null;
+  retiredReason: string | null;
+  createdAt: string;
+  retiredAt: string | null;
+};
+
+export const usePreferences = (projectId: string | undefined) =>
+  useQuery({
+    queryKey: ['preferences', projectId],
+    queryFn: () => api<Preference[]>('GET', `/api/projects/${projectId}/preferences`),
+    enabled: !!projectId,
+  });
+
 // Under the work item's key, so every live event about the item refreshes it.
 export const useConversation = (workItemId: string) =>
   useQuery({

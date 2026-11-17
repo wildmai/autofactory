@@ -13,6 +13,7 @@ import {
   useSystem,
 } from '../api';
 import { useProject } from '../components/Layout';
+import { Preferences } from '../components/Preferences';
 import { act } from '../components/Toast';
 import { CostField, label } from '../components/ui';
 
@@ -1104,7 +1105,7 @@ export function Settings() {
                 checked={c.policies?.learn_preferences ?? true}
                 onChange={(v) => set('policies.learn_preferences', v)}
                 title="Remember what people decide for later work"
-                desc="A reply or replan note from someone with write access may become a project preference (P-n) that every later plan and briefing follows. /factory forget P-n retires one."
+                desc="A reply or replan note from someone with write access may become a project preference (P-n) that every later plan and briefing follows. /factory forget P-n retires one; a weekly review merges duplicates (Preferences, below)."
               />
               <Toggle
                 id="p-watch"
@@ -1255,6 +1256,9 @@ export function Settings() {
             </div>
           </section>
         </div>
+      </div>
+      <div style={{ marginTop: 16 }}>
+        <Preferences projectId={project.id} />
       </div>
     </>
   );

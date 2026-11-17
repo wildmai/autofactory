@@ -32,6 +32,7 @@ import { pruneCheckCache } from './check-cache';
 import { type AppContext, type ProjectRow, configOf, loadProject } from './context';
 import { agentEnv } from './jobs/work';
 import { mainHealth } from './main-health';
+import { reviewPreferences } from './preference-review';
 import { projectPath } from './project-dir';
 import { pruneEvents } from './prune';
 import { type MaintenanceJob, openInternalIssue } from './schedules';
@@ -54,7 +55,10 @@ export async function maintenanceJob(
     else if (data.job === 'cleanup') await cleanup(ctx, project, now);
     else if (data.job === 'calibration') await calibration(ctx, project, now);
     else if (data.job === 'main-health') await mainHealth(ctx, project);
-    else await retro(ctx, project, now);
+    else if (data.job === 'preferences') {
+      const r = await reviewPreferences(ctx, project, now);
+      ctx.logger.info({ project: project.slug, review: r }, 'preferences review finished');
+    } else await retro(ctx, project, now);
   } catch (err) {
     ctx.logger.error({ err, job: data.job, project: project.slug }, 'maintenance job failed');
     await openInternalIssue(

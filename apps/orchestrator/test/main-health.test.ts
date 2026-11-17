@@ -126,4 +126,27 @@ describe('watching the default branch (docs/decisions/0051)', () => {
     expect(await mainHealth(ctx, project)).toBe('open_already');
     expect(await database.db.select().from(outbox)).toHaveLength(1);
   });
+
+  it('goes quiet once people rejected its last three issues (0084)', async () => {
+    const { ctx, project, remote } = await setup(passing);
+    expect(await mainHealth(ctx, project)).toBe('healthy');
+    for (const n of [1, 2, 3])
+      await database.db.insert(workItems).values({
+        id: newId(),
+        projectId: project.id,
+        provider: 'github',
+        externalId: String(n),
+        externalKey: `GH #${n}`,
+        url: 'u',
+        title: 'main fails test',
+        body: `<!-- factory:v1 kind=scheduled schedule=${MAIN_HEALTH_SCHEDULE} playbook=bug -->`,
+        author: 'factory',
+        kind: 'scheduled',
+        state: 'rejected',
+        budgetUsd: '15',
+      });
+    push(remote, failing);
+    expect(await mainHealth(ctx, project)).toBe('quiet');
+    expect(await database.db.select().from(outbox)).toEqual([]);
+  });
 });

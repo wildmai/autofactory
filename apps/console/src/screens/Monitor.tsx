@@ -17,6 +17,7 @@ import {
   useWorkItems,
 } from '../api';
 import { AskFactory } from '../components/AskFactory';
+import { HowLoud } from '../components/HowLoud';
 import { useProject } from '../components/Layout';
 import { NewIssue } from '../components/NewIssue';
 import { act } from '../components/Toast';
@@ -306,6 +307,8 @@ export function Monitor() {
           </section>
 
           <AskFactory />
+
+          <HowLoud projectId={project?.id} />
 
           <section aria-labelledby="cap-h" className="card">
             <h2 id="cap-h">Capacity</h2>

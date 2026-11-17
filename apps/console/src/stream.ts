@@ -50,6 +50,9 @@ export const STREAM_TYPES = [
   'preference.restored',
   'preference.merged',
   'preference.superseded',
+  // Docs/decisions/0084
+  'proactive.quieted',
+  'proactive.resumed',
 ] as const;
 
 function apply(e: FactoryEvent): void {
@@ -66,6 +69,8 @@ function apply(e: FactoryEvent): void {
   if (e.type === 'run.finished') inv(['tool-requests', e.projectId]);
   if (e.type.startsWith('tool_approval.') || e.type === 'task.state') inv(['tool-approvals', e.projectId]);
   if (e.type.startsWith('preference.')) inv(['preferences', e.projectId]);
+  if (e.type.startsWith('proactive.') || e.type.startsWith('message.') || e.type === 'reminder.sent')
+    inv(['noise', e.projectId]);
   inv(['work-items', e.projectId]);
   inv(['metrics', e.projectId]);
   inv(['events']);

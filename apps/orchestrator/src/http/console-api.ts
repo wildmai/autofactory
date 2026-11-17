@@ -32,6 +32,7 @@ import { z } from 'zod';
 import { syncClaudeAgents } from '../agent-files';
 import { pendingApprovals } from '../approvals';
 import { type AppContext, configOf } from '../context';
+import { PROACTIVE, type ProactiveFeature, noiseReport, resumeProactive } from '../noise';
 import { restorePreference } from '../preference-review';
 import { forgetPreference } from '../preferences';
 import { spendToday } from '../spend';
@@ -468,6 +469,25 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
     if (reason) return bad(reply, reason, 404);
     ctx.notify();
     return { forgotten: n };
+  });
+
+  // Docs/decisions/0084: how loud the factory was, and whether its proactive features are still wanted.
+  app.get('/api/projects/:id/noise', async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const days = Math.min(90, Math.max(1, Number((req.query as { days?: string }).days) || 7));
+    const [project] = await ctx.db.select().from(projects).where(eq(projects.id, id));
+    if (!project) return bad(reply, 'no project', 404);
+    return noiseReport(ctx.db, { id, config: configOf(project) }, days);
+  });
+
+  app.post('/api/projects/:id/proactive/:feature/resume', async (req, reply) => {
+    const { id, feature } = req.params as { id: string; feature: string };
+    if (!(PROACTIVE as readonly string[]).includes(feature))
+      return bad(reply, `feature must be one of ${PROACTIVE.join(', ')}`);
+    const actor = (req.body as { actor?: string } | undefined)?.actor ?? 'console';
+    await resumeProactive(ctx.db, id, feature as ProactiveFeature, actor);
+    ctx.notify();
+    return { resumed: feature };
   });
 
   // Docs/decisions/0082: Restore undoes a forget or a review's merge or supersede.

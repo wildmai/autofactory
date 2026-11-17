@@ -414,6 +414,30 @@ export type ConversationEntry =
       note: string | null;
     };
 
+/** Docs/decisions/0084: how loud the factory was over the last days. */
+export type NoiseReport = {
+  days: number;
+  items: number;
+  messages: { total: number; perItem: number | null; comments: number; issues: number; chat: number };
+  asks: { total: number; answered: number; pct: number | null };
+  reminders: { sent: number; answered: number };
+  proactive: Array<{
+    feature: 'follow_ups' | 'main_health';
+    on: boolean;
+    quiet: boolean;
+    wanted: number;
+    unwanted: number;
+    open: number;
+  }>;
+};
+
+export const useNoise = (projectId: string | undefined) =>
+  useQuery({
+    queryKey: ['noise', projectId],
+    queryFn: () => api<NoiseReport>('GET', `/api/projects/${projectId}/noise`),
+    enabled: !!projectId,
+  });
+
 /** Docs/decisions/0048, 0082: a project preference, active or retired. */
 export type Preference = {
   id: string;

@@ -7,6 +7,7 @@ import { events, and, appendEvent, desc, eq, like, workItems } from '@factory/db
 import { type WorkState, isOpenWorkState } from '@factory/engine';
 import type { Provider } from '@factory/trackers';
 import { type AppContext, type ProjectRow, configOf, issueProvider } from './context';
+import { mayPropose } from './noise';
 import { enqueueOutbox } from './outbox';
 import { projectPath } from './project-dir';
 import { SCHEDULED_LABEL, scheduledMarker } from './schedules';
@@ -15,7 +16,15 @@ import { SCHEDULED_LABEL, scheduledMarker } from './schedules';
 export const MAIN_HEALTH_SCHEDULE = 'factory:main-health';
 const TAIL_CHARS = 3000;
 
-export type MainHealthResult = 'off' | 'unchanged' | 'no_checks' | 'healthy' | 'opened' | 'open_already';
+export type MainHealthResult =
+  | 'off'
+  | 'unchanged'
+  | 'no_checks'
+  | 'healthy'
+  | 'opened'
+  | 'open_already'
+  /** Docs/decisions/0084: the last three such issues were not wanted. */
+  | 'quiet';
 
 export async function mainHealth(ctx: AppContext, project: ProjectRow): Promise<MainHealthResult> {
   const config = configOf(project);
@@ -71,6 +80,7 @@ export async function mainHealth(ctx: AppContext, project: ProjectRow): Promise<
     );
   const open = mine.filter((w) => isOpenWorkState(w.state as WorkState));
   if (open.length) return 'open_already';
+  if (!(await mayPropose(ctx.db, project.id, 'main_health'))) return 'quiet';
 
   const provider: Provider = issueProvider(config) ?? 'github';
   await enqueueOutbox(ctx.db, {

@@ -24,6 +24,7 @@ import { integrationBranch, slugKey } from '@factory/workspace';
 import { prNumberOf } from './autonomy';
 import { FACTORY, applyCommand } from './commands';
 import { type AppContext, loadProject } from './context';
+import { mayPropose, proposalMarkerOf } from './noise';
 import { enqueueOutbox } from './outbox';
 import { projectPath } from './project-dir';
 import { spentSince } from './spend';
@@ -418,8 +419,10 @@ export async function proposeFollowUps(ctx: AppContext, now = new Date()): Promi
       const text = `${f.title} (${f.file}${f.line === null ? '' : `:${f.line}`})`;
       items.set(text.toLowerCase(), text);
     }
+    // Docs/decisions/0084: a feature people keep not wanting goes quiet.
+    const quiet = items.size > 0 && !(await mayPropose(ctx.db, item.projectId, 'follow_ups'));
     await withTx(ctx.database.pool, async (tx) => {
-      if (items.size)
+      if (items.size && !quiet)
         await enqueueOutbox(tx.db, {
           projectId: item.projectId,
           provider: item.provider as Provider,
@@ -427,6 +430,7 @@ export async function proposeFollowUps(ctx: AppContext, now = new Date()): Promi
             op: 'issue.create',
             title: `Follow-ups from ${item.externalKey}: ${item.title}`.slice(0, 240),
             body: [
+              `<!-- factory:v1 ${proposalMarkerOf(item.id)} -->`,
               `While working on ${item.provider === 'github' ? `#${item.externalId}` : item.url}, the factory noted these follow-ups:`,
               '',
               ...[...items.values()].map((t) => `- [ ] ${t}`),
@@ -441,10 +445,10 @@ export async function proposeFollowUps(ctx: AppContext, now = new Date()): Promi
         projectId: item.projectId,
         workItemId: item.id,
         type: 'follow_ups.checked',
-        data: { proposed: items.size },
+        data: quiet ? { proposed: 0, noted: items.size, quiet: true } : { proposed: items.size },
       });
     });
-    if (items.size) opened += 1;
+    if (items.size && !quiet) opened += 1;
   }
   return opened;
 }

@@ -115,4 +115,27 @@ describe('console API', () => {
       ((await app.request('GET', `/api/events?project=${projectId}`)).json as unknown[]).length,
     ).toBeGreaterThan(0);
   });
+
+  // Docs/decisions/0084
+  it('reports how loud the factory was, and resumes a proactive feature', async () => {
+    const r = await app.request('GET', `/api/projects/${projectId}/noise?days=3`);
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({
+      days: 3,
+      messages: { total: 0, perItem: null },
+      asks: { total: 0, pct: null },
+      proactive: [
+        { feature: 'follow_ups', on: false, quiet: false },
+        { feature: 'main_health', on: false, quiet: false },
+      ],
+    });
+    expect(
+      (await app.request('GET', '/api/projects/00000000-0000-0000-0000-000000000000/noise')).status,
+    ).toBe(404);
+    const resumed = await app.request('POST', `/api/projects/${projectId}/proactive/follow_ups/resume`, {});
+    expect(resumed.json).toEqual({ resumed: 'follow_ups' });
+    expect(
+      (await app.request('POST', `/api/projects/${projectId}/proactive/everything/resume`, {})).status,
+    ).toBe(400);
+  });
 });

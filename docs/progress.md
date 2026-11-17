@@ -965,3 +965,13 @@ limit survives a restart. Check runs take lane slots, and the ledger prunes old 
   resumes the session after a note that the wait is over. 5 minutes to a day per wait, at most 3 per task; stopping
   or replanning cancels the timer.
 - Tests: engine transitions, `waitOf`, fake e2e (fire, wake, cancel, cap).
+
+## How loud the factory is (0084)
+
+- `GET /api/projects/:id/noise?days=` and a "How loud" card on the Monitor: messages to people (and per item), asks
+  answered by a person within a day, reminders answered, and what became of each proactive feature's issues. Read from
+  the outbox, channel messages, events and work items; no new tables.
+- Follow-up proposals and default-branch bug issues go quiet after their newest three settled issues were all
+  unwanted (`proactive.quieted`); Resume on the card starts the record over. Proposals carry a
+  `kind=proposal from=<item>` marker so the work item made from one is found.
+- Tests: noise (unit), watchers and main-health quiet paths, console API.

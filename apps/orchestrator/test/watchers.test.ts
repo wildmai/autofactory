@@ -228,5 +228,34 @@ describe('follow-up proposals (0060)', () => {
     expect(op.body).toContain('- [ ] Magic number for the timeout (src/contact.ts:4)');
     expect(op.body).not.toContain('Never proposed');
     expect(op.body).toContain('adds the `factory` label');
+    // Docs/decisions/0084: the proposal says which item it came from, so a work item made from it is found.
+    expect(op.body.startsWith(`<!-- factory:v1 kind=proposal from=${id} -->`)).toBe(true);
+  });
+
+  it('opens nothing while the last three proposals went unwanted (0084)', async () => {
+    await database.db
+      .update(projects)
+      .set({ config: config({ propose_follow_ups: true }) })
+      .where(eq(projects.id, projectId));
+    for (const days of [30, 25, 20])
+      await database.db.insert(outbox).values({
+        id: newId(),
+        projectId,
+        provider: 'github',
+        op: 'issue.create',
+        payload: { op: { op: 'issue.create', title: `Follow-ups ${days}`, body: 'b' } },
+        idempotencyKey: `${newId()}:proposal`,
+        status: 'sent',
+        createdAt: new Date(Date.now() - days * 24 * HOUR),
+      });
+    const id = await finished();
+    expect(await proposeFollowUps(ctx)).toBe(0);
+    expect((await database.db.select().from(outbox)).filter((o) => o.status === 'pending')).toEqual([]);
+    const types = (await database.db.select().from(events)).map((e) => [e.type, e.data]);
+    expect(types).toContainEqual(['follow_ups.checked', { proposed: 0, noted: 3, quiet: true }]);
+    expect(types.filter(([t]) => t === 'proactive.quieted')).toHaveLength(1);
+    // It is checked once: the next pass does not propose this item's follow-ups late.
+    expect(await proposeFollowUps(ctx)).toBe(0);
+    expect(id).toBeTruthy();
   });
 });

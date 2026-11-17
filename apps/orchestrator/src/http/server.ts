@@ -131,6 +131,22 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   registerSystemApi(app, ctx, deps.version);
   serveConsole(app, ctx.env.FACTORY_CONSOLE_DIR);
 
+  // Docs/decisions/0081: the gh broker. Only from this computer, and only with a live run's capability; the session
+  // check above does not apply (the agent has no console session).
+  app.post('/internal/gh', async (req, reply) => {
+    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.ip);
+    const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+    const r =
+      local && token && ctx.ghBroker
+        ? await ctx.ghBroker.call(token, (req.body as { argv?: unknown })?.argv)
+        : null;
+    if (!r)
+      return reply
+        .code(403)
+        .send({ stdout: '', stderr: 'gh: this run may not use the factory gh broker\n', code: 1 });
+    return r;
+  });
+
   app.get('/health', async (_req, reply) => {
     try {
       await ctx.db.execute(sql`select 1`);

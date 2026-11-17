@@ -1,5 +1,6 @@
 export * from './agents';
 export * from './approvals';
+export * from './gh-broker';
 export {
   ClaudeCodeAdapter,
   type ClaudeFeatures,

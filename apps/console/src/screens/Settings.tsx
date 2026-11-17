@@ -839,9 +839,9 @@ export function Settings() {
               />
             </label>
             <span className="small muted">
-              Agents already get the process basics, model-provider settings and your gh login (GH_TOKEN,
-              GH_HOST, GH_CONFIG_DIR). Names listed here are added for every agent run; FACTORY_*, JEV_* and
-              DATABASE_URL never are.
+              Agents already get the process basics and model-provider settings. They never get a GitHub
+              login: their gh reads go through the factory, which uses yours. Names listed here are added for
+              every agent run; FACTORY_*, JEV_*, DATABASE_URL and GH_TOKEN never are.
             </span>
           </section>
 

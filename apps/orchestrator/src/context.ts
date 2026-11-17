@@ -24,6 +24,7 @@ import type { WorkspaceManager } from '@factory/workspace';
 import type { Channel } from './channels/channel';
 import type { Lark } from './channels/lark';
 import type { Env } from './env';
+import type { GhBroker } from './gh-broker';
 import type { JobQueue } from './jobs/queue';
 import type { LogBuffer, Logger } from './logger';
 import { saveLimit } from './usage-limit';
@@ -207,6 +208,8 @@ export type AppContext = {
   judgments: Judgments;
   supervisor: Supervisor;
   runs: RunRegistry;
+  /** Docs/decisions/0081: agents' `gh` reads, with the operator's login; absent in contexts built by hand. */
+  ghBroker?: GhBroker;
   /** Whether FACTORY_CONTAINER_RUNTIME answered at start; roles with `workspace: container` need it (0020). */
   containerRuntime: boolean;
   /** Docs/decisions/0072: where published roles are written as Claude Code agent files; null: nowhere. */

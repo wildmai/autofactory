@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import { validateAgainst } from '@factory/contracts';
 import type { DeferredCall } from './approvals';
 import { type ContainerOptions, containerCommand } from './container';
+import { type GhBrokerLink, withoutGhLogin, writeGhShim } from './gh-broker';
 import { passthroughEnv } from './local-config';
 import {
   type OperatorConfig,
@@ -77,6 +78,8 @@ export type CliAdapterOptions = {
   operator?: OperatorConfig;
   /** Claude Code: run a role as its agent where the CLI can (docs/decisions/0072); false appends its prompt. */
   agentDefinitions?: boolean;
+  /** Docs/decisions/0081: the orchestrator's `gh` broker; without one, agents' `gh` has no login at all. */
+  ghBroker?: GhBrokerLink;
 };
 
 export const REPAIR_PROMPT_HEADER =
@@ -143,7 +146,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       (async (name) => {
         throw new Error(`no secret resolver configured for secret:${name}`);
       });
-    const env = this.childEnv(req, paths);
+    let env = this.childEnv(req, paths);
     const argvLog: string[] = [];
     const denials: ToolRefusal[] = [];
     const usage = emptyUsage(this.costSource);
@@ -183,6 +186,10 @@ export abstract class CliAdapter implements HarnessAdapter {
         throw new Error('role needs workspace: container, but no runner image is configured (sandbox.image)');
       mkdirSync(paths.runDir, { recursive: true });
       mkdirSync(paths.scratchDir, { recursive: true });
+      // Docs/decisions/0081: no GitHub login in the agent's environment; reads go through the broker. A container
+      // cannot reach it, so there `gh` has no login.
+      const grant = req.container ? null : (this.opts.ghBroker?.open(req.runId, req.cwd) ?? null);
+      env = withoutGhLogin(env, paths.runDir, grant ? writeGhShim(paths.runDir, grant) : null);
       await this.detectVersion();
       await this.materialize(req, paths, resolve);
       mkdirSync(dirname(paths.transcriptPath), { recursive: true });
@@ -325,6 +332,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       }
       return fail('failed', err instanceof Error ? err.message : String(err));
     } finally {
+      this.opts.ghBroker?.close(req.runId);
       if (req.container) writeBackLogins(paths, this.opts.operator);
       cleanupRunSecrets(paths);
       cleanupRunScratch(paths);

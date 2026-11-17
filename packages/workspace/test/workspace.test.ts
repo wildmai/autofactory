@@ -6,10 +6,12 @@ import { describe, expect, it } from 'vitest';
 import {
   IntegrationDiverged,
   WorkspaceManager,
+  credentialsIn,
   diffExcerpt,
   integrationBranch,
   slugKey,
   taskBranch,
+  withoutCredentials,
   workspaceRoot,
 } from '../src/index';
 import { bareRemote } from '../src/testing';
@@ -308,5 +310,62 @@ describe('diffExcerpt (docs/decisions/0078)', () => {
     expect(text).toMatch(/more characters of b\.txt/);
     expect(text).toContain('[not shown: pnpm-lock.yaml]');
     expect(await diffExcerpt(dir, 'work')).toBe('');
+  });
+});
+
+// Docs/decisions/0081: the remote's login never sits in the clone's config, which every worktree and container reads.
+describe('the remote login', () => {
+  const secret = 'ghs_s3cretTOKEN';
+
+  it('strips a login from a clone URL, and finds it', () => {
+    const url = `https://x-access-token:${secret}@github.com/acme/site.git`;
+    expect(withoutCredentials(url)).toBe('https://github.com/acme/site.git');
+    expect(credentialsIn(url)).toEqual({ username: 'x-access-token', password: secret });
+    expect(withoutCredentials('/tmp/origin.git')).toBe('/tmp/origin.git');
+    expect(credentialsIn('https://github.com/acme/site.git')).toBeUndefined();
+  });
+
+  it('keeps the login out of the clone, and takes it out of a clone made before', async () => {
+    const remote = bareRemote();
+    const home = mkdtempSync(join(tmpdir(), 'fh-'));
+    const opts = { factoryHome: home, projectSlug: 'demo', remoteUrl: remote, defaultBranch: 'main' };
+    const ws = new WorkspaceManager({
+      ...opts,
+      credentials: { username: 'x-access-token', password: secret },
+    });
+    const wt = await ws.ensureTaskWorktree('GH #1', 'be');
+    const config = join(ws.repoDir, '.git', 'config');
+    expect(readFileSync(config, 'utf8')).not.toContain(secret);
+    // An agent in the worktree sees no login in the remote's URL.
+    expect(execFileSync('git', ['remote', '-v'], { cwd: wt.path }).toString()).not.toContain(secret);
+
+    // A clone from before 0081 kept the token in its URL; the next fetch rewrites it.
+    execFileSync(
+      'git',
+      ['remote', 'set-url', 'origin', `https://x-access-token:${secret}@example.invalid/x.git`],
+      {
+        cwd: ws.repoDir,
+      },
+    );
+    expect(readFileSync(config, 'utf8')).toContain(secret);
+    await new WorkspaceManager(opts).ensureRepo();
+    expect(readFileSync(config, 'utf8')).not.toContain(secret);
+  });
+
+  it("answers git's credential request from the factory's own git process only", () => {
+    const helper =
+      '!f() { test "$1" = get || exit 0; echo "username=$FACTORY_GIT_USERNAME"; echo "password=$FACTORY_GIT_PASSWORD"; }; f';
+    const fill = (env: Record<string, string>) =>
+      execFileSync(
+        'git',
+        ['-c', 'credential.helper=', '-c', `credential.helper=${helper}`, 'credential', 'fill'],
+        {
+          input: 'protocol=https\nhost=github.com\n\n',
+          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
+        },
+      ).toString();
+    expect(fill({ FACTORY_GIT_USERNAME: 'x-access-token', FACTORY_GIT_PASSWORD: secret })).toContain(
+      `password=${secret}`,
+    );
   });
 });

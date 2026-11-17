@@ -70,8 +70,7 @@ describe('passthroughEnv', () => {
         'ANTHROPIC_BASE_URL',
         'CLAUDE_CODE_USE_BEDROCK',
         'GATEWAY_KEY',
-        // 0035: the operator's own gh login; the factory's tracker token is FACTORY_GITHUB_TOKEN.
-        'GH_TOKEN',
+        // 0081: no GitHub login (0035 passed GH_TOKEN); gh reads go through the factory's broker.
         'HOME',
         'HTTPS_PROXY',
         'OPENAI_BASE_URL',

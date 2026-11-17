@@ -1,6 +1,7 @@
 // Contract test against the installed `claude` CLI (section 8.1, "verify in M0").
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { getSchema } from '@factory/contracts';
 import { describe, expect, it } from 'vitest';
@@ -106,6 +107,56 @@ describe.skipIf(!live || !installed)(
       expect(second.status, second.error ?? '').toBe('succeeded');
       expect(second.sessionId).toBe(first.sessionId);
       expect(existsSync(join(cwd, 'approved.txt'))).toBe(true);
+    });
+
+    // Docs/decisions/0081: the agent's Bash finds the factory's gh shim first, and the shim reaches the broker.
+    it("sends the agent's gh to the broker, with no GitHub login in its environment", async () => {
+      const seen: string[][] = [];
+      const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', (d) => {
+          body += d;
+        });
+        req.on('end', () => {
+          seen.push((JSON.parse(body) as { argv: string[] }).argv);
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify({ stdout: 'BROKERED-TITLE-42\n', stderr: '', code: 0 }));
+        });
+      });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      const port = (server.address() as { port: number }).port;
+      try {
+        const brokered = new ClaudeCodeAdapter({
+          bin: 'claude',
+          factoryHome: tmp(),
+          baseEnv: process.env.ANTHROPIC_API_KEY ? { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY } : {},
+          ghBroker: {
+            open: () => ({ url: `http://127.0.0.1:${port}/internal/gh`, token: 'cap' }),
+            close: () => {},
+          },
+        });
+        const r = await brokered.run(
+          request(gitRepo(), {
+            role: role({
+              model,
+              prompt: 'Do exactly what the task says.',
+              tools: { allow: ['Read', 'Bash'], deny: [] },
+              budget: { max_minutes: 3, max_cost_usd: 1 },
+            }),
+            prompt:
+              'Run exactly this shell command with the Bash tool: gh pr view 42 --json title\nThen also run: echo "token=${GH_TOKEN:-none}"\nReport status done, and put both outputs verbatim in summary.',
+            timeoutMs: 180_000,
+          }),
+          () => {},
+          new AbortController().signal,
+        );
+        expect(r.status, r.error ?? '').toBe('succeeded');
+        expect(seen).toContainEqual(['pr', 'view', '42', '--json', 'title']);
+        expect(JSON.stringify(r.output)).toContain('BROKERED-TITLE-42');
+        expect(JSON.stringify(r.output)).toContain('token=none');
+      } finally {
+        server.close();
+      }
     });
   },
 );

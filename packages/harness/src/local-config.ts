@@ -6,6 +6,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFile
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
+import { GH_LOGIN_VARS } from './gh-broker';
 
 type Env = Record<string, string | undefined>;
 
@@ -128,11 +129,8 @@ const PASS_NAMES = new Set([
   'CLOUD_ML_REGION',
   'GOOGLE_CLOUD_PROJECT',
   'GOOGLE_APPLICATION_CREDENTIALS',
-  // The operator's own GitHub CLI login (docs/decisions/0035); the factory's tracker token is FACTORY_GITHUB_TOKEN.
-  'GH_TOKEN',
-  'GH_ENTERPRISE_TOKEN',
+  // Docs/decisions/0081: no GitHub login reaches an agent (GH_TOKEN, GH_CONFIG_DIR); `gh` goes through the broker.
   'GH_HOST',
-  'GH_CONFIG_DIR',
 ]);
 // Windows basics (docs/decisions/0032): without them a CLI finds no home, config or temp folder, and without
 // SystemRoot the network stack cannot start.
@@ -185,7 +183,12 @@ export function namedEnv(
   platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
   const fold = folder(platform);
-  const wanted = new Set(names.filter((n) => !isFactorySecretName(n)).map(fold));
+  // Docs/decisions/0081: a GitHub login is dropped too (the run's environment drops it again); gh reads go through
+  // the broker. A project that still lists GH_TOKEN loads as before; the name is ignored.
+  const ghLogin = new Set(GH_LOGIN_VARS.map((n) => n.toUpperCase()));
+  const wanted = new Set(
+    names.filter((n) => !isFactorySecretName(n) && !ghLogin.has(n.toUpperCase())).map(fold),
+  );
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(source))
     if (v !== undefined && wanted.has(fold(k)) && !isFactorySecretName(k)) out[k] = v;

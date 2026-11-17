@@ -935,3 +935,13 @@ limit survives a restart. Check runs take lane slots, and the ledger prunes old 
 - Migration 0011 (`tool_approvals`, `task_state.held`, `run_status.deferred`, with its down file). The fake Claude
   runs the hooks from `--settings`. Tests: harness approvals, engine machines, e2e fake approvals.test.ts, and a
   live test (real Claude Code 2.1.326: `Bash(touch:*)` deferred, then run after an allow in the same session).
+
+## No GitHub login in an agent's reach (0081)
+
+- The binding's token no longer sits in the clone's remote URL (where every worktree and container could read it):
+  the factory's own git commands get it from a credential helper and process variables; old clones are cleaned on
+  the next fetch.
+- Agents get no `GH_TOKEN`/`GH_CONFIG_DIR`. A local run's `gh` is a shim that posts to the orchestrator's loopback
+  `/internal/gh` with a per-run capability; the broker runs read-only `gh` commands with the operator's login in the
+  run's folder and refuses writes (`api` only as GET or a GraphQL query).
+- Tests: workspace credentials, harness and orchestrator gh-broker, a live test through real Claude Code.

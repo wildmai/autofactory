@@ -36,11 +36,49 @@ export const taskBranch = (externalKey: string, taskKey: string): string =>
 export type WorkspaceOptions = {
   factoryHome: string;
   projectSlug: string;
-  /** Clone URL; a token-bearing https URL for GitHub, or a local path in tests. */
+  /** Clone URL without credentials: an https URL, or a local path in tests. */
   remoteUrl: string;
   defaultBranch: string;
   author?: { name: string; email: string };
+  /**
+   * Docs/decisions/0081: the login for the remote. Only the factory's own git commands get it, through a credential
+   * helper that reads it from their environment, so it is never written to the clone's config, which every task
+   * worktree (and a container run) can read.
+   */
+  credentials?: { username: string; password: string };
 };
+
+/**
+ * Docs/decisions/0081: git asks this helper for the login; it answers from variables set on that one git process.
+ * The empty `credential.helper` first clears helpers from the operator's git config, so no other login is used.
+ */
+const CREDENTIAL_HELPER =
+  '!f() { test "$1" = get || exit 0; echo "username=$FACTORY_GIT_USERNAME"; echo "password=$FACTORY_GIT_PASSWORD"; }; f';
+
+/** The user and password a clone URL carries (`https://user:pass@host/…`), or undefined. */
+export function credentialsIn(url: string): { username: string; password: string } | undefined {
+  try {
+    const u = new URL(url);
+    return u.password
+      ? { username: decodeURIComponent(u.username), password: decodeURIComponent(u.password) }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A clone URL with any user and password removed, so it can be stored in a clone's config. */
+export function withoutCredentials(url: string): string {
+  try {
+    const u = new URL(url);
+    if (!u.username && !u.password) return url;
+    u.username = '';
+    u.password = '';
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
 
 /** Files changed on `head` relative to the merge base with `base`. */
 export async function changedFiles(cwd: string, base: string, head = 'HEAD'): Promise<string[]> {
@@ -163,13 +201,27 @@ export class WorkspaceManager {
     this.author = opts.author ?? { name: 'Software Factory', email: 'factory@localhost' };
   }
 
+  /** An operator's repo_url may carry its login; it goes to the helper like the binding's token. */
+  private get login() {
+    return this.opts.credentials ?? credentialsIn(this.opts.remoteUrl);
+  }
+
   private gitEnv(): Record<string, string> {
+    const login = this.login;
     return {
       GIT_AUTHOR_NAME: this.author.name,
       GIT_AUTHOR_EMAIL: this.author.email,
       GIT_COMMITTER_NAME: this.author.name,
       GIT_COMMITTER_EMAIL: this.author.email,
+      ...(login ? { FACTORY_GIT_USERNAME: login.username, FACTORY_GIT_PASSWORD: login.password } : {}),
     };
+  }
+
+  /** Docs/decisions/0081: the remote's login reaches git through the helper, never through its config. */
+  private gitArgs(args: string[]): string[] {
+    return this.login
+      ? ['-c', 'credential.helper=', '-c', `credential.helper=${CREDENTIAL_HELPER}`, ...args]
+      : args;
   }
 
   /**
@@ -195,7 +247,7 @@ export class WorkspaceManager {
   }
 
   private g(cwd: string, args: string[], allowFail = false): Promise<GitResult> {
-    const run = () => git(cwd, args, { env: this.gitEnv(), allowFail });
+    const run = () => git(cwd, this.gitArgs(args), { env: this.gitEnv(), allowFail });
     if (cwd !== this.repoDir && cwd !== this.root) return run();
     const next = this.repoLock.then(run, run);
     this.repoLock = next.catch(() => undefined);
@@ -211,13 +263,14 @@ export class WorkspaceManager {
       // Callers that arrive during the first clone wait for it instead of cloning again.
       this.cloning ??= (async () => {
         mkdirSync(this.root, { recursive: true });
-        await this.g(this.root, ['clone', '--quiet', this.opts.remoteUrl, 'repo']);
+        await this.g(this.root, ['clone', '--quiet', withoutCredentials(this.opts.remoteUrl), 'repo']);
       })().finally(() => {
         this.cloning = null;
       });
       await this.cloning;
     } else {
-      await this.g(this.repoDir, ['remote', 'set-url', 'origin', this.opts.remoteUrl]);
+      // Also takes a login out of the config of a clone made before 0081.
+      await this.g(this.repoDir, ['remote', 'set-url', 'origin', withoutCredentials(this.opts.remoteUrl)]);
     }
     await this.g(this.repoDir, ['fetch', '--quiet', '--prune', 'origin']);
     const remote = `origin/${this.opts.defaultBranch}`;

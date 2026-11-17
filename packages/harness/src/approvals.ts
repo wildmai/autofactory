@@ -19,7 +19,7 @@ export const APPROVALS_FILE = 'approvals.json';
  * parallel batch), and defers anything else, or denies it in a run that cannot wait for a person (its third
  * argument is `deny`). Plain Node with no imports beyond node:fs, so a container runs it too.
  */
-export const APPROVAL_HOOK = `// Written by the software factory (docs/decisions/0080). Do not edit: every run writes it again.
+export const APPROVAL_HOOK = `// Written by the software factory for this run: calls the role's ask rules match wait for a person's decision.
 import { existsSync, readFileSync } from 'node:fs';
 const canon = (v) =>
   Array.isArray(v)

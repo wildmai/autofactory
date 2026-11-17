@@ -48,6 +48,7 @@ import { postMessage } from './conversation';
 import { execVersion } from './doctor';
 import { FactorySink } from './effects';
 import type { Env } from './env';
+import { GhBroker } from './gh-broker';
 import { buildServer } from './http/server';
 import { type InteractData, interactJob, interactLane } from './interaction';
 import { checkerJob } from './jobs/checker';
@@ -96,6 +97,8 @@ export type AppOverrides = {
   queuePollSeconds?: number;
   /** Docs/decisions/0054: the Feishu bot; tests give a stub. Default: lark-cli at FACTORY_FEISHU_CLI, if set. */
   lark?: Lark | null;
+  /** Docs/decisions/0081: the `gh` the broker runs for agents (tests give a stub). Default: gh on PATH. */
+  ghBin?: string;
   loops?: {
     outboxMs?: number;
     outboxIntervalMs?: number;
@@ -139,9 +142,13 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   const secrets = new SecretStore(database.db, await SecretBox.fromBase64(env.FACTORY_SECRET_KEY));
   const configDir = o.configDir ?? env.FACTORY_CONFIG_DIR ?? join(process.cwd(), 'config');
   const fakeDir = env.FACTORY_FAKE_HARNESS;
+  // Docs/decisions/0081: agents' gh reads go through the broker, which listens once the HTTP server does.
+  let brokerUrl: string | null = null;
+  const ghBroker = new GhBroker({ url: () => brokerUrl, logger, ghBin: o.ghBin });
   const adapterOpts = {
     factoryHome: env.FACTORY_HOME,
     resolveSecret: async (name: string) => (await secrets.get(name)) ?? '',
+    ghBroker,
   };
   const harnesses: Record<HarnessKind, HarnessAdapter> = {
     claude_code:
@@ -238,13 +245,16 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       if (cached) return cached;
       const config = configOf(project);
       let remoteUrl = config.bindings.repo_url;
+      let credentials: { username: string; password: string } | undefined;
       if (!remoteUrl && config.bindings.github) {
         const [b] = await database.db
           .select()
           .from(bindings)
           .where(and(eq(bindings.projectId, project.id), eq(bindings.provider, 'github')));
         const token = b?.secretId ? await secrets.getById(b.secretId) : null;
-        remoteUrl = `https://${token ? `x-access-token:${token}@` : ''}github.com/${config.bindings.github.owner}/${config.bindings.github.repo}.git`;
+        remoteUrl = `https://github.com/${config.bindings.github.owner}/${config.bindings.github.repo}.git`;
+        // Docs/decisions/0081: the token goes to the factory's own git commands, never into the clone's config.
+        if (token) credentials = { username: 'x-access-token', password: token };
       }
       if (!remoteUrl) throw new Error(`project ${project.slug} has no repository`);
       const ws = new WorkspaceManager({
@@ -252,6 +262,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
         projectSlug: project.slug,
         remoteUrl,
         defaultBranch: config.project.default_branch,
+        ...(credentials ? { credentials } : {}),
       });
       workspaceCache.set(project.id, ws);
       return ws;
@@ -259,6 +270,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     judgments: undefined as unknown as Judgments,
     supervisor: undefined as unknown as Supervisor,
     runs: new RunRegistry(),
+    ghBroker,
     containerRuntime: false,
     claudeAgentsDir: o.claudeAgentsDir ?? null,
     usageLimitedUntil: {},
@@ -575,6 +587,14 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       if (mode !== 'worker') {
         server = await buildServer({ ctx, version: o.version ?? '0.1.0', listeners });
         await server.listen({ host: env.host, port: env.port });
+        const address = server.server.address();
+        // Agents reach the broker on the loopback address, whichever address the server listens on.
+        if (
+          address &&
+          typeof address === 'object' &&
+          ['127.0.0.1', '0.0.0.0', '::', '::1', 'localhost'].includes(env.host)
+        )
+          brokerUrl = `http://${address.family === 'IPv6' && env.host !== '0.0.0.0' ? '[::1]' : '127.0.0.1'}:${address.port}/internal/gh`;
       }
       started = mode;
     },
@@ -583,6 +603,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       for (const t of timers) clearInterval(t);
       consumer.abort();
       ctx.runs.killAll();
+      brokerUrl = null;
       if (server) await server.close();
       if (started) await queue.stop();
       await database.close();

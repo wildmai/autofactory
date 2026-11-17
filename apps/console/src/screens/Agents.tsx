@@ -21,6 +21,11 @@ import { useProject } from '../components/Layout';
 import { act } from '../components/Toast';
 import { CostField } from '../components/ui';
 
+// Docs/decisions/0080: ask rules sit between allow and deny.
+const RULE_KINDS = ['allow', 'ask', 'deny'] as const;
+const RULE_LABEL = { allow: 'Allow', ask: 'Ask a person', deny: 'Deny' } as const;
+const RULE_TONE = { allow: 'tone-ok', ask: 'tone-warn', deny: 'tone-fail' } as const;
+
 type Draft = { spec: RoleSpec; prompt: string; note: string };
 const SCHEMAS = ['work_report', 'review', 'plan', 'decision', 'triage'];
 const PERMISSIONS = {
@@ -409,20 +414,26 @@ function Editor({ role }: { role: Role }) {
           <h3 style={{ fontSize: 15 }}>Tool rules</h3>
           {open && <span className="tag tone-warn">Not applied while unrestricted</span>}
         </div>
-        {(['allow', 'deny'] as const).map((k) => (
+        {RULE_KINDS.map((k) => (
           <div key={k} className="stack" style={{ gap: 6 }}>
-            <span className="s13 strong">{k === 'allow' ? 'Allow' : 'Deny'}</span>
+            <span className="s13 strong">{RULE_LABEL[k]}</span>
+            {k === 'ask' && (
+              <span className="s13 muted">
+                A matching call waits for a person to allow or decline it; the run then goes on in the same
+                session. Claude Code only.
+              </span>
+            )}
             <div className="row" style={{ gap: 6 }}>
-              {d.spec.tools[k].length === 0 && <span className="s13 muted">None</span>}
-              {d.spec.tools[k].map((t) => (
+              {(d.spec.tools[k] ?? []).length === 0 && <span className="s13 muted">None</span>}
+              {(d.spec.tools[k] ?? []).map((t) => (
                 <button
                   key={t}
                   type="button"
-                  className={`chip ${k === 'allow' ? 'tone-ok' : 'tone-fail'}`}
+                  className={`chip ${RULE_TONE[k]}`}
                   style={{ border: 0, cursor: 'pointer' }}
                   title="Remove"
                   onClick={() =>
-                    set({ tools: { ...d.spec.tools, [k]: d.spec.tools[k].filter((x) => x !== t) } })
+                    set({ tools: { ...d.spec.tools, [k]: (d.spec.tools[k] ?? []).filter((x) => x !== t) } })
                   }
                 >
                   {t} ×
@@ -441,14 +452,16 @@ function Editor({ role }: { role: Role }) {
               onChange={(e) => setRule(e.target.value)}
             />
           </label>
-          {(['allow', 'deny'] as const).map((k) => (
+          {RULE_KINDS.map((k) => (
             <button
               key={k}
               type="button"
               className="btn"
               disabled={!rule.trim()}
               onClick={() => {
-                set({ tools: { ...d.spec.tools, [k]: [...new Set([...d.spec.tools[k], rule.trim()])] } });
+                set({
+                  tools: { ...d.spec.tools, [k]: [...new Set([...(d.spec.tools[k] ?? []), rule.trim()])] },
+                });
                 setRule('');
               }}
             >

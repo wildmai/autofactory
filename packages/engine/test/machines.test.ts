@@ -430,6 +430,19 @@ describe('task transitions (section 6.2)', () => {
     ],
     ['ready + deps.reopened → pending', t('ready'), { type: 'deps.reopened' }, 'pending'],
     ['findings.reopen only reopens accepted work', t('running'), { type: 'findings.reopen' }, null],
+    // docs/decisions/0080
+    ['running + deferred → held', t('running'), { type: 'run.deferred' }, 'held', ['approval.ask']],
+    ['held + decided → ready, same cycle', t('held', 2), { type: 'approval.decided' }, 'ready', ['schedule']],
+    ['a decision only moves a held task', t('running'), { type: 'approval.decided' }, null],
+    ['held waits: no run event moves it', t('held'), { type: 'run.succeeded' }, null],
+    [
+      'cancel a held task: its approval, no run to kill',
+      t('held'),
+      { type: 'cancel' },
+      'cancelled',
+      ['approval.cancel'],
+    ],
+    ['supersede a held task', t('held'), { type: 'supersede' }, 'superseded', ['approval.cancel']],
   ];
   it.each(rows)('%s', (_name, ctx, event, next, effects) => {
     const r = transitionTask(ctx, event);
@@ -456,6 +469,12 @@ describe('task transitions (section 6.2)', () => {
     })!;
     expect(recheck).toMatchObject({ cycle: 2, addDependsOn: ['be'] });
     expect(recheck.clearSession).toBeUndefined();
+  });
+
+  it('a held task goes back to ready in its cycle, keeping the session (0080)', () => {
+    const r = transitionTask(t('held', 2), { type: 'approval.decided' })!;
+    expect(r.cycle).toBeUndefined();
+    expect(r.clearSession).toBeUndefined();
   });
 
   it('resumes the session on rework cycles', () => {

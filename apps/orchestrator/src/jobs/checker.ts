@@ -409,7 +409,9 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     ctx.runs.release(runId);
   }
   noteUsageLimit(ctx, role.harness, result);
-  const status = result.error === 'cancelled' ? 'cancelled' : result.status;
+  // The checker cannot wait for a person (docs/decisions/0080): its ask rules deny, so it never ends deferred.
+  const status =
+    result.error === 'cancelled' ? 'cancelled' : result.status === 'deferred' ? 'failed' : result.status;
   await ctx.db
     .update(runs)
     .set({

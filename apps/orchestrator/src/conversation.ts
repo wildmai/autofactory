@@ -65,6 +65,8 @@ const ATTENTION = new Set([
   'resumed',
   'answer',
   'reply',
+  // Docs/decisions/0080: a call waits for a person's approval.
+  'tool_approval',
 ]);
 const KINDS = new Set(['preferences', 'autonomy', 'command']);
 
@@ -243,7 +245,12 @@ export async function receiveMessage(ctx: AppContext, msg: IncomingMessage): Pro
   await ctx.engine.workItem(item.id, { type: 'comment.added', authorIsBot: false });
   // Docs/decisions/0059: needs_info takes any reply as the answer (triage runs again); anywhere else the interaction
   // layer reads it, answers, and acts on what it asks.
-  if (trusted && item.state !== 'needs_info')
+  if (trusted && item.state !== 'needs_info') {
+    // Docs/decisions/0079: waiting for the liaison, which answers it with any other message still waiting on the item.
+    await ctx.db
+      .update(channelMessages)
+      .set({ liaison: 'waiting' })
+      .where(eq(channelMessages.id, recorded[0]!.id));
     await ctx.queue.send(
       'interact',
       {
@@ -255,6 +262,7 @@ export async function receiveMessage(ctx: AppContext, msg: IncomingMessage): Pro
       } satisfies InteractData,
       { singletonKey: `interact:${m.channel}:${m.messageId}` },
     );
+  }
   ctx.notify();
   return 'comment';
 }
@@ -301,6 +309,7 @@ export async function askFactory(ctx: AppContext, msg: ProjectMessage): Promise<
       authorName: m.author.name,
       text: m.text,
       status: 'handled',
+      liaison: 'waiting',
     })
     .onConflictDoNothing()
     .returning({ id: channelMessages.id });
@@ -321,6 +330,7 @@ export async function askFactory(ctx: AppContext, msg: ProjectMessage): Promise<
       actor: `${who} (${CHANNEL_LABEL[m.channel]})`,
       canCommand: true,
       canRequest: m.canRequest,
+      thread: m.rootMessageId ?? m.messageId,
     } satisfies InteractData,
     { singletonKey: `interact:${m.channel}:${m.messageId}` },
   );

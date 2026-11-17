@@ -29,6 +29,7 @@ import { z } from 'zod';
 // Section 13.1: the console's reads beyond the work-item routes (metrics, events, harnesses, the registry) and the
 // role editing flow (draft, discard, test run, publish, export).
 import { syncClaudeAgents } from '../agent-files';
+import { pendingApprovals } from '../approvals';
 import { type AppContext, configOf } from '../context';
 import { forgetPreference } from '../preferences';
 import { spendToday } from '../spend';
@@ -138,6 +139,8 @@ export async function boardCards(
     else if (i.state === 'awaiting_approval') [flag, tone] = ['Awaiting your approval', 'run'];
     else if (i.state === 'awaiting_human') [flag, tone] = [reason ?? 'Choose a type', 'warn'];
     else if (i.state === 'needs_info') [flag, tone] = ['Needs info from the author', 'warn'];
+    // Docs/decisions/0080: a task holds a call for a person.
+    else if (mine.some((t) => t.state === 'held')) [flag, tone] = ['A step waits for your approval', 'warn'];
     else if (running.some((t) => t.cycle > 1)) [flag, tone] = [`Rework · cycle ${cycle}`, 'warn'];
     else if (i.riskFlags.length)
       [flag, tone] = [`Risk flag: ${i.riskFlags.join(', ').replace(/_/g, ' ')}`, 'warn'];
@@ -461,6 +464,13 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
     if (!project) return bad(reply, 'no such project', 404);
     const repoDir = (await ctx.workspace(project)).repoDir;
     return pendingToolRequests(ctx.db, id, claudeSettingsRules(claudeSettingsFiles(repoDir)));
+  });
+
+  // Docs/decisions/0080: calls held for a person. Deciding is a command (`allow` / `deny`) on the work item.
+  app.get('/api/tool-approvals', async (req, reply) => {
+    const id = (req.query as { project?: string }).project;
+    if (!id) return bad(reply, 'project is required');
+    return pendingApprovals(ctx.db, id);
   });
 
   const ToolDecision = z.object({ projectId: z.string().uuid(), rule: z.string().refine(isToolRule) });

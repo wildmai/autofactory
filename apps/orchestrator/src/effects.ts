@@ -19,13 +19,24 @@ import { currentRoleVersion, parseRoleSpec } from '@factory/registry';
 import { type TriageSummary, marker, renderDone, renderEscalation, renderPickedUp } from '@factory/trackers';
 import type { Provider } from '@factory/trackers';
 import { integrationBranch } from '@factory/workspace';
+import { askForApproval, cancelApprovals } from './approvals';
 import { factoryInstance } from './claims';
 import { type AppContext, configOf, loadProject } from './context';
 import type { QueueName } from './jobs/queue';
 import { enqueueOutbox, linkText } from './outbox';
 import { TrackerSync } from './sync';
 
-const ACTIVE_TASK = ['pending', 'ready', 'running', 'checking', 'deciding', 'rework', 'escalated'] as const;
+// Docs/decisions/0080: a held task is open work too: stop and replan end it.
+const ACTIVE_TASK = [
+  'pending',
+  'ready',
+  'running',
+  'checking',
+  'deciding',
+  'rework',
+  'escalated',
+  'held',
+] as const;
 const TERMINAL_ITEM = ['done', 'rejected', 'cancelled', 'failed'];
 
 /** The factory's EffectSink: semantic effects → pg-boss jobs, outbox rows and ledger events, in the caller's transaction. */
@@ -268,6 +279,12 @@ export class FactorySink implements EffectSink {
           break;
         case 'subissue.reopen':
           await this.sync.reopenTaskIssue(tx, item, task);
+          break;
+        case 'approval.ask':
+          await askForApproval(tx, item, task);
+          break;
+        case 'approval.cancel':
+          await cancelApprovals(tx, task);
           break;
       }
     }

@@ -1,4 +1,5 @@
 export * from './agents';
+export * from './approvals';
 export {
   ClaudeCodeAdapter,
   type ClaudeFeatures,

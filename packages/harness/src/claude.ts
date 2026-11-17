@@ -313,10 +313,29 @@ export function parseClaudeLine(line: string): LineInfo {
             rule: suggestRule(tool, input),
           };
         });
-      const isError = e.is_error === true || (typeof e.subtype === 'string' && e.subtype !== 'success');
+      // Docs/decisions/0080: an approval hook deferred a call; the turn ended to wait for a person.
+      const pending = e.deferred_tool_use as
+        | { id?: string; name?: string; input?: Record<string, unknown> }
+        | undefined;
+      if (e.stop_reason === 'tool_deferred' && pending?.id)
+        info.deferred = { id: pending.id, tool: pending.name ?? 'tool', input: pending.input ?? {} };
+      const isError =
+        e.is_error === true ||
+        (typeof e.subtype === 'string' && e.subtype !== 'success') ||
+        // The deferred call's tool is gone in the resumed session (an MCP server that did not connect).
+        e.stop_reason === 'tool_deferred_unavailable';
       const text = typeof e.result === 'string' ? e.result : null;
       const output = e.structured_output !== undefined ? e.structured_output : jsonFromText(text);
-      info.final = { isError, output: output ?? null, text, reason: isError ? String(e.subtype) : undefined };
+      info.final = {
+        isError,
+        output: output ?? null,
+        text,
+        reason: isError
+          ? e.stop_reason === 'tool_deferred_unavailable'
+            ? `the deferred call's tool is not available: ${text ?? ''}`.trim()
+            : String(e.subtype)
+          : undefined,
+      };
       const events: HarnessEvent[] = [
         {
           ts,
@@ -342,6 +361,11 @@ export class ClaudeCodeAdapter extends CliAdapter {
   private features(): ClaudeFeatures {
     const recent = versionAtLeast(this.detectedVersion, AGENTS_FILE_SINCE);
     return { agents: recent && this.opts.agentDefinitions !== false, effort: recent };
+  }
+
+  /** Docs/decisions/0080: a container run's sessions folder is shared, so a later run can resume them. */
+  protected override extraMounts(paths: RunPaths): string[] {
+    return [paths.claudeSessions];
   }
 
   protected materialize(req: RunRequest, paths: RunPaths, resolve: SecretResolver): Promise<void> {

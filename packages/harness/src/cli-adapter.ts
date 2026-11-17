@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { validateAgainst } from '@factory/contracts';
+import type { DeferredCall } from './approvals';
 import { type ContainerOptions, containerCommand } from './container';
 import { passthroughEnv } from './local-config';
 import {
@@ -49,6 +50,8 @@ export type LineInfo = {
    * When it is not, a resumed turn's cost is this minus what the session had cost before.
    */
   sessionCost?: { usd: number; known: boolean };
+  /** Docs/decisions/0080: the turn ended on a call deferred for a person. */
+  deferred?: DeferredCall;
 };
 
 export type TurnState = {
@@ -57,6 +60,7 @@ export type TurnState = {
   sessionCost: LineInfo['sessionCost'] | null;
   final: LineInfo['final'] | null;
   usageLimit: LineInfo['usageLimit'] | null;
+  deferred: DeferredCall | null;
 };
 
 export type CliAdapterOptions = {
@@ -153,7 +157,7 @@ export abstract class CliAdapter implements HarnessAdapter {
     let sessionId: string | null = req.resumeSessionId ?? null;
     let exitCode: number | null = null;
 
-    const fail = (status: RunResult['status'], error: string): RunResult => ({
+    const fail = (status: RunResult['status'], error: string | null): RunResult => ({
       status,
       exitCode,
       sessionId,
@@ -167,8 +171,14 @@ export abstract class CliAdapter implements HarnessAdapter {
       toolRefusals: denials,
       wrapUp: wrappedUp,
     });
+    // Docs/decisions/0080: a call waits for a person. Not a failure, and no repair or wrap-up turn follows.
+    const deferred = (call: DeferredCall): RunResult => ({ ...fail('deferred', null), deferred: call });
 
     try {
+      if ((req.role.tools.ask ?? []).length && this.kind !== 'claude_code')
+        throw new Error(
+          `approval rules (tools.ask) need Claude Code: this ${this.kind} run could not hold ${req.role.tools.ask!.join(', ')} for a person (docs/decisions/0080)`,
+        );
       if (req.role.workspace === 'container' && !req.container)
         throw new Error('role needs workspace: container, but no runner image is configured (sandbox.image)');
       mkdirSync(paths.runDir, { recursive: true });
@@ -195,6 +205,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       addUsage(usage, turn.state.usage);
       usage.sessionCostUsd = turn.state.sessionCost?.usd;
       if (turn.aborted) return fail('failed', 'cancelled');
+      if (turn.state.deferred) return deferred(turn.state.deferred);
       // A turn the factory stopped may still print an error result; only a successful one is finished work.
       const finished = !!turn.state.final && !turn.state.final.isError;
       const cut =
@@ -227,6 +238,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         addUsage(usage, turn.state.usage);
         usage.sessionCostUsd = turn.state.sessionCost?.usd ?? usage.sessionCostUsd;
         if (turn.aborted) return fail('failed', 'cancelled');
+        if (turn.state.deferred) return deferred(turn.state.deferred);
       }
       if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
 
@@ -277,6 +289,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         addUsage(usage, turn.state.usage);
         usage.sessionCostUsd = turn.state.sessionCost?.usd ?? usage.sessionCostUsd;
         if (turn.aborted) return fail('failed', 'cancelled');
+        if (turn.state.deferred) return deferred(turn.state.deferred);
         if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
         output = stripNul(this.readOutput(paths, turn.state));
         check = validateAgainst(req.outputSchema, output);
@@ -356,6 +369,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       sessionCost: null,
       final: null,
       usageLimit: null,
+      deferred: null,
     };
     // The work turn can be ended by the progress monitor as well as by the run's signal (docs/decisions/0066).
     const local = new AbortController();
@@ -386,6 +400,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         if (info.usage) addUsage(state.usage, info.usage);
         if (info.sessionCost) state.sessionCost = info.sessionCost;
         if (info.final) state.final = info.final;
+        if (info.deferred) state.deferred = info.deferred;
         if (info.usageLimit)
           state.usageLimit = { resetsAt: info.usageLimit.resetsAt ?? state.usageLimit?.resetsAt ?? null };
         if (info.refusals) denials.push(...info.refusals);

@@ -13,6 +13,7 @@ import { harnessSchema } from '@factory/contracts';
 import { execa } from 'execa';
 import { stringify as stringifyToml } from 'smol-toml';
 import { agentPrompt } from './agents';
+import { APPROVALS_FILE, APPROVAL_HOOK, APPROVAL_HOOK_FILE, approvalHooks } from './approvals';
 import {
   copyLogin,
   operatorClaudeDir,
@@ -43,6 +44,11 @@ export type RunPaths = {
   codexSessions: string;
   /** Container runs only: a copy of the operator's Claude config and login (CLAUDE_CONFIG_DIR). */
   claudeConfigDir: string;
+  /**
+   * Container runs only: Claude Code's sessions (`projects/` of CLAUDE_CONFIG_DIR), shared by every run like
+   * codexSessions, so a later run resumes the session an earlier one started (docs/decisions/0080).
+   */
+  claudeSessions: string;
   lastMessagePath: string;
   /** The run's own directory for scratch files outside the worktree (TMPDIR; docs/decisions/0023). */
   scratchDir: string;
@@ -74,6 +80,7 @@ export function runPaths(factoryHome: string, runId: string, projectSlug?: strin
     codexHome: join(runDir, 'codex-home'),
     codexSessions: join(factoryHome, 'codex', 'sessions'),
     claudeConfigDir: join(runDir, 'claude-config'),
+    claudeSessions: join(factoryHome, 'claude', 'projects'),
     lastMessagePath: join(runDir, 'last-message.json'),
     scratchDir: join(runDir, 'scratch'),
   };
@@ -166,7 +173,16 @@ export async function materializeClaude(
     servers.map((s) => [s.name, { command: s.command, args: s.args, env: s.env }]),
   );
   writeFile(paths.mcpPath, JSON.stringify({ mcpServers }, null, 2));
-  writeFile(paths.settingsPath, JSON.stringify({ permissions: { deny: SECRET_READ_DENIES } }, null, 2));
+  // Docs/decisions/0080: the role's ask rules are hooks that hold a matching call for a person.
+  const hooks = approvalHooks(req.role.tools.ask ?? [], paths.runDir, req.canDefer ? 'defer' : 'deny');
+  if (hooks) {
+    writeFile(join(paths.runDir, APPROVAL_HOOK_FILE), APPROVAL_HOOK);
+    writeFile(join(paths.runDir, APPROVALS_FILE), JSON.stringify(req.approvals ?? [], null, 2));
+  }
+  writeFile(
+    paths.settingsPath,
+    JSON.stringify({ permissions: { deny: SECRET_READ_DENIES }, ...(hooks ? { hooks } : {}) }, null, 2),
+  );
   // Locally the CLI reads ~/.claude and ~/.claude.json itself (HOME is passed). A container cannot see them, so it
   // gets copies: user settings, instructions, account state and the login (written back if refreshed).
   if (req.container) {
@@ -179,6 +195,9 @@ export async function materializeClaude(
     if (existsSync(state))
       writeFile(join(paths.claudeConfigDir, '.claude.json'), readFileSync(state, 'utf8'));
     copyLogin(join(dir, '.credentials.json'), join(paths.claudeConfigDir, '.credentials.json'));
+    mkdirSync(paths.claudeSessions, { recursive: true, mode: 0o700 });
+    const sessions = join(paths.claudeConfigDir, 'projects');
+    if (!existsSync(sessions)) symlinkSync(paths.claudeSessions, sessions);
   }
 
   await writeSkills(req.cwd, req.role.skills, join('.claude', 'skills'), SKILL_EXCLUDE);

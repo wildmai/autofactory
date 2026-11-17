@@ -125,6 +125,7 @@ export function withRule(
   const add = !tools.allow.some((a) => ruleCovers(a, rule));
   return {
     tools: {
+      ...tools,
       allow: add ? [...tools.allow, rule] : tools.allow,
       deny: tools.deny.filter((d) => !removedDeny.includes(d)),
     },

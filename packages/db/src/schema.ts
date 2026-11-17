@@ -66,6 +66,8 @@ export const taskState = pgEnum('task_state', [
   'failed',
   'cancelled',
   'superseded',
+  // Docs/decisions/0080: a run deferred a call; the task waits for a person to approve or decline it.
+  'held',
 ]);
 export const harnessKind = pgEnum('harness_kind', ['claude_code', 'codex']);
 export const runKind = pgEnum('run_kind', [
@@ -84,6 +86,8 @@ export const runStatus = pgEnum('run_status', [
   'timeout',
   'cancelled',
   'invalid_output',
+  // Docs/decisions/0080: a call waits for a person; the task is held.
+  'deferred',
 ]);
 export const actAction = pgEnum('act_action', [
   'accept',
@@ -478,6 +482,46 @@ export const preferences = pgTable(
   (t) => [unique('preferences_project_number').on(t.projectId, t.number)],
 );
 
+/**
+ * Docs/decisions/0080: a tool call a role's ask rules held for a person. `pending` until someone allows or denies it
+ * (`allowed`, `denied`), or the task ends first (`cancelled`). Decided rows of a session go to the hook of every later
+ * run of that session.
+ */
+export const toolApprovals = pgTable(
+  'tool_approvals',
+  {
+    id: uuid('id').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id),
+    /** The run that deferred the call. */
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => runs.id),
+    sessionId: text('session_id').notNull(),
+    toolUseId: text('tool_use_id').notNull(),
+    tool: text('tool').notNull(),
+    input: jsonb('input').notNull(),
+    /** The ask rule the call matched, for people to read. */
+    rule: text('rule'),
+    status: text('status').notNull().default('pending'),
+    decidedBy: text('decided_by'),
+    reason: text('reason'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    decidedAt: tstz('decided_at'),
+  },
+  (t) => [
+    unique('tool_approvals_call').on(t.sessionId, t.toolUseId),
+    index('tool_approvals_task_idx').on(t.taskId),
+  ],
+);
+
 /** Docs/decisions/0054: the chat thread that belongs to a work item, one per channel. */
 export const channelThreads = pgTable(
   'channel_threads',
@@ -522,6 +566,11 @@ export const channelMessages = pgTable(
     /** received, ignored (and why), handled; queued, sent, failed. */
     status: text('status').notNull(),
     note: text('note'),
+    /**
+     * Docs/decisions/0079: a message for the liaison is `waiting` until one liaison run answers it together with every
+     * other message waiting in the same conversation, then `answered`. Null for messages the liaison never reads.
+     */
+    liaison: text('liaison'),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (t) => [

@@ -7,6 +7,10 @@
 //         permission_denials?: [{ tool_name, tool_input }] (claude only; tool calls the CLI refused),
 //         max_budget_stop? (claude only: ends like --max-budget-usd, error_max_budget_usd with an empty usage) }
 // usage_limit replays what Claude Code 2.1.310 prints when the account's usage limit is reached.
+// Claude runs the PreToolUse hooks of --settings for each tool event (matcher and `if`, docs/decisions/0080): `deny`
+// fails the call, `defer` ends the run with stop_reason tool_deferred, and a later --resume of that session runs the
+// hook again for the held call and goes on with the same turn (its `deny_report`, when set, if the call was denied).
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -108,6 +112,72 @@ function agentPromptOf(agents, name) {
 }
 
 const out = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
+
+/** Whether a permission rule (`Bash(npm publish:*)`, `Edit(src/**)`, `Bash`) matches a call, as a hook's `if` does. */
+function ruleMatches(rule, name, input) {
+  const m = /^([\w-]+)(?:\((.*)\))?$/s.exec(rule.trim());
+  if (!m || m[1] !== name) return false;
+  if (m[2] === undefined) return true;
+  const subject = String(input.command ?? input.file_path ?? '').trim();
+  const pattern = m[2].replace(/:\*$/, ' *').trim();
+  const body = pattern
+    .split('*')
+    .map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+    .join('.*');
+  const re = new RegExp(`^${body.endsWith(' .*') ? `${body.slice(0, -3)}(?: .*)?` : body}$`, 's');
+  return re.test(subject);
+}
+
+/** The PreToolUse hooks of --settings for a call: deny > defer > ask > allow, or null when none decides. */
+function preToolUse(sessionId, call) {
+  const file = flag('--settings');
+  if (!file) return null;
+  let groups = [];
+  try {
+    const s = JSON.parse(file.trim().startsWith('{') ? file : readFileSync(file, 'utf8'));
+    groups = s.hooks?.PreToolUse ?? [];
+  } catch {
+    return null;
+  }
+  const order = ['deny', 'defer', 'ask', 'allow'];
+  let best = null;
+  for (const g of groups) {
+    if (g.matcher && !new RegExp(`^(?:${g.matcher})$`).test(call.name)) continue;
+    for (const h of g.hooks ?? []) {
+      if (h.type !== 'command' || (h.if && !ruleMatches(h.if, call.name, call.input))) continue;
+      const r = spawnSync(h.command, {
+        shell: true,
+        encoding: 'utf8',
+        input: JSON.stringify({
+          session_id: sessionId,
+          hook_event_name: 'PreToolUse',
+          tool_name: call.name,
+          tool_input: call.input,
+          tool_use_id: call.id,
+        }),
+      });
+      let decision = null;
+      try {
+        decision = JSON.parse(r.stdout || '{}').hookSpecificOutput ?? null;
+      } catch {}
+      if (!decision?.permissionDecision) continue;
+      if (!best || order.indexOf(decision.permissionDecision) < order.indexOf(best.permissionDecision))
+        best = decision;
+    }
+  }
+  return best;
+}
+
+/** Calls held by a hook's `defer`, by session: the call and the rest of its turn. */
+function heldCalls(path) {
+  const p = `${path}.deferred.json`;
+  return {
+    all: existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : {},
+    save(all) {
+      writeFileSync(p, JSON.stringify(all));
+    },
+  };
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function runClaude() {
@@ -115,9 +185,55 @@ async function runClaude() {
   const resume = flag('--resume');
   const role = flag('--append-system-prompt') ?? agentPromptOf(flag('--agents'), flag('--agent'));
   const { path, scenario } = loadScenario();
-  const turn = pickTurn(path, scenario, { prompt, resume, role });
+  const held = heldCalls(path);
+  const pending = resume ? held.all[resume] : undefined;
+  // A resumed session with a held call goes on with that call's turn; any other run picks its turn.
+  const turn = pending ? pending.turn : pickTurn(path, scenario, { prompt, resume, role });
   const sessionId = resume ?? randomUUID();
   out({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model', cwd: process.cwd() });
+  const usage0 = { input_tokens: turn.input_tokens ?? 1000, output_tokens: turn.output_tokens ?? 200 };
+  const deferRun = (call, rest) => {
+    held.all[sessionId] = { call, turn: { ...turn, events: rest }, denied: pending?.denied ?? false };
+    held.save(held.all);
+    const session = sessionTotals(path, sessionId, Boolean(resume), turn.cost_usd ?? 0.01, usage0);
+    out({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      stop_reason: 'tool_deferred',
+      session_id: sessionId,
+      num_turns: 1,
+      total_cost_usd: session.costUSD,
+      usage: usage0,
+      modelUsage: { 'fake-model': session },
+      result: '',
+      deferred_tool_use: { id: call.id, name: call.name, input: call.input },
+    });
+    process.exit(0);
+  };
+  const toolResult = (id, failed, content) =>
+    out({
+      type: 'user',
+      session_id: sessionId,
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: id, is_error: failed, content }],
+      },
+    });
+  let denied = pending?.denied ?? false;
+  if (pending) {
+    if (prompt.trim()) {
+      process.stderr.write('fake-harness: a session with a deferred call resumes without a prompt\n');
+      process.exit(1);
+    }
+    const d = preToolUse(sessionId, pending.call);
+    if (d?.permissionDecision === 'defer') deferRun(pending.call, pending.turn.events ?? []);
+    delete held.all[sessionId];
+    held.save(held.all);
+    const refused = d?.permissionDecision === 'deny';
+    denied = denied || refused;
+    toolResult(pending.call.id, refused, refused ? (d.permissionDecisionReason ?? 'denied') : 'ok');
+  }
   if (turn.usage_limit) {
     const info = { status: 'rejected', resetsAt: turn.usage_limit.resets_at, rateLimitType: 'five_hour' };
     const limit = { api_error_status: 429, api_error: 'usage_limit_reached' };
@@ -144,7 +260,8 @@ async function runClaude() {
     });
     process.exit(1);
   }
-  for (const e of turn.events ?? []) {
+  const events = turn.events ?? [];
+  for (const [i, e] of events.entries()) {
     const block =
       e.type === 'tool' || e.type === 'tool_error'
         ? { type: 'tool_use', id: randomUUID(), name: e.name, input: e.input ?? {} }
@@ -152,27 +269,21 @@ async function runClaude() {
     out({ type: 'assistant', session_id: sessionId, message: { role: 'assistant', content: [block] } });
     // Every tool call gets its result; a tool that fails hands the error back to the agent, which carries on.
     if (e.type === 'tool' || e.type === 'tool_error') {
+      const d = preToolUse(sessionId, { id: block.id, name: block.name, input: block.input });
+      if (d?.permissionDecision === 'defer') deferRun(block, events.slice(i + 1));
+      if (d?.permissionDecision === 'deny') {
+        denied = true;
+        toolResult(block.id, true, d.permissionDecisionReason ?? 'denied');
+        continue;
+      }
       const failed = e.type === 'tool_error';
-      out({
-        type: 'user',
-        session_id: sessionId,
-        message: {
-          role: 'user',
-          content: [
-            {
-              type: 'tool_result',
-              tool_use_id: block.id,
-              is_error: failed,
-              content: failed ? (e.error ?? 'tool failed') : (e.output ?? 'ok'),
-            },
-          ],
-        },
-      });
+      toolResult(block.id, failed, failed ? (e.error ?? 'tool failed') : (e.output ?? 'ok'));
     }
   }
   writeFiles(process.cwd(), turn.files);
   if (turn.sleep_ms) await sleep(turn.sleep_ms);
-  const report = turn.report_raw !== undefined ? undefined : turn.report;
+  const report =
+    turn.report_raw !== undefined ? undefined : denied && turn.deny_report ? turn.deny_report : turn.report;
   const usage = { input_tokens: turn.input_tokens ?? 1000, output_tokens: turn.output_tokens ?? 200 };
   const session = sessionTotals(path, sessionId, Boolean(resume), turn.cost_usd ?? 0.01, usage);
   // --max-budget-usd stops the run with an empty usage; only the session totals are left.

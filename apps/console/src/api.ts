@@ -247,7 +247,8 @@ export type RoleSpec = {
   prompt_file: string;
   workspace: 'worktree' | 'readonly_checkout' | 'container';
   permissions: { claude: { permission_mode: string }; codex: { sandbox: string } };
-  tools: { allow: string[]; deny: string[] };
+  /** ask: calls a person approves first (docs/decisions/0080); absent in older role versions. */
+  tools: { allow: string[]; deny: string[]; ask?: string[] };
   skills: string[];
   mcp_servers: string[];
   /** max_cost_usd: what the role's agent may spend on one task; null is unlimited (docs/decisions/0064). */
@@ -337,6 +338,25 @@ export type ToolRequest = {
   /** Deny and ask rules in Claude Code's own settings files on the factory's computer that match the call. */
   elsewhere: Array<{ file: string; kind: 'deny' | 'ask'; rule: string }>;
 };
+/** Docs/decisions/0080: a tool call held for a person's approval. */
+export type ToolApproval = {
+  id: string;
+  workItemId: string;
+  itemKey: string;
+  itemTitle: string;
+  taskKey: string;
+  role: string;
+  tool: string;
+  call: string;
+  rule: string | null;
+  createdAt: string;
+};
+export const useToolApprovals = (projectId: string | undefined) =>
+  useQuery({
+    queryKey: ['tool-approvals', projectId],
+    queryFn: () => api<ToolApproval[]>('GET', `/api/tool-approvals?project=${projectId}`),
+    enabled: !!projectId,
+  });
 export const useToolRequests = (projectId: string | undefined) =>
   useQuery({
     queryKey: ['tool-requests', projectId],

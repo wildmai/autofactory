@@ -11,7 +11,9 @@ export type TaskState =
   | 'escalated'
   | 'failed'
   | 'cancelled'
-  | 'superseded';
+  | 'superseded'
+  /** Docs/decisions/0080: a run deferred a call; the task waits for a person to allow or deny it. */
+  | 'held';
 
 export const SETTLED_TASK_STATES: ReadonlySet<TaskState> = new Set([
   'accepted',
@@ -32,6 +34,10 @@ export type TaskEvent =
   | { type: 'deps.accepted' }
   | { type: 'slot.acquired' }
   | { type: 'run.succeeded' }
+  /** Docs/decisions/0080: the run deferred a call matching the role's ask rules. */
+  | { type: 'run.deferred' }
+  /** Docs/decisions/0080: a person allowed or denied the held call; the next run resumes the session. */
+  | { type: 'approval.decided' }
   | { type: 'run.failed' | 'run.timeout' | 'run.invalid_output'; error: string }
   | { type: 'checks.done' }
   /** `owners`: for recheck, the keys of the reopened tasks the reporter now waits for (docs/decisions/0028). */
@@ -64,7 +70,11 @@ export type TaskEffect =
   | { type: 'comment.phase'; phase: 'do' | 'check' | 'act' }
   | { type: 'comment.escalation'; reason: string }
   | { type: 'schedule' }
-  | { type: 'run.kill' };
+  | { type: 'run.kill' }
+  /** Docs/decisions/0080: ask people about the held call (comment, attention). */
+  | { type: 'approval.ask' }
+  /** Docs/decisions/0080: the task ended while its call was held; the approval is cancelled. */
+  | { type: 'approval.cancel' };
 
 export type TaskContext = { state: TaskState; cycle: number };
 export type TaskTransition = {
@@ -79,11 +89,13 @@ export type TaskTransition = {
 };
 
 export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransition | null {
+  // A held task has no run to kill; its approval is cancelled instead (docs/decisions/0080).
+  const end: TaskEffect[] = ctx.state === 'held' ? [{ type: 'approval.cancel' }] : [{ type: 'run.kill' }];
   if (event.type === 'cancel' && !SETTLED_TASK_STATES.has(ctx.state)) {
-    return { next: 'cancelled', effects: [{ type: 'run.kill' }] };
+    return { next: 'cancelled', effects: end };
   }
   if (event.type === 'supersede' && !SETTLED_TASK_STATES.has(ctx.state)) {
-    return { next: 'superseded', effects: [{ type: 'run.kill' }] };
+    return { next: 'superseded', effects: end };
   }
   switch (ctx.state) {
     case 'pending':
@@ -102,6 +114,7 @@ export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransiti
         : null;
     case 'running':
       if (event.type === 'run.succeeded') return { next: 'checking', effects: [{ type: 'checks.run' }] };
+      if (event.type === 'run.deferred') return { next: 'held', effects: [{ type: 'approval.ask' }] };
       if (
         event.type === 'run.failed' ||
         event.type === 'run.timeout' ||
@@ -200,6 +213,9 @@ export function transitionTask(ctx: TaskContext, event: TaskEvent): TaskTransiti
       if (event.type === 'escalation.obsolete')
         return { next: 'deciding', effects: [{ type: 'act.decide' }] };
       return null;
+    case 'held':
+      // Docs/decisions/0080: the same cycle and session; the next run resumes it with the decision.
+      return event.type === 'approval.decided' ? { next: 'ready', effects: [{ type: 'schedule' }] } : null;
     default:
       return null;
   }

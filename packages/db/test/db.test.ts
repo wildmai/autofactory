@@ -60,6 +60,8 @@ describe('migrations', () => {
         'schedules',
         'secrets',
         'tasks',
+        // docs/decisions/0080
+        'tool_approvals',
         'tracker_links',
         'work_items',
       ].sort(),
@@ -70,7 +72,7 @@ describe('migrations', () => {
     await migrateDown(database.db);
     expect(await tableNames()).toEqual([]);
     await migrateUp(database.db);
-    expect((await tableNames()).length).toBe(24);
+    expect((await tableNames()).length).toBe(25);
   });
 });
 

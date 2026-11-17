@@ -915,3 +915,23 @@ compact sections, and a resumed session gets only the sections that changed. Jev
 itself, and replans converge. Checks are cached by tree and command and stop at the first required failure. Tracker
 reads are cached until the issue changes. A usage limit pauses every run on that harness until the reset, and the
 limit survives a restart. Check runs take lane slots, and the ledger prunes old run logs and poll cursors.
+
+## One liaison per conversation (0079)
+
+- `interact` jobs run in a lane per work item (or per thread that names no item), one at a time. Each run answers
+  every message marked `waiting` in that conversation in one reply with at most one action; the latest message
+  decides, and the reply goes where it was written. A message that arrives during a run gets the next turn.
+- Migration 0010 (`channel_messages.liaison`, with its down file). Tests: orchestrator liaison-turns.test.ts.
+
+## Approval rules (0080)
+
+- `tools.ask` in a role: Claude Code rules a person approves first. Each becomes a `PreToolUse` hook (the rule as
+  `if`) that defers a matching call in a task run, or denies it in a run that cannot wait. The run ends `deferred`,
+  the task is `held`, and the issue, the item's channels and the console's approvals card ask people.
+  `/factory allow [task]` or `/factory deny [task] [reason]` (or Allow once / Decline) makes it ready; its next run
+  resumes the session with no prompt and the decision in `approvals.json`.
+- Codex runs of a role with ask rules fail at once. Container runs of Claude now share one sessions folder, so a
+  later run resumes a session (rework and approvals alike).
+- Migration 0011 (`tool_approvals`, `task_state.held`, `run_status.deferred`, with its down file). The fake Claude
+  runs the hooks from `--settings`. Tests: harness approvals, engine machines, e2e fake approvals.test.ts, and a
+  live test (real Claude Code 2.1.326: `Bash(touch:*)` deferred, then run after an allow in the same session).

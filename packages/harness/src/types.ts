@@ -1,4 +1,5 @@
 import type { SchemaName } from '@factory/contracts';
+import type { DeferredCall, ToolApproval } from './approvals';
 import type { ContainerOptions } from './container';
 import type { WrapUpPolicy } from './progress';
 import type { ToolRefusal } from './tool-rules';
@@ -24,7 +25,8 @@ export type ResolvedRole = {
     claude: { permission_mode: 'acceptEdits' | 'plan' | 'default' | 'bypassPermissions' };
     codex: { sandbox: 'read-only' | 'workspace-write' | 'danger-full-access' };
   };
-  tools: { allow: string[]; deny: string[] };
+  /** ask: calls a person approves first (docs/decisions/0080); Claude Code only. */
+  tools: { allow: string[]; deny: string[]; ask?: string[] };
   skills: SkillBundle[];
   mcpServers: McpServerSpec[];
   /** max_cost_usd: this run's cap (docs/decisions/0030, 0064); null: none. */
@@ -54,6 +56,16 @@ export type RunRequest = {
   container?: ContainerOptions;
   /** When the work turn ends and a wrap-up turn asks for the report; absent: defaultWrapUp (docs/decisions/0066). */
   wrapUp?: WrapUpPolicy;
+  /**
+   * Docs/decisions/0080: people's decisions on calls this session deferred. With them the run resumes the session
+   * with no prompt, and the approval hook answers the pending call from them.
+   */
+  approvals?: ToolApproval[];
+  /**
+   * Docs/decisions/0080: the caller can hold the work while a person decides on a call the role's ask rules match,
+   * so such a call ends the run `deferred`. Otherwise the call is denied.
+   */
+  canDefer?: boolean;
 };
 
 export type Usage = {
@@ -66,7 +78,8 @@ export type Usage = {
 };
 
 export type RunResult = {
-  status: 'succeeded' | 'failed' | 'timeout' | 'invalid_output';
+  /** deferred: a call waits for a person (docs/decisions/0080); `deferred` says which. */
+  status: 'succeeded' | 'failed' | 'timeout' | 'invalid_output' | 'deferred';
   exitCode: number | null;
   sessionId: string | null;
   output: unknown | null;
@@ -84,6 +97,8 @@ export type RunResult = {
   toolRefusals?: ToolRefusal[];
   /** Docs/decisions/0066: why the work turn was ended and a wrap-up turn asked for the report; null when it was not. */
   wrapUp?: string | null;
+  /** Docs/decisions/0080: the call that waits for a person, when the status is `deferred`. */
+  deferred?: DeferredCall;
 };
 
 export type HarnessEvent = {

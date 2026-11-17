@@ -71,6 +71,20 @@
       "when": 1794558452243,
       "tag": "0009_caches_and_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794876904503,
+      "tag": "0010_liaison_batches",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1794878467482,
+      "tag": "0011_tool_approvals",
+      "breakpoints": true
     }
   ]
 }

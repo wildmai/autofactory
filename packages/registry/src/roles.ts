@@ -35,6 +35,8 @@ export const RoleSpecSchema = z.object({
     .object({
       allow: z.array(z.string()).default(() => [...COMMON_TOOLS]),
       deny: z.array(z.string()).default([]),
+      // Docs/decisions/0080: calls a person approves first; a task's run waits for the decision.
+      ask: z.array(z.string()).default([]),
     })
     .prefault({}),
   skills: z.array(z.string()).default([]),

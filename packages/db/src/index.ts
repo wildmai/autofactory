@@ -25,4 +25,5 @@ export {
   or,
   sql,
 } from 'drizzle-orm';
+export type { SQL } from 'drizzle-orm';
 export { stableUuid, type SqlExecutor, type TxContext, withTx } from './tx';

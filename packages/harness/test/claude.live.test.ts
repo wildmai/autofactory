@@ -1,5 +1,7 @@
 // Contract test against the installed `claude` CLI (section 8.1, "verify in M0").
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { getSchema } from '@factory/contracts';
 import { describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from '../src/index';
@@ -69,6 +71,41 @@ describe.skipIf(!live || !installed)(
       expect(second.status, second.error ?? '').toBe('succeeded');
       expect(second.sessionId).toBe(first.sessionId);
       expect(second.output).toMatchObject({ kind: { value: 'bug' } });
+    });
+
+    // Docs/decisions/0080: an ask rule in Claude Code's prefix syntax defers the call; the resumed session, with no
+    // prompt, runs it once a person allowed it.
+    it('defers a call an ask rule matches, then runs it in the same session once allowed', async () => {
+      const cwd = gitRepo();
+      const worker = role({
+        model,
+        prompt: 'Do exactly what the task says, one tool call at a time.',
+        tools: { allow: ['Read', 'Bash'], deny: [], ask: ['Bash(touch:*)'] },
+        budget: { max_minutes: 3, max_cost_usd: 1 },
+      });
+      const run = (over: Parameters<typeof request>[1]) =>
+        adapter.run(
+          request(cwd, { role: worker, canDefer: true, timeoutMs: 180_000, ...over }),
+          () => {},
+          new AbortController().signal,
+        );
+      const first = await run({
+        prompt:
+          'Run exactly this one shell command with the Bash tool: touch approved.txt\nThen report status done with the file in files_changed.',
+      });
+      expect(first.status, first.error ?? '').toBe('deferred');
+      expect(first.deferred).toMatchObject({ tool: 'Bash' });
+      expect(String(first.deferred!.input.command)).toContain('touch approved.txt');
+      expect(existsSync(join(cwd, 'approved.txt'))).toBe(false);
+
+      const second = await run({
+        prompt: '',
+        resumeSessionId: first.sessionId!,
+        approvals: [{ ...first.deferred!, behavior: 'allow', reason: null }],
+      });
+      expect(second.status, second.error ?? '').toBe('succeeded');
+      expect(second.sessionId).toBe(first.sessionId);
+      expect(existsSync(join(cwd, 'approved.txt'))).toBe(true);
     });
   },
 );

@@ -41,6 +41,9 @@ export const STREAM_TYPES = [
   'pr.refreshed',
   'reminder.sent',
   'follow_ups.checked',
+  // Docs/decisions/0080
+  'tool_approval.requested',
+  'tool_approval.decided',
 ] as const;
 
 function apply(e: FactoryEvent): void {
@@ -55,6 +58,7 @@ function apply(e: FactoryEvent): void {
   }
   if (e.type === 'binding.verified') inv(['projects']);
   if (e.type === 'run.finished') inv(['tool-requests', e.projectId]);
+  if (e.type.startsWith('tool_approval.') || e.type === 'task.state') inv(['tool-approvals', e.projectId]);
   inv(['work-items', e.projectId]);
   inv(['metrics', e.projectId]);
   inv(['events']);

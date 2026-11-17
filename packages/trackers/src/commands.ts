@@ -9,6 +9,9 @@ export const COMMANDS = [
   'type',
   'budget',
   'forget',
+  // Docs/decisions/0080: a call a role's ask rules held for a person.
+  'allow',
+  'deny',
 ] as const;
 export type CommandName = (typeof COMMANDS)[number];
 export const KINDS = ['feature', 'bug', 'refactor', 'docs', 'ops', 'idea', 'question'] as const;
@@ -60,6 +63,9 @@ export function checkCommand(command: string, args: string[]): ParsedCommand {
     return { ok: true, command: c, args: [n] };
   }
   if (c === 'replan') return { ok: true, command: c, args: args.length ? [args.join(' ')] : [] };
+  // Docs/decisions/0080: `/factory allow [task]`, `/factory deny [task] [reason]`. Whether the first word names a
+  // held task is the work item's to say, so the words are kept as they are.
+  if (c === 'allow' || c === 'deny') return { ok: true, command: c, args: args.filter(Boolean) };
   return { ok: true, command: c, args: [] };
 }
 

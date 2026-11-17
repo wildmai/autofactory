@@ -2,6 +2,7 @@
 import { type TxContext, appendEvent, commands, eq, newId, withTx, workItems } from '@factory/db';
 import { type WorkItemEvent, type WorkItemRow, approvalState } from '@factory/engine';
 import { type ParsedCommand, type Provider, marker } from '@factory/trackers';
+import { decideApproval } from './approvals';
 import { type AppContext, configOf, loadProject } from './context';
 import { enqueueOutbox } from './outbox';
 import { forgetPreference, queueLearn } from './preferences';
@@ -27,6 +28,8 @@ function toEvent(c: ParsedCommand & { ok: true }, hasWriteAccess: boolean): Work
       return { type: 'command.type', hasWriteAccess, kind: c.args[0] as 'feature' };
     case 'budget':
     case 'forget':
+    case 'allow':
+    case 'deny':
       return null;
   }
 }
@@ -116,6 +119,8 @@ async function dispatch(
   c: ParsedCommand & { ok: true },
   actor: string,
 ): Promise<string | null> {
+  if (c.command === 'allow' || c.command === 'deny')
+    return decideApproval(ctx, tx, item, { behavior: c.command, words: c.args, actor });
   if (c.command === 'forget')
     return forgetPreference(tx, {
       projectId: item.projectId,

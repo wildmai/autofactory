@@ -69,6 +69,7 @@ import {
   tierModel,
 } from '@factory/registry';
 import { changedFiles, diffExcerpt, diffStat, integrationBranch } from '@factory/workspace';
+import { continuationOf, holdForApproval } from '../approvals';
 import { checkCacheFor } from '../check-cache';
 import {
   type AppContext,
@@ -377,12 +378,16 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     },
   });
   // Docs/decisions/0073: a resumed session already holds the briefing; it gets what is new or changed.
+  const held = task.sessionId ? await briefingOf(ctx.db, task.id, task.sessionId) : null;
   const resumed = resumeBriefing(
     briefing,
-    task.sessionId ? await briefingOf(ctx.db, task.id, task.sessionId) : null,
+    held,
     `# Task ${task.key}: cycle ${task.cycle} of ${item.externalKey}`,
   );
-  const prompt = resumed.text;
+  // Docs/decisions/0080: after a person decided a held call, the session goes on from that call: no prompt, the
+  // decisions for the approval hook, and the briefing the session already holds.
+  const approvals = await continuationOf(ctx.db, task);
+  const prompt = approvals ? '' : resumed.text;
 
   const adapter = ctx.harnesses[task.harness];
   const runId = newId();
@@ -412,8 +417,12 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       cycle: task.cycle,
       harness: task.harness,
       role: task.roleId,
-      briefing: sectionHashes(briefing),
-      ...(resumed.resumed ? { resumed_with: resumed.sent } : {}),
+      ...(approvals
+        ? { briefing: held, continues: 'approval' }
+        : {
+            briefing: sectionHashes(briefing),
+            ...(resumed.resumed ? { resumed_with: resumed.sent } : {}),
+          }),
     },
   });
   ctx.notify();
@@ -463,6 +472,9 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         env: agentEnv(ctx, config),
         checkCommands: projectChecks.map((c) => c.command),
         container: sandboxFor(ctx.env, config, role),
+        // Docs/decisions/0080: a task can wait for a person, so a call the role's ask rules match holds it.
+        canDefer: true,
+        ...(approvals ? { approvals } : {}),
       },
       publish,
       controller.signal,
@@ -524,6 +536,21 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     log.warn({ run: runId, denied: result.permissionDenials }, 'tool calls were refused');
   if (result.wrapUp)
     log.info({ run: runId, reason: result.wrapUp }, 'work turn ended; wrap-up turn asked for the report');
+
+  // Docs/decisions/0080: a call waits for a person; the task is held until someone allows or denies it.
+  if (result.status === 'deferred' && result.deferred && result.sessionId) {
+    log.info({ run: runId, tool: result.deferred.tool }, 'a call waits for approval; the task is held');
+    await holdForApproval(ctx, {
+      task,
+      item,
+      runId,
+      sessionId: result.sessionId,
+      call: result.deferred,
+      ask: role.tools.ask ?? [],
+    });
+    ctx.notify();
+    return;
+  }
 
   const event =
     result.status === 'succeeded'

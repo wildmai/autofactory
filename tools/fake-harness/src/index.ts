@@ -16,6 +16,8 @@ export type FakeTurn = {
   >;
   files?: Record<string, string>;
   report?: unknown;
+  /** Docs/decisions/0080: the report instead when a PreToolUse hook denied one of the turn's calls. */
+  deny_report?: unknown;
   report_raw?: string;
   exit_code?: number;
   sleep_ms?: number;

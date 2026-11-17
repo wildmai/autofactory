@@ -142,7 +142,7 @@ describe('seed content', () => {
       ...roles[0]!.spec,
       tools: undefined,
     });
-    expect(bare.tools).toEqual({ allow: COMMON_TOOLS, deny: [] });
+    expect(bare.tools).toEqual({ allow: COMMON_TOOLS, deny: [], ask: [] });
   });
 
   it('resolves every role against the skill and MCP libraries', () => {

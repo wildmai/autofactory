@@ -49,7 +49,7 @@ import { execVersion } from './doctor';
 import { FactorySink } from './effects';
 import type { Env } from './env';
 import { buildServer } from './http/server';
-import { type InteractData, interactJob } from './interaction';
+import { type InteractData, interactJob, interactLane } from './interaction';
 import { checkerJob } from './jobs/checker';
 import {
   analystJob,
@@ -425,7 +425,8 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     await queue.work(
       'interact',
       { concurrency: 4 },
-      wrap('interact', (d: InteractData) => interactJob(ctx, d)),
+      // Docs/decisions/0079: one liaison at a time per conversation; it answers every message waiting there.
+      wrap('interact', (d: InteractData) => lanes.run(interactLane(d), 1, () => interactJob(ctx, d))),
     );
     // Docs/decisions/0060: a pull request behind or conflicting with the default branch is brought up to date.
     await queue.work(

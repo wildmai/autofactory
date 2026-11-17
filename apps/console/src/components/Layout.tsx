@@ -4,6 +4,7 @@ import { ApiError, type Project, useHealth, useProjects } from '../api';
 import { useStream } from '../stream';
 import { SignIn } from './SignIn';
 import { Toaster } from './Toast';
+import { ToolApprovals } from './ToolApprovals';
 import { ToolRequests } from './ToolRequests';
 
 type ProjectCtx = { project: Project | undefined; projects: Project[]; setProjectId: (id: string) => void };
@@ -128,6 +129,7 @@ export function Layout() {
           <p className="muted">Loading…</p>
         ) : (
           <>
+            <ToolApprovals projectId={project?.id} />
             <ToolRequests projectId={project?.id} />
             <Outlet />
           </>

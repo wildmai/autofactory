@@ -10,7 +10,9 @@ describe('which gh commands only read', () => {
   const reads = [
     ['--version'],
     ['pr', 'view', '12', '--json', 'title,body'],
-    ['-R', 'acme/site', 'issue', 'list', '--state', 'open'],
+    ['issue', 'list', '-R', 'acme/site', '--state', 'open'],
+    ['issue', 'list', '--repo=acme/site', '-L5'],
+    ['run', 'list', '-w', 'ci.yml'],
     ['pr', 'diff', '12'],
     ['pr', 'checks', '12'],
     ['repo', 'view', 'acme/site', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'],
@@ -31,28 +33,57 @@ describe('which gh commands only read', () => {
     [['repo', 'delete', 'acme/site', '--yes'], /could change GitHub/],
     [['auth', 'token'], /could change GitHub/],
     [['auth', 'status', '--show-token'], /login is not shown/],
+    // Docs/decisions/0086: what the first parser let through.
+    [['auth', 'status', '--show-token=true'], /login is not shown/],
+    [['auth', 'status', '-at'], /separate flags/],
+    [['auth', 'status', '-t'], /login is not shown/],
+    [['pr', '--body', 'view', 'merge', '123', '--squash'], /first/],
+    [['issue', '--title', 'list', 'create', '--body', 'x'], /first/],
+    [['workflow', '--ref', 'view', 'run', 'deploy.yml'], /first/],
+    [['-R', 'acme/site', 'issue', 'list'], /first/],
+    [['api', '-p', 'graphql', 'repos/o/r/issues', '-X', 'POST', '-f', 'title=x'], /not a flag/],
+    [['api', '--preview', 'x', 'repos/o/r'], /not a flag/],
+    [['api', 'graphql', '-F', 'query=@/abs/m.graphql'], /inline, not from files/],
+    [['api', 'graphql', '-f', 'query=  # hi\nmutation { x }'], /mutations/],
+    [['api', 'graphql', '-f', 'query=query A { a } mutation B { b }'], /mutations/],
+    [['api', 'graphql', '-f', 'query=subscription { x }'], /mutations/],
+    [['api', 'graphql', '-f', 'variables=1'], /one `query`/],
+    [['api', '--hostname', 'evil.example', 'user'], /not a flag/],
+    [['api', 'https://evil.example/user'], /without URLs/],
+    [['api', '//evil.example/user'], /by path/],
+    [['api', 'user', 'repos/o/r'], /one endpoint/],
+    [['api', '--verbose', 'user'], /not a flag/],
+    [['issue', 'list', '-R', 'evil.example/acme/site'], /without a host/],
+    [['pr', 'view', 'https://evil.example/o/r/pull/1'], /without URLs/],
+    [['repo', 'view', 'evil.example/acme/site'], /without a host/],
+    [['pr', 'checks', '12', '--watch'], /not a flag/],
+    [['alias', 'set', 'x', 'pr merge'], /not one of the read commands/],
     [['secret', 'list'], /not one of the read commands/],
     [['api', '-X', 'POST', 'repos/acme/site/issues'], /changes GitHub/],
     [['api', '-XDELETE', 'repos/acme/site'], /changes GitHub/],
     [['api', '--method=PATCH', 'repos/acme/site'], /changes GitHub/],
     [['api', 'repos/acme/site/issues', '-f', 'title=x'], /fields make/],
     [['api', 'repos/acme/site/issues', '-ftitle=x'], /fields make/],
-    [['api', 'repos/acme/site/issues', '--input', 'body.json'], /fields make/],
+    [['api', 'repos/acme/site/issues', '--input', 'body.json'], /not files/],
     [['api', '-H', 'X-HTTP-Method-Override: DELETE', 'repos/acme/site'], /headers/],
     [['api', 'graphql', '-f', 'query=mutation { deleteRepository }'], /mutations/],
     [['api', 'graphql', '--input', 'q.json'], /not files/],
+    [['run', 'view', '42', '-w'], /browser/],
     [['pr', 'view', '12', '--web'], /browser/],
   ];
   it.each(writes)('refuses gh %j', (argv, why) => expect(ghRefusal(argv)).toMatch(why));
 });
 
-/** A stand-in for gh: prints its arguments, folder and whether it holds a login, and exits with GH_STUB_EXIT. */
+/**
+ * A stand-in for gh: prints its arguments, folder, repository and whether it holds a login, and exits with
+ * GH_STUB_EXIT.
+ */
 function stubGh(): string {
   const dir = mkdtempSync(join(tmpdir(), 'gh-stub-'));
   const bin = join(dir, 'gh');
   writeFileSync(
     bin,
-    `#!/bin/sh\necho "args=$*"\necho "cwd=$(pwd)"\necho "token=\${GH_TOKEN:+set}"\necho "factory=\${FACTORY_ADMIN_TOKEN:+set}"\nexit \${GH_STUB_EXIT:-0}\n`,
+    `#!/bin/sh\necho "args=$*"\necho "cwd=$(pwd)"\necho "repo=\${GH_REPO}"\necho "token=\${GH_TOKEN:+set}"\necho "factory=\${FACTORY_ADMIN_TOKEN:+set}"\nexit \${GH_STUB_EXIT:-0}\n`,
   );
   chmodSync(bin, 0o755);
   return bin;
@@ -62,20 +93,24 @@ describe('the broker', () => {
   const logger = pino({ level: 'silent' });
   const env = { PATH: process.env.PATH ?? '', GH_TOKEN: 'operator-login', FACTORY_ADMIN_TOKEN: 'secret' };
 
-  it("runs a read in the run's folder with the operator's login, never the factory's secrets", async () => {
+  it("runs a read with the operator's login and the run's repository, outside the agent's folder, never with the factory's secrets", async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'wt-'));
     const broker = new GhBroker({
       url: () => 'http://127.0.0.1:1/internal/gh',
       ghBin: stubGh(),
       logger,
       env,
+      repoFor: async (runId) => (runId === 'run-1' ? 'acme/site' : null),
     });
     const grant = broker.open('run-1', cwd)!;
     expect(grant.url).toBe('http://127.0.0.1:1/internal/gh');
     const r = (await broker.call(grant.token, ['pr', 'view', '12']))!;
     expect(r.code).toBe(0);
     expect(r.stdout).toContain('args=pr view 12');
-    expect(r.stdout).toContain(`cwd=${cwd}`);
+    // Docs/decisions/0086: not in the agent's folder, whose git config the agent writes.
+    expect(r.stdout).not.toContain(`cwd=${cwd}`);
+    expect(r.stdout).toMatch(/cwd=.*factory-gh-/);
+    expect(r.stdout).toContain('repo=acme/site');
     expect(r.stdout).toContain('token=set');
     expect(r.stdout).toContain('factory=\n');
   });
@@ -96,7 +131,10 @@ describe('the broker', () => {
 
   it('honours a capability only while its run lives, and gives none without a server', async () => {
     const broker = new GhBroker({ url: () => 'http://x', ghBin: stubGh(), logger, env });
+    const first = broker.open('run-1', tmpdir())!;
+    // Opened again for the same run: the first capability ends.
     const { token } = broker.open('run-1', tmpdir())!;
+    expect(await broker.call(first.token, ['pr', 'view', '1'])).toBeNull();
     broker.close('run-1');
     expect(await broker.call(token, ['pr', 'view', '1'])).toBeNull();
     expect(await broker.call('made-up', ['pr', 'view', '1'])).toBeNull();
@@ -125,7 +163,7 @@ describe('the shim, through the HTTP server', () => {
       const read = await gh('pr', 'view', '7', '--json', 'title');
       expect(read.code).toBe(0);
       expect(read.stdout).toContain('args=pr view 7 --json title');
-      expect(read.stdout).toContain(`cwd=${cwd}`);
+      expect(read.stdout).not.toContain(`cwd=${cwd}`);
       const write = await gh('pr', 'merge', '7');
       expect(write.code).toBe(1);
       expect(write.stderr).toMatch(/agents only read/);

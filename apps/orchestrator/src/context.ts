@@ -157,6 +157,17 @@ export class RunRegistry {
   release(runId: string): void {
     this.runs.delete(runId);
   }
+  /** Docs/decisions/0085: the runs this process holds leases for. */
+  liveIds(): string[] {
+    return [...this.runs.keys()];
+  }
+  /** Docs/decisions/0085: aborts one run this process executes (a kill request from any process). */
+  abort(runId: string): boolean {
+    const r = this.runs.get(runId);
+    if (!r || r.controller.signal.aborted) return false;
+    r.controller.abort();
+    return true;
+  }
   isLive(runId: string): boolean {
     return this.runs.has(runId);
   }
@@ -214,6 +225,8 @@ export type AppContext = {
   judgments: Judgments;
   supervisor: Supervisor;
   runs: RunRegistry;
+  /** Docs/decisions/0085: this process, as the owner of the run leases it renews. */
+  leaseOwner: string;
   /** Docs/decisions/0081: agents' `gh` reads, with the operator's login; absent in contexts built by hand. */
   ghBroker?: GhBroker;
   /** Whether FACTORY_CONTAINER_RUNTIME answered at start; roles with `workspace: container` need it (0020). */

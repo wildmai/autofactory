@@ -421,8 +421,11 @@ export async function proposeFollowUps(ctx: AppContext, now = new Date()): Promi
     }
     // Docs/decisions/0084: a feature people keep not wanting goes quiet.
     const quiet = items.size > 0 && !(await mayPropose(ctx.db, item.projectId, 'follow_ups'));
+    // While quiet the item stays unchecked, so its follow-ups are proposed if the feature resumes while the item
+    // still waits for approval (or within the day after it is done) (docs/decisions/0086).
+    if (quiet) continue;
     await withTx(ctx.database.pool, async (tx) => {
-      if (items.size && !quiet)
+      if (items.size)
         await enqueueOutbox(tx.db, {
           projectId: item.projectId,
           provider: item.provider as Provider,
@@ -445,10 +448,10 @@ export async function proposeFollowUps(ctx: AppContext, now = new Date()): Promi
         projectId: item.projectId,
         workItemId: item.id,
         type: 'follow_ups.checked',
-        data: quiet ? { proposed: 0, noted: items.size, quiet: true } : { proposed: items.size },
+        data: { proposed: items.size },
       });
     });
-    if (items.size && !quiet) opened += 1;
+    if (items.size) opened += 1;
   }
   return opened;
 }

@@ -16,7 +16,14 @@ export const ANSWER_HOURS = 24;
 
 const DAY_MS = 86_400_000;
 
-export type Outcome = 'wanted' | 'unwanted' | 'open';
+/** `neutral`: settled, but saying nothing either way (the factory itself found nothing to do). */
+export type Outcome = 'wanted' | 'unwanted' | 'neutral' | 'open';
+/** Ends of an item that are a person's: they stopped it, closed its pull request, or closed its issue. */
+const PERSON_ENDINGS = new Set(['command.stop', 'pr.closed', 'issue.closed']);
+/** Transitions that are a person acting on the tracker: an answer to what the factory asked. */
+const PERSON_ACTS = new Set(['pr.merged', 'pr.closed', 'issue.closed', 'command.stop']);
+/** How many of a feature's newest issues its record reads. */
+const RECORD_LIMIT = 200;
 export type ProactiveRecord = {
   feature: ProactiveFeature;
   /** Newest first, since the feature was last resumed. */
@@ -64,7 +71,7 @@ export async function proactiveRecord(
       from outbox o
       where o.project_id = ${projectId} and o.status = 'sent' and o.idempotency_key like '%:proposal'
         and o.created_at > ${since}
-      order by o.created_at desc limit 20`);
+      order by o.created_at desc limit ${RECORD_LIMIT}`);
     for (const p of proposals.rows) {
       const taken = await db.execute<{ id: string }>(sql`
         select id from work_items where project_id = ${projectId}
@@ -81,31 +88,33 @@ export async function proactiveRecord(
       });
     }
   } else {
-    const items = await db
-      .select({ key: workItems.externalKey, state: workItems.state, at: workItems.createdAt })
-      .from(workItems)
-      .where(
-        and(
-          eq(workItems.projectId, projectId),
-          sql`${workItems.body} like ${`%schedule=${MAIN_HEALTH_SCHEDULE}%`}`,
-          gte(workItems.createdAt, since),
-        ),
-      )
-      .orderBy(desc(workItems.createdAt))
-      .limit(20);
-    for (const w of items)
+    // How each item ended: the event of its last transition. Only a person's ending says the issue was not wanted
+    // (docs/decisions/0086); the factory's own verdicts (no change needed, a duplicate, a lost claim) say nothing.
+    const items = await db.execute<{ key: string; state: string; at: Date; ended_by: string | null }>(sql`
+      select w.external_key as key, w.state, w.created_at as at,
+        (select e.data->>'event' from events e where e.work_item_id = w.id and e.type = 'work_item.state'
+          order by e.id desc limit 1) as ended_by
+      from work_items w
+      where w.project_id = ${projectId} and w.body like ${`%schedule=${MAIN_HEALTH_SCHEDULE}%`}
+        and w.created_at >= ${since}
+      order by w.created_at desc limit ${RECORD_LIMIT}`);
+    for (const w of items.rows)
       outcomes.push({
-        at: w.at,
+        at: new Date(w.at),
         key: w.key,
         outcome:
-          w.state === 'rejected' || w.state === 'cancelled'
-            ? 'unwanted'
-            : w.state === 'done'
-              ? 'wanted'
-              : 'open',
+          w.state === 'done'
+            ? 'wanted'
+            : (w.state === 'rejected' || w.state === 'cancelled') && PERSON_ENDINGS.has(w.ended_by ?? '')
+              ? 'unwanted'
+              : w.state === 'rejected' || w.state === 'cancelled'
+                ? 'neutral'
+                : 'open',
       });
   }
-  const settled = outcomes.filter((o) => o.outcome !== 'open').slice(0, QUIET_AFTER);
+  const settled = outcomes
+    .filter((o) => o.outcome === 'wanted' || o.outcome === 'unwanted')
+    .slice(0, QUIET_AFTER);
   return {
     feature,
     outcomes,
@@ -195,13 +204,15 @@ export async function noiseReport(
       and o.op in ('comment.upsert', 'issue.create') and o.idempotency_key not like '%:relay:%'`);
   const chat = await db.execute<{ item: string | null }>(sql`
     select work_item_id as item from channel_messages
-    where project_id = ${project.id} and direction = 'out' and status = 'sent' and created_at >= ${since}`);
+    where project_id = ${project.id} and direction = 'out' and status = 'sent' and created_at >= ${since}
+      and channel not in ('github', 'linear')`);
   const touched = new Set([...sent.rows, ...chat.rows].map((r) => r.item).filter(Boolean));
   const comments = sent.rows.filter((r) => r.op === 'comment.upsert').length;
   const issues = sent.rows.length - comments;
   const total = sent.rows.length + chat.rows.length;
 
-  // Asks and their answers, in order per item.
+  // Asks and their answers, in order per item. A person's answer is a reply, a command, or an act on the tracker
+  // (merging or closing the pull request, closing the issue).
   const ledger = await db
     .select({ item: events.workItemId, type: events.type, data: events.data, at: events.createdAt })
     .from(events)
@@ -209,38 +220,54 @@ export async function noiseReport(
       and(
         eq(events.projectId, project.id),
         gte(events.createdAt, since),
-        inArray(events.type, ['attention.changed', 'reminder.sent', 'message.received', 'command.received']),
+        sql`${events.workItemId} is not null`,
+        inArray(events.type, [
+          'attention.changed',
+          'reminder.sent',
+          'message.received',
+          'command.received',
+          'work_item.state',
+        ]),
       ),
     )
     .orderBy(events.id);
-  const isAnswer = (e: (typeof ledger)[number]) =>
+  type Entry = (typeof ledger)[number];
+  const isAnswer = (e: Entry) =>
     e.type === 'message.received' ||
-    (e.type === 'command.received' && (e.data as { actor?: string }).actor !== 'factory');
-  const answeredAfter = (i: number) => {
-    const e = ledger[i]!;
+    (e.type === 'command.received' && (e.data as { actor?: string }).actor !== 'factory') ||
+    (e.type === 'work_item.state' && PERSON_ACTS.has((e.data as { event?: string }).event ?? ''));
+  const byItem = new Map<string, Entry[]>();
+  for (const e of ledger) byItem.set(e.item!, [...(byItem.get(e.item!) ?? []), e]);
+  /** Answered within the window; null while the window is still open and nobody answered yet. */
+  const answeredAfter = (list: Entry[], i: number): boolean | null => {
+    const e = list[i]!;
     const limit = e.at.getTime() + ANSWER_HOURS * 3_600_000;
-    for (let j = i + 1; j < ledger.length; j++) {
-      const n = ledger[j]!;
-      if (n.item !== e.item) continue;
+    for (let j = i + 1; j < list.length; j++) {
+      const n = list[j]!;
       if (n.at.getTime() > limit) return false;
       if (isAnswer(n)) return true;
     }
-    return false;
+    return limit > now.getTime() ? null : false;
   };
   let asks = 0;
   let answered = 0;
   let reminders = 0;
   let remindersAnswered = 0;
-  ledger.forEach((e, i) => {
-    if (!e.item) return;
-    if (e.type === 'attention.changed' && (e.data as { open?: boolean }).open) {
-      asks++;
-      if (answeredAfter(i)) answered++;
-    } else if (e.type === 'reminder.sent') {
-      reminders++;
-      if (answeredAfter(i)) remindersAnswered++;
-    }
-  });
+  for (const list of byItem.values())
+    list.forEach((e, i) => {
+      const asked = e.type === 'attention.changed' && (e.data as { open?: boolean }).open;
+      if (!asked && e.type !== 'reminder.sent') return;
+      const a = answeredAfter(list, i);
+      // An ask from the last day that nobody has answered yet is not counted either way.
+      if (a === null) return;
+      if (asked) {
+        asks++;
+        if (a) answered++;
+      } else {
+        reminders++;
+        if (a) remindersAnswered++;
+      }
+    });
 
   const proactive: NoiseReport['proactive'] = [];
   for (const feature of PROACTIVE) {

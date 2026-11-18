@@ -34,7 +34,10 @@ export type ReviewedPreference = {
   title: string;
   decision: string;
   author: string;
+  /** When it was decided: a merged preference keeps the date of the newest it merged. */
   createdAt: Date;
+  /** A person restored it after a review retired it: reviews leave it alone (docs/decisions/0086). */
+  restored?: boolean;
 };
 
 export type ReviewChange = {
@@ -67,20 +70,30 @@ export async function allActivePreferences(db: Db, projectId: string): Promise<R
       decision: preferences.decision,
       author: preferences.author,
       createdAt: preferences.createdAt,
+      restored: sql<boolean>`exists (select 1 from events e where e.project_id = ${preferences.projectId}
+        and e.type = 'preference.restored' and e.data->>'number' = ${preferences.number}::text)`,
     })
     .from(preferences)
     .where(and(eq(preferences.projectId, projectId), eq(preferences.active, true)))
-    .orderBy(asc(preferences.number));
+    .orderBy(asc(preferences.createdAt), asc(preferences.number));
 }
+
+/** Older first: by when it was decided, then by number. */
+const before = (a: { number: number; createdAt?: Date }, b: { number: number; createdAt?: Date }) =>
+  a.createdAt && b.createdAt && a.createdAt.getTime() !== b.createdAt.getTime()
+    ? a.createdAt.getTime() < b.createdAt.getTime()
+    : a.number < b.number;
 
 /**
  * The proposals that keep to the rules, and why the others were dropped: every number is active and in one change
- * only; a merge names two or more and says what they become; a supersede names an older one, then a newer one.
+ * only; a merge names two or more and says what they become; a supersede names an older one, then a newer one
+ * (by when they were decided); a preference a person restored is left alone.
  */
 export function validChanges(
-  active: ReadonlyArray<{ number: number }>,
+  active: ReadonlyArray<{ number: number; createdAt?: Date; restored?: boolean }>,
   proposed: unknown,
 ): { apply: ReviewChange[]; dropped: Array<{ change: unknown; why: string }> } {
+  const byNumber = new Map(active.map((p) => [p.number, p]));
   const live = new Set(active.map((p) => p.number));
   const used = new Set<number>();
   const apply: ReviewChange[] = [];
@@ -94,13 +107,16 @@ export function validChanges(
       if (new Set(numbers).size !== numbers.length) return 'a number twice';
       const gone = numbers.filter((n) => !live.has(n));
       if (gone.length) return `not active: ${gone.map((n) => `P-${n}`).join(', ')}`;
+      const kept = numbers.filter((n) => byNumber.get(n)?.restored);
+      if (kept.length) return `restored by a person: ${kept.map((n) => `P-${n}`).join(', ')}`;
       if (c.action === 'merge') {
         if (numbers.length < 2) return 'a merge needs two or more';
         if (!clip(c.title ?? '', TITLE_CHARS) || !clip(c.decision ?? '', DECISION_CHARS))
           return 'a merge needs a title and a decision';
       } else {
         if (numbers.length !== 2) return 'a supersede names exactly two';
-        if (numbers[0]! >= numbers[1]!) return 'a supersede names the older one first';
+        if (!before(byNumber.get(numbers[0]!)!, byNumber.get(numbers[1]!)!))
+          return 'a supersede names the older one first';
       }
       const taken = numbers.filter((n) => used.has(n));
       if (taken.length) return `already in another change: ${taken.map((n) => `P-${n}`).join(', ')}`;
@@ -124,19 +140,33 @@ export function validChanges(
   return { apply, dropped };
 }
 
-/** True when a preference was recorded, retired, restored or reviewed away since the project's last review. */
+/** Events that change the list of active preferences. */
+const CHANGES_LIST = ['preference.recorded', 'preference.retired', 'preference.restored'];
+
+/** The ledger's newest event id: what a review read up to. */
+async function ledgerHead(db: Db): Promise<number> {
+  const [row] = await db.select({ id: sql<number>`coalesce(max(${events.id}), 0)` }).from(events);
+  return Number(row?.id ?? 0);
+}
+
+/**
+ * True when a preference was recorded, retired or restored since what the project's last review read (its
+ * `cursor`, the ledger's head before the review ran). A reply that taught nothing (`preference.none`) and the
+ * review's own merges change nothing that needs reviewing.
+ */
 async function changedSinceReview(db: Db, projectId: string): Promise<boolean> {
   const [last] = await db
-    .select({ id: events.id })
+    .select({ id: events.id, data: events.data })
     .from(events)
     .where(and(eq(events.projectId, projectId), eq(events.type, 'preferences.reviewed')))
     .orderBy(desc(events.id))
     .limit(1);
   if (!last) return true;
+  const cursor = Number((last.data as { cursor?: number } | null)?.cursor ?? last.id);
   const [later] = await db
     .select({ id: events.id })
     .from(events)
-    .where(and(eq(events.projectId, projectId), like(events.type, 'preference.%'), gt(events.id, last.id)))
+    .where(and(eq(events.projectId, projectId), inArray(events.type, CHANGES_LIST), gt(events.id, cursor)))
     .limit(1);
   return !!later;
 }
@@ -157,6 +187,8 @@ export async function reviewPreferences(
   if (!(await changedSinceReview(ctx.db, project.id)))
     return { reviewed: false, why: 'nothing changed since the last review' };
 
+  // What this review reads: a preference learnt while it runs is after the cursor, so the next review sees it.
+  const cursor = await ledgerHead(ctx.db);
   const out = await review.call(ctx.supervisor, project, active);
   const { apply, dropped } = validChanges(active, out.changes);
   if (dropped.length)
@@ -167,13 +199,13 @@ export async function reviewPreferences(
       projectId: project.id,
       runId: out.runId,
       type: 'preferences.reviewed',
-      data: { active: active.length, applied: done.length, dropped: dropped.length },
+      data: { active: active.length, applied: done.length, dropped: dropped.length, cursor },
     });
     if (done.length)
       await openInternalIssue(ctx, tx, {
         projectId: project.id,
         config,
-        key: `preferences-review:${now.toISOString().slice(0, 10)}`,
+        key: `preferences-review:${now.toISOString().slice(0, 10)}:${cursor}`,
         title: `Preferences tidied: ${done.length} change${done.length === 1 ? '' : 's'}`,
         body: reviewIssueBody(done),
       });
@@ -214,7 +246,7 @@ export async function applyChanges(
         .returning({ number: preferences.number });
     if (c.action === 'merge') {
       const live = await tx.db
-        .select({ number: preferences.number })
+        .select({ number: preferences.number, createdAt: preferences.createdAt })
         .from(preferences)
         .where(
           and(
@@ -233,6 +265,8 @@ export async function applyChanges(
         title: c.title,
         decision: c.decision,
         author: 'review',
+        // It says what they decided, as of the newest of them: a later preference still reverses it.
+        createdAt: new Date(Math.max(...live.map((l) => l.createdAt.getTime()))),
       });
       await retire(c.numbers, `merged into P-${into}`);
       await appendEvent(tx.db, {
@@ -338,7 +372,8 @@ export function reviewPrompt(
     '  all of them; `title` (a few words) and `decision` (one or two sentences, in their language) are what they',
     '  become, no broader than what they said together.',
     '- `supersede`: a newer preference reverses an older one. `numbers` are [older, newer]; `title` and `decision`',
-    '  are empty. A higher number is newer.',
+    '  are empty. Newer is by the date shown, not the number: a merged one has the date of the newest it merged.',
+    '- A preference marked "restored by a person" stays as it is: never merge or supersede it.',
     '- Nothing else: never drop one because it seems unimportant, never reword one on its own, never add one.',
     `- Each number in one change at most; at most ${MAX_CHANGES} changes. \`reason\`: one short sentence.`,
     '',
@@ -348,7 +383,7 @@ export function reviewPrompt(
     `<<<${tag}`,
     ...active.map((p) =>
       scrub(
-        `- P-${p.number} (${p.createdAt.toISOString().slice(0, 10)}, @${p.author}) ${p.title}: ${p.decision}`,
+        `- P-${p.number} (${p.createdAt.toISOString().slice(0, 10)}, @${p.author}${p.restored ? ', restored by a person' : ''}) ${p.title}: ${p.decision}`,
       ),
     ),
     `${tag}>>>`,

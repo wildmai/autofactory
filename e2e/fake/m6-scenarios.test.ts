@@ -110,7 +110,7 @@ describe('Section 2 scenarios (fake)', () => {
     expect(failed.check).toBe('Harness claude_code');
     expect(failed.fix).toMatch(/Install the pinned version/);
 
-    await s.app.request('PUT', `/api/projects/${s.projectId}/settings`, pin('2.1.309'));
+    await s.app.request('PUT', `/api/projects/${s.projectId}/settings`, pin('2.1.326'));
     await s.app.request('POST', `/api/bindings/${b.id}/verify`);
     await waitFor(async () => (await bindingOf(s.app)).status === 'verified', { what: 'verified again' });
   });

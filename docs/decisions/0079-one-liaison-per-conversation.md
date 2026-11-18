@@ -1,6 +1,6 @@
 # 0079 — One liaison at a time per conversation, answering every message waiting there
 
-Status: accepted. Extends 0059 (the interaction layer) and 0060 (conversation without a work item). Adds
+Status: accepted; amended by 0086. Extends 0059 (the interaction layer) and 0060 (conversation without a work item). Adds
 `channel_messages.liaison` (section 5, migration 0010) and a `messages` list to the `message.answered` event.
 Prompted by Anthropic's "Building always-on agents" (November 2026): serialize runs per inbox, and batch pending
 events so several quick messages get one reply.

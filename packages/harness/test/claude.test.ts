@@ -280,7 +280,7 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     new ClaudeCodeAdapter({ bin: fakeBin('claude'), factoryHome: tmp(), killGraceMs: 200 });
 
   it('reports its version', async () => {
-    expect(await adapter().version()).toBe('2.1.309');
+    expect(await adapter().version()).toBe('2.1.326');
   });
 
   it('reports a usage limit with its reset time instead of a crash', async () => {

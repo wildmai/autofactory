@@ -14,7 +14,13 @@ export interface GhBrokerLink {
 }
 
 /** Variables that would hand an agent a GitHub login; never passed to agent runs. */
-export const GH_LOGIN_VARS = ['GH_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'GH_CONFIG_DIR'];
+export const GH_LOGIN_VARS = [
+  'GH_TOKEN',
+  'GITHUB_TOKEN',
+  'GH_ENTERPRISE_TOKEN',
+  'GITHUB_ENTERPRISE_TOKEN',
+  'GH_CONFIG_DIR',
+];
 
 /** The client: sends argv to the broker and prints what the real `gh` printed, with its exit code. */
 export const GH_BROKER_CLIENT = `// Written by the software factory for this run: gh commands go to the factory, which reads GitHub for the agent.
@@ -44,9 +50,10 @@ export function writeGhShim(runDir: string, grant: GhBrokerGrant): string {
   writeFileSync(client, GH_BROKER_CLIENT);
   writeFileSync(join(bin, 'gh-broker.json'), JSON.stringify(grant), { mode: 0o600 });
   const sh = join(bin, 'gh');
-  writeFileSync(sh, `#!/bin/sh\nexec node "${client}" "$@"\n`);
+  // This node, by its path: the agent's PATH may not have one.
+  writeFileSync(sh, `#!/bin/sh\nexec "${process.execPath}" "${client}" "$@"\n`);
   chmodSync(sh, 0o755);
-  writeFileSync(join(bin, 'gh.cmd'), `@node "${client}" %*\r\n`);
+  writeFileSync(join(bin, 'gh.cmd'), `@"${process.execPath}" "${client}" %*\r\n`);
   return bin;
 }
 

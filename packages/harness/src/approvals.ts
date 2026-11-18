@@ -1,8 +1,14 @@
 // Docs/decisions/0080: approval rules. A role's `tools.ask` rules become PreToolUse hooks; a matching call is deferred
 // (Claude Code ends the turn with `stop_reason: tool_deferred`) until a person decides, and a later run resumes the
-// session with the decision in approvals.json, which the same hook answers from.
-import { join } from 'node:path';
+// session with the decision, which the same hook answers from.
+//
+// Docs/decisions/0086: the hook and its decisions live in the hook's command line, not in files. Claude Code reads its
+// hooks once, when it starts, and the agent can write its run folder, so a file there could approve the agent's own
+// call. The hook fails closed: anything it cannot read blocks the call.
 import { ruleTool } from './tool-rules';
+
+/** Claude Code defers a call from a hook from this version on (docs/decisions/0080); older ones would run it. */
+export const DEFER_SINCE = '2.1.326';
 
 /** A tool call Claude Code deferred: its id, tool and input, from the result's `deferred_tool_use`. */
 export type DeferredCall = { id: string; tool: string; input: Record<string, unknown> };
@@ -10,17 +16,17 @@ export type DeferredCall = { id: string; tool: string; input: Record<string, unk
 /** A person's decision on a deferred call, as the hook reads it. */
 export type ToolApproval = DeferredCall & { behavior: 'allow' | 'deny'; reason: string | null };
 
-export const APPROVAL_HOOK_FILE = 'approval-hook.mjs';
-export const APPROVALS_FILE = 'approvals.json';
-
 /**
- * The hook. Claude Code starts it only for calls a rule's `if` matches. It answers from the decisions file: the same
- * call (its id), or the same tool with the same input (a call the agent issues again, as it does for the rest of a
- * parallel batch), and defers anything else, or denies it in a run that cannot wait for a person (its third
- * argument is `deny`). Plain Node with no imports beyond node:fs, so a container runs it too.
+ * The hook, run by `node -e` (CommonJS, no imports, so a container runs it too). Its arguments: the decisions as
+ * base64 JSON, and what to do with an undecided call (`defer`, or `deny` in a run that cannot wait for a person).
+ * Claude Code starts it only for calls a rule's `if` matches. A decision answers the same tool with the same input:
+ * the call the person saw, or the same call issued again, as the agent does for the rest of a parallel batch.
  */
-export const APPROVAL_HOOK = `// Written by the software factory for this run: calls the role's ask rules match wait for a person's decision.
-import { existsSync, readFileSync } from 'node:fs';
+export const APPROVAL_HOOK = `const fail = (why) => {
+  process.stderr.write('The approval check could not run (' + why + '), so this call is blocked.\\n');
+  process.exit(2);
+};
+process.on('uncaughtException', (e) => fail(String((e && e.message) || e)));
 const canon = (v) =>
   Array.isArray(v)
     ? '[' + v.map(canon).join(',') + ']'
@@ -29,24 +35,25 @@ const canon = (v) =>
       : JSON.stringify(v);
 // The description is the agent's words about the call, not the call: a call issued again may word it differently.
 const canonical = (input) => {
-  const { description, ...rest } = input ?? {};
+  const { description, ...rest } = input || {};
   return canon(rest);
 };
+let decisions = null;
+try {
+  decisions = JSON.parse(Buffer.from(process.argv[2] || '', 'base64').toString('utf8'));
+} catch {}
+if (!Array.isArray(decisions)) fail('no decisions');
+const mode = process.argv[3];
+if (mode !== 'defer' && mode !== 'deny') fail('no mode');
 let raw = '';
 process.stdin.on('data', (d) => (raw += d));
 process.stdin.on('end', () => {
-  let call = {};
+  let call = null;
   try {
     call = JSON.parse(raw);
   } catch {}
-  let decisions = [];
-  try {
-    const file = process.argv[2];
-    if (file && existsSync(file)) decisions = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {}
-  const same = (d) =>
-    d.id === call.tool_use_id || (d.tool === call.tool_name && canonical(d.input) === canonical(call.tool_input));
-  const d = decisions.find(same);
+  if (!call || typeof call.tool_name !== 'string') fail('no call');
+  const d = decisions.find((x) => x.tool === call.tool_name && canonical(x.input) === canonical(call.tool_input));
   const out = d
     ? {
         permissionDecision: d.behavior === 'allow' ? 'allow' : 'deny',
@@ -55,7 +62,7 @@ process.stdin.on('end', () => {
             ? 'A person approved this call.'
             : 'A person declined this call' + (d.reason ? ': ' + d.reason : '.'),
       }
-    : process.argv[3] === 'deny'
+    : mode === 'deny'
       ? {
           permissionDecision: 'deny',
           permissionDecisionReason:
@@ -66,7 +73,18 @@ process.stdin.on('end', () => {
 });
 `;
 
-const quote = (p: string): string => `"${p.replace(/"/g, '\\"')}"`;
+const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64');
+const quote = (p: string): string => `"${p.replace(/(["\\$`])/g, '\\$1')}"`;
+
+/** The hook's command line: this hook and these decisions, fixed when Claude Code starts (docs/decisions/0086). */
+export function approvalHookCommand(
+  decisions: ToolApproval[],
+  undecided: 'defer' | 'deny',
+  node = 'node',
+): string {
+  const loader = `eval(Buffer.from(process.argv[1],'base64').toString())`;
+  return `${node === 'node' ? 'node' : quote(node)} -e "${loader}" ${b64(APPROVAL_HOOK)} ${b64(JSON.stringify(decisions))} ${undecided}`;
+}
 
 /**
  * The PreToolUse hooks for a role's ask rules, for the run's settings.json: one handler per rule, its tool as the
@@ -75,12 +93,13 @@ const quote = (p: string): string => `"${p.replace(/"/g, '\\"')}"`;
  */
 export function approvalHooks(
   ask: string[],
-  runDir: string,
   undecided: 'defer' | 'deny',
+  decisions: ToolApproval[] = [],
+  node = 'node',
 ): Record<string, unknown> | null {
   const rules = [...new Set(ask.map((r) => r.trim()).filter(Boolean))];
   if (!rules.length) return null;
-  const command = `node ${quote(join(runDir, APPROVAL_HOOK_FILE))} ${quote(join(runDir, APPROVALS_FILE))} ${undecided}`;
+  const command = approvalHookCommand(decisions, undecided, node);
   const byTool = new Map<string, string[]>();
   for (const r of rules) byTool.set(ruleTool(r), [...(byTool.get(ruleTool(r)) ?? []), r]);
   return {

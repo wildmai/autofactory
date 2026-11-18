@@ -348,6 +348,7 @@ export type ToolApproval = {
   role: string;
   tool: string;
   call: string;
+  ref: string;
   rule: string | null;
   createdAt: string;
 };

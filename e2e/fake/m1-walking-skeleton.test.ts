@@ -90,7 +90,7 @@ describe('M1 walking skeleton', () => {
       decisions: Array<{ action: string; ruleId: string }>;
     };
     expect(detail.tasks).toMatchObject([{ key: 'impl', state: 'accepted' }]);
-    expect(detail.runs[0]).toMatchObject({ status: 'succeeded', roleVersion: 1, harnessVersion: '2.1.309' });
+    expect(detail.runs[0]).toMatchObject({ status: 'succeeded', roleVersion: 1, harnessVersion: '2.1.326' });
     expect(detail.checks.map((c) => [c.name, c.ok])).toEqual([
       ['forbidden_paths', true],
       ['test', true],

@@ -10,6 +10,7 @@ import {
   eq,
   inArray,
   migrateUp,
+  not,
   projects,
   runs,
   sql,
@@ -66,12 +67,13 @@ import { integrateJob, killJob, tickJob } from './jobs/pipeline';
 import { type JobQueue, PgBossQueue, type QueueName } from './jobs/queue';
 import { type TidyData, tidyJob } from './jobs/tidy';
 import { actJob, checksJob, harnessJob } from './jobs/work';
+import { liveLease, newLeaseOwner, releaseOwner, startLeaseLoop } from './leases';
 import { LogBuffer, type Logger, createLogger } from './logger';
 import { type MaintenanceData, jevHealth, maintenanceJob } from './maintenance';
 import { type NotifyData, notifyJob } from './notify';
 import { OutboxSender } from './outbox';
 import { type LearnJobData, learnJob } from './preferences';
-import { RESUMABLE_ITEM_STATES, resumeItemStep, resumeTask } from './resume';
+import { RESUMABLE_ITEM_STATES, reapDeadRuns, resumeItemStep, resumeTask } from './resume';
 import { releaseRetiredEscalations } from './retired';
 import { schedulesJob, syncSchedules } from './schedules';
 import { createJevJudgments, jevClientFor } from './strategies/jev';
@@ -145,7 +147,27 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   const fakeDir = env.FACTORY_FAKE_HARNESS;
   // Docs/decisions/0081: agents' gh reads go through the broker, which listens once the HTTP server does.
   let brokerUrl: string | null = null;
-  const ghBroker = new GhBroker({ url: () => brokerUrl, logger, ghBin: o.ghBin });
+  let stopLeases: (() => void) | null = null;
+  const ghBroker = new GhBroker({
+    url: () => brokerUrl,
+    logger,
+    ghBin: o.ghBin,
+    async repoFor(runId) {
+      const [r] = await database.db
+        .select({ config: projects.config })
+        .from(runs)
+        .innerJoin(workItems, eq(workItems.id, runs.workItemId))
+        .innerJoin(projects, eq(projects.id, workItems.projectId))
+        .where(eq(runs.id, runId));
+      if (!r) return null;
+      const config = configOf({ config: r.config } as ProjectRow);
+      if (config.bindings.github) return `${config.bindings.github.owner}/${config.bindings.github.repo}`;
+      const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(\.git)?\/?$/.exec(
+        config.bindings.repo_url ?? '',
+      );
+      return m ? `${m[1]}/${m[2]}` : null;
+    },
+  });
   const adapterOpts = {
     factoryHome: env.FACTORY_HOME,
     resolveSecret: async (name: string) => (await secrets.get(name)) ?? '',
@@ -271,6 +293,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     judgments: undefined as unknown as Judgments,
     supervisor: undefined as unknown as Supervisor,
     runs: new RunRegistry(),
+    leaseOwner: newLeaseOwner(),
     ghBroker,
     containerRuntime: false,
     claudeAgentsDir: o.claudeAgentsDir ?? null,
@@ -307,7 +330,8 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   const consumer = new AbortController();
   let started: Mode | null = null;
   let watchdog: Watchdog | null = null;
-  const lanes = new Lanes();
+  // Docs/decisions/0085: lanes hold slots in the database, so their limits hold across processes.
+  const lanes = new Lanes({ db: database.db, owner: ctx.leaseOwner });
 
   async function startWorkers(): Promise<void> {
     const wrap =
@@ -438,7 +462,8 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     await queue.work(
       'interact',
       { concurrency: 4 },
-      // Docs/decisions/0079: one liaison at a time per conversation; it answers every message waiting there.
+      // Docs/decisions/0079, 0085: one liaison at a time per conversation, across processes (a lane lease); it
+      // answers every message waiting there.
       wrap('interact', (d: InteractData) => lanes.run(interactLane(d), 1, () => interactJob(ctx, d))),
     );
     // Docs/decisions/0060: a pull request behind or conflicting with the default branch is brought up to date.
@@ -520,7 +545,12 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     });
     every(o.loops?.tickMs ?? 5_000, () => queue.send('tick', {}, { singletonKey: 'tick' }));
     every(o.loops?.schedulesMs ?? 30_000, async () => {
-      if ((await schedulesJob(ctx)) > 0) ctx.notify();
+      // A schedule that fails does not keep workers' timers from firing (docs/decisions/0086).
+      try {
+        if ((await schedulesJob(ctx)) > 0) ctx.notify();
+      } catch (err) {
+        logger.error({ err }, 'schedules pass failed');
+      }
       // Docs/decisions/0083: workers' timers.
       await fireDueTimers(ctx);
     });
@@ -572,6 +602,25 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
           await jevHealth(ctx, p).catch((err) => logger.warn({ err, project: p.slug }, 'Jev check failed'));
       })();
       if (mode !== 'api') {
+        // Docs/decisions/0085: this process's runs hold leases; kill requests reach them on each renewal.
+        // Docs/decisions/0086: the lanes' slots are renewed with the runs, and every half minute the runs of a
+        // process that died are failed and their items resumed, without waiting for the poll.
+        let swept = 0;
+        stopLeases = startLeaseLoop(
+          database.db,
+          ctx.leaseOwner,
+          {
+            liveIds: () => ctx.runs.liveIds(),
+            abort: (id) => ctx.runs.abort(id),
+            heldSlots: () => lanes.heldSlots(),
+          },
+          logger,
+          async () => {
+            if (Date.now() - swept < 30_000) return;
+            swept = Date.now();
+            await reapDeadRuns(ctx);
+          },
+        );
         await recover(ctx);
         await startWorkers();
         // Docs/decisions/0054: one consumer receives every Feishu message for all projects.
@@ -603,31 +652,38 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     },
     async stop() {
       watchdog?.stop();
+      stopLeases?.();
       for (const t of timers) clearInterval(t);
       consumer.abort();
       ctx.runs.killAll();
       brokerUrl = null;
       if (server) await server.close();
       if (started) await queue.stop();
+      // Docs/decisions/0086: what this process still held, another one recovers at once, not a lease period later.
+      if (started && started !== 'api')
+        await releaseOwner(database.db, ctx.leaseOwner).catch((err) =>
+          logger.warn({ err }, 'could not release leases'),
+        );
       await database.close();
     },
   };
 }
 
 /**
- * Section 6.4: on boot, runs still marked running with no live process become failed with error
- * orchestrator_restart (handled by R2), and jobs for in-flight states, needs_info's clarify run included, are
- * re-enqueued (duplicates are dropped by their singleton keys). Jobs the previous process left active are failed
- * first: until they expire they would hold those keys, and the item would wait hours (docs/decisions/0033). One
- * worker process per database is assumed, so nothing active at boot is alive.
+ * Section 6.4, as amended by docs/decisions/0085: on boot, only work no live process holds is recovered. Active jobs
+ * whose heartbeat lapsed (or that predate heartbeats) are failed, so their singleton keys can be sent again; runs
+ * still marked running whose lease lapsed become failed with error orchestrator_restart (handled by R2); tasks with
+ * neither a live run nor a job are resumed, and jobs for in-flight item states, needs_info's clarify run included,
+ * are re-enqueued (duplicates are dropped by their singleton keys). Another process's live work is left alone.
  */
-export async function recover(ctx: AppContext): Promise<void> {
-  const abandoned = (await ctx.queue.queued()).filter((j) => j.state === 'active');
+export async function recover(ctx: AppContext, now?: Date): Promise<void> {
+  const queued = await ctx.queue.queued();
+  const abandoned = queued.filter((j) => j.state === 'active' && !j.alive);
   if (abandoned.length) await ctx.queue.failAbandoned(abandoned, 'orchestrator_restart');
   const stale = await ctx.db
     .select()
     .from(runs)
-    .where(inArray(runs.status, [...OPEN_RUNNING]));
+    .where(and(inArray(runs.status, [...OPEN_RUNNING]), not(liveLease(now))));
   for (const r of stale) {
     if (ctx.runs.isLive(r.id)) continue;
     await ctx.db
@@ -635,10 +691,26 @@ export async function recover(ctx: AppContext): Promise<void> {
       .set({ status: 'failed', error: 'orchestrator_restart', endedAt: new Date() })
       .where(eq(runs.id, r.id));
   }
-  const stuck = await ctx.db
-    .select()
-    .from(tasks)
-    .where(inArray(tasks.state, ['running', 'checking', 'deciding']));
+  // A job another process still holds keeps its task (and item) busy.
+  const busy = new Set<string>();
+  for (const j of queued)
+    if (j.state !== 'active' || j.alive)
+      for (const k of ['workItemId', 'taskId'] as const)
+        if (typeof j.data[k] === 'string') busy.add(j.data[k]);
+  const live = new Set(
+    (
+      await ctx.db
+        .select({ taskId: runs.taskId })
+        .from(runs)
+        .where(and(inArray(runs.status, [...OPEN_RUNNING]), liveLease(now)))
+    ).map((r) => r.taskId),
+  );
+  const stuck = (
+    await ctx.db
+      .select()
+      .from(tasks)
+      .where(inArray(tasks.state, ['running', 'checking', 'deciding']))
+  ).filter((t) => !busy.has(t.id) && !live.has(t.id));
   for (const t of stuck) await resumeTask(ctx, t, 'orchestrator_restart');
   const items = await ctx.db
     .select()
@@ -649,7 +721,7 @@ export async function recover(ctx: AppContext): Promise<void> {
         RESUMABLE_ITEM_STATES.filter((s) => s !== 'in_progress'),
       ),
     );
-  for (const w of items) await resumeItemStep(ctx, w);
+  for (const w of items) if (!busy.has(w.id)) await resumeItemStep(ctx, w);
   // Docs/decisions/0066: work the retired change-size limit escalated is decided again.
   await releaseRetiredEscalations(ctx).catch((err) =>
     ctx.logger.error({ err }, 'could not release work escalated by a retired check'),

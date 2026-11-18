@@ -49,6 +49,8 @@ describe('migrations', () => {
         'findings',
         'inbound_events',
         'judgments',
+        // docs/decisions/0085
+        'lane_leases',
         'outbox',
         'plans',
         // docs/decisions/0048
@@ -74,7 +76,7 @@ describe('migrations', () => {
     await migrateDown(database.db);
     expect(await tableNames()).toEqual([]);
     await migrateUp(database.db);
-    expect((await tableNames()).length).toBe(26);
+    expect((await tableNames()).length).toBe(27);
   });
 });
 

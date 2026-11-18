@@ -1,6 +1,6 @@
 # 0084 — How loud the factory is, and proactive features that keep their place only while people want them
 
-Status: accepted. Adds `GET /api/projects/:id/noise`, a "How loud" card on the Monitor, the `proactive.quieted` and
+Status: accepted; amended by 0086. Adds `GET /api/projects/:id/noise`, a "How loud" card on the Monitor, the `proactive.quieted` and
 `proactive.resumed` events, and a marker on follow-up proposals (section 7.4). Prompted by Anthropic's "Building
 always-on agents" (November 2026): start quiet, measure how often the agent's messages are wanted, and tune its
 proactivity on that evidence rather than by feel.

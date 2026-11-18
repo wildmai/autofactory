@@ -330,7 +330,8 @@ export async function askFactory(ctx: AppContext, msg: ProjectMessage): Promise<
       actor: `${who} (${CHANNEL_LABEL[m.channel]})`,
       canCommand: true,
       canRequest: m.canRequest,
-      thread: m.rootMessageId ?? m.messageId,
+      // The console's chat has no threads: it is one conversation, so its messages take one lane (0079, 0086).
+      thread: m.channel === 'console' ? `chat:${m.chatId}` : (m.rootMessageId ?? m.messageId),
     } satisfies InteractData,
     { singletonKey: `interact:${m.channel}:${m.messageId}` },
   );

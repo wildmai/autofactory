@@ -1,6 +1,6 @@
 # 0082 — What the factory remembers stays tidy: a weekly review merges and supersedes preferences
 
-Status: accepted. Extends 0048 (project preferences). Adds the `preference_review` contract (section 12), the
+Status: accepted; amended by 0086. Extends 0048 (project preferences). Adds the `preference_review` contract (section 12), the
 `factory:preferences` built-in schedule (section 15), the `restore` command (section 7.5),
 `preferences.retired_reason` (section 5, migration 0012) and a Preferences card in the console's Settings. Prompted by
 Anthropic's "Building always-on agents" (November 2026): a later process reviews what the agent stored, replacing

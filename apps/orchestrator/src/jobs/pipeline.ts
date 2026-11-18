@@ -7,6 +7,7 @@ import { integrationBranch } from '@factory/workspace';
 import { checkCacheFor } from '../check-cache';
 import { type AppContext, configOf, loadProject } from '../context';
 import { latestRun } from '../effects';
+import { requestKill } from '../leases';
 import { enqueueOutbox, linkRef, linkText } from '../outbox';
 import { projectPath } from '../project-dir';
 import { openInternalIssue } from '../schedules';
@@ -185,8 +186,10 @@ export async function killJob(
   ctx: AppContext,
   data: { workItemId?: string; taskId?: string },
 ): Promise<void> {
+  // Docs/decisions/0085: marked in the database, so the process that holds each run aborts it on its next renewal.
+  const marked = await requestKill(ctx.db, data);
   const n = ctx.runs.kill(data);
-  ctx.logger.info({ ...data, killed: n }, 'kill');
+  ctx.logger.info({ ...data, killed: n, marked }, 'kill');
 }
 
 export { configOf };

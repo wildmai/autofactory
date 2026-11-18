@@ -1,6 +1,6 @@
 # 0083 — A worker can wait: a blocked report may set a timer, and the task resumes when it fires
 
-Status: accepted. Adds `wait` to the `work_report` contract (section 12), the task state `waiting` with the events
+Status: accepted; amended by 0086. Adds `wait` to the `work_report` contract (section 12), the task state `waiting` with the events
 `run.waiting` and `timer.fired` and the effects `timer.set` and `timer.cancel` (section 6.2), the `timers` table
 (section 5, migration 0013) and the `wake` command (section 7.5). Prompted by Anthropic's "Building always-on agents"
 (November 2026): a run can schedule its own future wake-up instead of polling or giving up.

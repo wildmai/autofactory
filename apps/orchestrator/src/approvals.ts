@@ -25,13 +25,26 @@ import { enqueueOutbox } from './outbox';
 
 type ApprovalRow = typeof toolApprovals.$inferSelect;
 
-/** What the call does, as people read it: a shell command, a path, or the input. */
+/**
+ * What the call does, as people read it: a shell command, or the tool and its whole input (a file's content, every
+ * argument of an MCP tool), so a person approves what runs (docs/decisions/0086).
+ */
 export function callText(tool: string, input: Record<string, unknown>): string {
-  if (typeof input.command === 'string') return input.command;
-  if (typeof input.file_path === 'string') return `${tool} ${input.file_path}`;
-  const json = JSON.stringify(input);
-  return `${tool} ${json.length > 1500 ? `${json.slice(0, 1499)}…` : json}`;
+  const { description: _, ...rest } = input;
+  if (
+    tool === 'Bash' &&
+    typeof input.command === 'string' &&
+    Object.keys(rest).every((k) => k === 'command' || k === 'timeout' || k === 'run_in_background')
+  )
+    return input.command;
+  const json = JSON.stringify(rest, null, 1);
+  return `${tool} ${json.length > 4000 ? `${json.slice(0, 3999)}…` : json}`;
 }
+
+const REF = /^#[0-9a-f]{6,32}$/i;
+
+/** The short reference people may give a call (`#1a2b3c`), as the first characters of its id. */
+export const approvalRef = (id: string): string => `#${id.replace(/-/g, '').slice(0, 8)}`;
 
 /** A fence longer than any backtick run in the text, so the agent's command cannot end it. */
 function fenced(text: string): string {
@@ -55,7 +68,10 @@ export async function holdForApproval(
     ask: string[];
   },
 ): Promise<void> {
+  class NotHeld extends Error {}
   await withTx(ctx.database.pool, async (tx) => {
+    // The same call deferred again (a session resumed without its decision) asks again, rather than leaving the task
+    // held with nothing to decide (docs/decisions/0086).
     const [row] = await tx.db
       .insert(toolApprovals)
       .values({
@@ -70,7 +86,19 @@ export async function holdForApproval(
         input: a.call.input,
         rule: matchingAskRule(a.ask, a.call),
       })
-      .onConflictDoNothing()
+      .onConflictDoUpdate({
+        target: [toolApprovals.sessionId, toolApprovals.toolUseId],
+        set: {
+          runId: a.runId,
+          tool: a.call.tool,
+          input: a.call.input,
+          status: 'pending',
+          decidedBy: null,
+          reason: null,
+          decidedAt: null,
+          createdAt: new Date(),
+        },
+      })
       .returning();
     await appendEvent(tx.db, {
       projectId: a.item.projectId,
@@ -85,7 +113,11 @@ export async function holdForApproval(
         rule: row?.rule ?? null,
       },
     });
-    await ctx.engine.task(a.task.id, { type: 'run.deferred' }, { tx, data: { run_id: a.runId } });
+    // A task that is no longer running (stopped as the run ended) is not held: nothing is recorded.
+    const t = await ctx.engine.task(a.task.id, { type: 'run.deferred' }, { tx, data: { run_id: a.runId } });
+    if (!t) throw new NotHeld();
+  }).catch((err) => {
+    if (!(err instanceof NotHeld)) throw err;
   });
 }
 
@@ -112,7 +144,7 @@ export async function askForApproval(tx: TxContext, item: WorkItemRow, task: Tas
     '',
     fenced(call),
     '',
-    `${row.rule ? `The role's rule \`${row.rule}\` asks first. ` : ''}Reply \`/factory allow ${key}\` to let it run, or \`/factory deny ${key} <why>\` to decline it; the agent then carries on where it stopped. The console's approvals list has the same choice.`,
+    `${row.rule ? `The role's rule \`${row.rule}\` asks first. ` : ''}Reply \`/factory allow ${key} ${approvalRef(row.id)}\` to let it run, or \`/factory deny ${key} ${approvalRef(row.id)} <why>\` to decline it; the agent then carries on where it stopped. The console's approvals list has the same choice.`,
   ].join('\n');
   await enqueueOutbox(tx.db, {
     projectId: item.projectId,
@@ -130,15 +162,39 @@ export async function askForApproval(tx: TxContext, item: WorkItemRow, task: Tas
 
 /** Effect `approval.cancel`: the held task ended (stopped, cancelled, replanned) before anyone decided. */
 export async function cancelApprovals(tx: TxContext, task: TaskRow): Promise<void> {
-  await tx.db
+  const cancelled = await tx.db
     .update(toolApprovals)
     .set({ status: 'cancelled', decidedAt: new Date() })
-    .where(and(eq(toolApprovals.taskId, task.id), eq(toolApprovals.status, 'pending')));
+    .where(and(eq(toolApprovals.taskId, task.id), eq(toolApprovals.status, 'pending')))
+    .returning({ projectId: toolApprovals.projectId });
+  if (!cancelled.length) return;
+  await closeAttention(tx, cancelled[0]!.projectId, task.workItemId);
+}
+
+/** The attention item was the approvals'; once none waits, it closes. Anything else that needs people keeps its own. */
+async function closeAttention(tx: TxContext, projectId: string, workItemId: string): Promise<void> {
+  const [now] = await tx.db
+    .select({ state: workItems.state })
+    .from(workItems)
+    .where(eq(workItems.id, workItemId));
+  const others = await tx.db
+    .select({ id: toolApprovals.id })
+    .from(toolApprovals)
+    .where(and(eq(toolApprovals.workItemId, workItemId), eq(toolApprovals.status, 'pending')));
+  if (now?.state === 'in_progress' && !others.length)
+    await appendEvent(tx.db, {
+      projectId,
+      workItemId,
+      type: 'attention.changed',
+      data: { open: false, reason: null, state: now.state },
+    });
 }
 
 /**
- * `/factory allow [task]` and `/factory deny [task] [reason]`: decide the held call and make the task ready, so its
- * next run resumes the session. The task key may be left out while only one task is held. Returns why it cannot.
+ * `/factory allow [task] [#ref]` and `/factory deny [task] [#ref] [reason]`: decide the held call and make the task
+ * ready, so its next run resumes the session. The task key may be left out while only one task is held. `#ref` names
+ * the call (the comment and the console give it): a decision for a call that no longer waits is refused, so it never
+ * lands on a newer call nobody has seen (docs/decisions/0086). Returns why it cannot.
  */
 export async function decideApproval(
   ctx: AppContext,
@@ -160,14 +216,21 @@ export async function decideApproval(
     if (held.length > 1)
       return `several tasks wait for approval (${keys}): name one, like \`/factory ${a.behavior} ${held[0]!.key}\``;
     // With one held task, `allow` takes no other words: a word that is not its key names something else.
-    if (a.behavior === 'allow' && first) return `no task \`${first}\` is waiting for approval; ${keys} is`;
+    if (a.behavior === 'allow' && first && !REF.test(first))
+      return `no task \`${first}\` is waiting for approval; ${keys} is`;
     task = held[0]!;
     words = a.words;
   }
   const pending = await pendingOf(tx.db, task.id);
   if (!pending) return `task \`${task.key}\` has no call waiting for approval`;
+  const ref = REF.test(words[0] ?? '') ? words[0]!.toLowerCase() : null;
+  if (ref) {
+    words = words.slice(1);
+    if (!pending.id.replace(/-/g, '').startsWith(ref.slice(1)))
+      return `call ${ref} of task \`${task.key}\` no longer waits; the one waiting now is ${approvalRef(pending.id)}: read it before deciding`;
+  }
   const reason = a.behavior === 'deny' ? words.join(' ').trim() || null : null;
-  await tx.db
+  const updated = await tx.db
     .update(toolApprovals)
     .set({
       status: a.behavior === 'allow' ? 'allowed' : 'denied',
@@ -175,7 +238,9 @@ export async function decideApproval(
       reason,
       decidedAt: new Date(),
     })
-    .where(and(eq(toolApprovals.id, pending.id), eq(toolApprovals.status, 'pending')));
+    .where(and(eq(toolApprovals.id, pending.id), eq(toolApprovals.status, 'pending')))
+    .returning({ id: toolApprovals.id });
+  if (!updated.length) return `call ${approvalRef(pending.id)} of task \`${task.key}\` was decided already`;
   await appendEvent(tx.db, {
     projectId: item.projectId,
     workItemId: item.id,
@@ -191,22 +256,7 @@ export async function decideApproval(
     },
   });
   await ctx.engine.task(task.id, { type: 'approval.decided' }, { tx, data: { approval: pending.id } });
-  // The attention item was the approval's; anything else that needs people keeps its own.
-  const [now] = await tx.db
-    .select({ state: workItems.state })
-    .from(workItems)
-    .where(eq(workItems.id, item.id));
-  const others = await tx.db
-    .select({ id: toolApprovals.id })
-    .from(toolApprovals)
-    .where(and(eq(toolApprovals.workItemId, item.id), eq(toolApprovals.status, 'pending')));
-  if (now?.state === 'in_progress' && !others.length)
-    await appendEvent(tx.db, {
-      projectId: item.projectId,
-      workItemId: item.id,
-      type: 'attention.changed',
-      data: { open: false, reason: null, state: now.state },
-    });
+  await closeAttention(tx, item.projectId, item.id);
   return null;
 }
 
@@ -215,7 +265,10 @@ export async function decideApproval(
  * resumes the session with no prompt and that decision. Only that run's decisions go to the hook: an allow is for
  * one call (and the same call issued again), never for the same command in a later cycle. Null for any other run.
  */
-export async function continuationOf(db: Db, task: TaskRow): Promise<ToolApproval[] | null> {
+export async function continuationOf(
+  db: Db,
+  task: TaskRow,
+): Promise<{ decisions: ToolApproval[]; rules: string[] } | null> {
   if (!task.sessionId) return null;
   const [last] = await db
     .select({ id: runs.id, status: runs.status })
@@ -229,13 +282,18 @@ export async function continuationOf(db: Db, task: TaskRow): Promise<ToolApprova
     .from(toolApprovals)
     .where(and(eq(toolApprovals.runId, last.id), inArray(toolApprovals.status, ['allowed', 'denied'])));
   if (!decided.length) return null;
-  return decided.map((d) => ({
-    id: d.toolUseId,
-    tool: d.tool,
-    input: d.input as Record<string, unknown>,
-    behavior: d.status === 'allowed' ? 'allow' : 'deny',
-    reason: d.reason,
-  }));
+  return {
+    decisions: decided.map((d) => ({
+      id: d.toolUseId,
+      tool: d.tool,
+      input: d.input as Record<string, unknown>,
+      behavior: d.status === 'allowed' ? 'allow' : 'deny',
+      reason: d.reason,
+    })),
+    // The rules that held these calls, so the hook still answers them if the role's rules changed meanwhile: a
+    // declined call is never run because its rule was removed while it waited (docs/decisions/0086).
+    rules: [...new Set(decided.flatMap((d) => (d.rule ? [d.rule] : [])))],
+  };
 }
 
 export type PendingApproval = {
@@ -247,6 +305,7 @@ export type PendingApproval = {
   role: string;
   tool: string;
   call: string;
+  ref: string;
   rule: string | null;
   createdAt: string;
 };
@@ -269,6 +328,7 @@ export async function pendingApprovals(db: Db, projectId: string): Promise<Pendi
     role: task.roleId,
     tool: a.tool,
     call: callText(a.tool, a.input as Record<string, unknown>),
+    ref: approvalRef(a.id),
     rule: a.rule,
     createdAt: a.createdAt.toISOString(),
   }));

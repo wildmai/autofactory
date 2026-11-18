@@ -391,7 +391,6 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   // Docs/decisions/0083: after a wait, the run is told it is over, what it was for, and how many waits are left.
   const woke = approvals ? null : await wakeNote(ctx.db, task);
   const prompt = approvals ? '' : woke ? `${woke}\n\n${resumed.text}` : resumed.text;
-  if (woke) await markResumed(ctx.db, task);
 
   const adapter = ctx.harnesses[task.harness];
   const runId = newId();
@@ -468,7 +467,13 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         runId,
         projectSlug: project.slug,
         cwd: path,
-        role,
+        // Docs/decisions/0086: the rules that held the decided calls stay on, whatever the role says now.
+        role: approvals
+          ? {
+              ...role,
+              tools: { ...role.tools, ask: [...new Set([...(role.tools.ask ?? []), ...approvals.rules])] },
+            }
+          : role,
         prompt,
         outputSchema: getSchema(role.outputSchema),
         resumeSessionId: task.sessionId ?? undefined,
@@ -479,7 +484,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         container: sandboxFor(ctx.env, config, role),
         // Docs/decisions/0080: a task can wait for a person, so a call the role's ask rules match holds it.
         canDefer: true,
-        ...(approvals ? { approvals } : {}),
+        ...(approvals ? { approvals: approvals.decisions } : {}),
       },
       publish,
       controller.signal,
@@ -487,6 +492,8 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   } finally {
     ctx.runs.release(runId);
   }
+  // The note was delivered once the run ran; a run that died on the way gets it again (docs/decisions/0086).
+  if (woke) await markResumed(ctx.db, task);
   noteUsageLimit(ctx, task.harness as HarnessKind, result);
 
   const cancelled = result.error === 'cancelled';

@@ -73,7 +73,7 @@ beforeEach(async () => {
         config: {
           project: { slug, name: 'M', timezone: 'UTC' },
           bindings: { github: { owner: 'acme', repo: 'sandbox' }, repo_url: bareRemote() },
-          harnesses: { claude_code: { pinned_version: '2.1.309' } },
+          harnesses: { claude_code: { pinned_version: '2.1.326' } },
         },
       })
     ).json as { id: string }
@@ -188,7 +188,7 @@ describe('harness health', () => {
     process.env.FAKE_CLAUDE_VERSION = '2.1.400';
     try {
       const [claude] = await harnessHealth(app.ctx, await project());
-      expect(claude).toMatchObject({ ok: false, version: '2.1.400', pinned: '2.1.309' });
+      expect(claude).toMatchObject({ ok: false, version: '2.1.400', pinned: '2.1.326' });
       expect(app.ctx.harnessAvailable('claude_code', configOf(await project()))).toBe(false);
     } finally {
       Reflect.deleteProperty(process.env, 'FAKE_CLAUDE_VERSION');

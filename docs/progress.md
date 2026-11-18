@@ -975,3 +975,34 @@ limit survives a restart. Check runs take lane slots, and the ledger prunes old 
   unwanted (`proactive.quieted`); Resume on the card starts the record over. Proposals carry a
   `kind=proposal from=<item>` marker so the work item made from one is found.
 - Tests: noise (unit), watchers and main-health quiet paths, console API.
+
+## Leases, not guesses (0085)
+
+- Every pg-boss queue has a job heartbeat (a minute since 0086; existing queues are updated at start): a dead
+  process's jobs fail in a minute or two instead of holding their keys for hours.
+- Runs hold leases (`runs.lease_owner`, `lease_until`, renewed every 10 s); kills are requests in the database
+  (`kill_requested_at`) that the holding process acts on. Lanes (one liaison per conversation, per-project shares,
+  the merge worktree) hold slots in `lane_leases` (migration 0014).
+- Boot recovers only lapsed jobs and runs; the stall check reads leases and waits one lease period, not two minutes.
+- pg-boss `groupConcurrency` was measured and rejected (a snapshot count; up to six of one group at once).
+- Tests: leases, lanes across two owners, job heartbeats, recovery of live vs dead work, fake e2e stall and restart.
+
+## What a review of 0079–0085 found (0086)
+
+- A review of 0079–0085 found ways around three of their boundaries; each was reproduced, then fixed:
+  - **gh broker:** it now parses gh's way from a per-command flag allowlist. The command comes first; there are no
+    hosts or URLs, no `@file` fields and no GraphQL mutations. It runs in its own folder with `GH_REPO`.
+  - **The factory's git:** the login goes only to network commands, and only for the remote's host. Hooks and
+    fsmonitor never run; config an agent wrote is removed first; the factory's secrets are kept out of git's
+    environment.
+  - **Approval hook:** the code and decisions are in the hook's command, read once at start, and it fails closed.
+    Decisions name the call (`#ref`), and stale or second ones are refused. It needs Claude Code 2.1.326.
+- Also fixed:
+  - the console's liaison lane;
+  - preference reviews: the trigger, the cursor, merged dates, restored preferences left alone;
+  - refused waits and timers;
+  - noise: only a person's ending is unwanted; tracker comments counted once; merges count as answers;
+  - leases: the database clock, only held lane slots renewed, a dead-run sweep every half minute, release on stop,
+    a one-minute job heartbeat.
+- The fake Claude reports 2.1.326 (the approval rules' minimum).
+

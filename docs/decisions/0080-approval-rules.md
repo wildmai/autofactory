@@ -1,6 +1,6 @@
 # 0080 — Approval rules: a call a person must approve pauses the run, and the same session goes on
 
-Status: accepted. Adds `tools.ask` to role specs (section 9), the task state `held` and two task events to section
+Status: accepted; amended by 0086. Adds `tools.ask` to role specs (section 9), the task state `held` and two task events to section
 6.2, the run status `deferred` and the `tool_approvals` table (section 5, migration 0011), and the commands
 `allow` and `deny` (section 7.5). Prompted by Anthropic's "Building always-on agents" (November 2026): an unattended
 run that reaches a consequential action defers the call, the person's answer comes back as an event, and a new run

@@ -242,6 +242,11 @@ export const runs = pgTable(
     sessionId: text('session_id'),
     startedAt: tstz('started_at'),
     endedAt: tstz('ended_at'),
+    /** Docs/decisions/0085: the process that runs it, and until when its lease holds (renewed every 10 s). */
+    leaseOwner: text('lease_owner'),
+    leaseUntil: tstz('lease_until'),
+    /** Docs/decisions/0085: a stop, replan or supersede asked for it to be killed, wherever it runs. */
+    killRequestedAt: tstz('kill_requested_at'),
     usage: jsonb('usage'),
     transcriptPath: text('transcript_path'),
     output: jsonb('output'),
@@ -483,6 +488,22 @@ export const preferences = pgTable(
     retiredAt: tstz('retired_at'),
   },
   (t) => [unique('preferences_project_number').on(t.projectId, t.number)],
+);
+
+/**
+ * Docs/decisions/0085: a lane's slots across processes (one liaison per conversation, a project's share of a queue,
+ * the item's merge worktree). A job holds a free slot while it runs; its process renews the lease, and a slot whose
+ * holder died lapses.
+ */
+export const laneLeases = pgTable(
+  'lane_leases',
+  {
+    lane: text('lane').notNull(),
+    slot: integer('slot').notNull(),
+    owner: text('owner').notNull(),
+    leaseUntil: tstz('lease_until').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.lane, t.slot] })],
 );
 
 /**

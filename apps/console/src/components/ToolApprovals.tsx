@@ -13,7 +13,11 @@ function Approval({ a, projectId }: { a: ToolApproval; projectId: string }) {
     const words = command === 'deny' ? reason.trim().split(/\s+/).filter(Boolean) : [];
     const ok = await act(
       command === 'allow' ? `${a.taskKey} goes on with the call` : `${a.taskKey} goes on without it`,
-      () => api('POST', `/api/work-items/${a.workItemId}/commands`, { command, args: [a.taskKey, ...words] }),
+      () =>
+        api('POST', `/api/work-items/${a.workItemId}/commands`, {
+          command,
+          args: [a.taskKey, a.ref, ...words],
+        }),
     );
     setBusy(false);
     if (ok) void queryClient.invalidateQueries({ queryKey: ['tool-approvals', projectId] });

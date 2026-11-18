@@ -1,3 +1,4 @@
+import { newId, outbox } from '@factory/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type TestApp, createTestApp, skeleton } from '../src/testing';
 
@@ -132,6 +133,29 @@ describe('console API', () => {
     expect(
       (await app.request('GET', '/api/projects/00000000-0000-0000-0000-000000000000/noise')).status,
     ).toBe(404);
+    // Docs/decisions/0086: only a quiet feature resumes, and only in a project that exists.
+    const notQuiet = await app.request('POST', `/api/projects/${projectId}/proactive/follow_ups/resume`, {});
+    expect(notQuiet.status).toBe(409);
+    expect(
+      (
+        await app.request(
+          'POST',
+          '/api/projects/00000000-0000-0000-0000-000000000000/proactive/follow_ups/resume',
+          {},
+        )
+      ).status,
+    ).toBe(404);
+    for (const days of [30, 25, 20])
+      await app.ctx.db.insert(outbox).values({
+        id: newId(),
+        projectId,
+        provider: 'github',
+        op: 'issue.create',
+        payload: { op: { op: 'issue.create', title: `Follow-ups ${days}`, body: 'b' } },
+        idempotencyKey: `${newId()}:proposal`,
+        status: 'sent',
+        createdAt: new Date(Date.now() - days * 86_400_000),
+      });
     const resumed = await app.request('POST', `/api/projects/${projectId}/proactive/follow_ups/resume`, {});
     expect(resumed.json).toEqual({ resumed: 'follow_ups' });
     expect(

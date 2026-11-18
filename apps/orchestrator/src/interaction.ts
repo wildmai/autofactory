@@ -260,7 +260,9 @@ export async function interactJob(ctx: AppContext, d: InteractData): Promise<voi
     const r = await applyCommand(ctx, {
       item: fresh ?? item,
       actor: msg.messageId === d.messageId ? d.actor : actorOf(msg),
-      sourceId: `interact:${msg.channel}:${messageId}`,
+      // Keyed by the batch's oldest message, which stays the same if this job dies after the action and runs again
+      // with a newer message added: the action is applied once (docs/decisions/0086).
+      sourceId: `interact:${batch[0]!.channel}:${batch[0]!.messageId ?? messageId}`,
       parsed: checkCommand(out.action, args),
       hasWriteAccess: d.canCommand,
       reply: false,

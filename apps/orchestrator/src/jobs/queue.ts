@@ -28,7 +28,17 @@ export const QUEUES = [
 ] as const;
 export type QueueName = (typeof QUEUES)[number];
 
-export type SendOptions = { singletonKey: string; startAfter?: Date | number; tx?: { exec: SqlExecutor } };
+export type SendOptions = {
+  singletonKey: string;
+  startAfter?: Date | number;
+  tx?: { exec: SqlExecutor };
+};
+/**
+ * Docs/decisions/0085: a job's lease. pg-boss renews it while the handler runs and fails the job once it lapses.
+ * Docs/decisions/0086: a minute, so a database that stalls for half a minute does not fail live jobs (which a retry
+ * would then run twice); pg-boss does not stop the handler of a job it failed.
+ */
+export const JOB_HEARTBEAT_SECONDS = 60;
 export type JobHandler<T> = (data: T, job: { id: string; retryCount: number }) => Promise<void>;
 /** A job waiting or running: what the resume pass reads to tell a stalled item from a busy one (0033). */
 export type QueuedJob = {
@@ -37,6 +47,8 @@ export type QueuedJob = {
   data: Record<string, unknown>;
   state: 'created' | 'retry' | 'active';
   startedOn: Date | null;
+  /** Docs/decisions/0085: an active job whose heartbeat is fresh, in whichever process runs it. */
+  alive: boolean;
 };
 
 export interface JobQueue {
@@ -79,13 +91,16 @@ export class PgBossQueue implements JobQueue {
   async start(): Promise<void> {
     await this.boss.start();
     for (const name of QUEUES) {
-      await this.boss.createQueue(name, {
-        policy: 'exclusive',
+      const options = {
         retryLimit: NO_RETRY.has(name) ? 0 : 3,
         retryDelay: 5,
         retryBackoff: true,
         expireInSeconds: NO_RETRY.has(name) ? 4 * 3600 : 15 * 60,
-      });
+        heartbeatSeconds: JOB_HEARTBEAT_SECONDS,
+      };
+      await this.boss.createQueue(name, { policy: 'exclusive', ...options });
+      // A queue made by an earlier version keeps its options until they are updated (docs/decisions/0085).
+      await this.boss.updateQueue(name, options);
     }
   }
 
@@ -105,8 +120,10 @@ export class PgBossQueue implements JobQueue {
 
   async queued(): Promise<QueuedJob[]> {
     const r = await this.boss.getDb().executeSql(
-      `select id::text as id, name, data, state::text as state, started_on from pgboss.job
-        where state in ('created', 'retry', 'active')`,
+      `select id::text as id, name, data, state::text as state, started_on,
+          state = 'active' and heartbeat_seconds is not null
+            and coalesce(heartbeat_on, started_on) > now() - heartbeat_seconds * 2 * interval '1 second' as alive
+        from pgboss.job where state in ('created', 'retry', 'active')`,
     );
     return (
       r.rows as Array<{
@@ -115,6 +132,7 @@ export class PgBossQueue implements JobQueue {
         data: unknown;
         state: QueuedJob['state'];
         started_on: Date | null;
+        alive: boolean;
       }>
     ).map((j) => ({
       id: j.id,
@@ -122,6 +140,7 @@ export class PgBossQueue implements JobQueue {
       data: (j.data ?? {}) as Record<string, unknown>,
       state: j.state,
       startedOn: j.started_on,
+      alive: j.alive,
     }));
   }
 
@@ -151,7 +170,13 @@ export class PgBossQueue implements JobQueue {
         pollingIntervalSeconds: this.opts.pollingIntervalSeconds ?? 2,
       },
       async (jobs) => {
-        for (const job of jobs) await handler(job.data, { id: job.id, retryCount: job.retryCount });
+        for (const job of jobs) {
+          // pg-boss gave up on the job (its heartbeat was late): it may be sent again while this handler runs.
+          (job as { signal?: AbortSignal }).signal?.addEventListener('abort', () =>
+            this.opts.onError?.(new Error(`job ${queue}/${job.id} lost its heartbeat while it ran`)),
+          );
+          await handler(job.data, { id: job.id, retryCount: job.retryCount });
+        }
       },
     );
   }

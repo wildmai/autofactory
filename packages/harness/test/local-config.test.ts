@@ -81,13 +81,16 @@ describe('passthroughEnv', () => {
 
   it('adds the names a project lists, never factory secrets, matching case on Windows only (0035)', () => {
     const source = {
-      GITHUB_TOKEN: 'g',
+      SENTRY_TOKEN: 'g',
+      // Docs/decisions/0086: gh reads GITHUB_TOKEN as a login, so it is dropped like GH_TOKEN.
+      GITHUB_TOKEN: 'x',
       npm_token: 'n',
       FACTORY_GITHUB_TOKEN: 'f',
       JEV_API_KEY: 'j',
       DATABASE_URL: 'd',
     };
     const names = [
+      'SENTRY_TOKEN',
       'GITHUB_TOKEN',
       'NPM_TOKEN',
       'FACTORY_GITHUB_TOKEN',
@@ -95,8 +98,8 @@ describe('passthroughEnv', () => {
       'DATABASE_URL',
       'MISSING',
     ];
-    expect(namedEnv(names, source, 'linux')).toEqual({ GITHUB_TOKEN: 'g' });
-    expect(namedEnv(names, source, 'win32')).toEqual({ GITHUB_TOKEN: 'g', npm_token: 'n' });
+    expect(namedEnv(names, source, 'linux')).toEqual({ SENTRY_TOKEN: 'g' });
+    expect(namedEnv(names, source, 'win32')).toEqual({ SENTRY_TOKEN: 'g', npm_token: 'n' });
     expect(namedEnv(['factory_github_token'], source, 'win32')).toEqual({});
   });
 

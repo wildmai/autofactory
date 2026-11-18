@@ -132,10 +132,9 @@ describe('one liaison per work item (0079)', () => {
     // A stranger's message is never the liaison's to answer.
     expect(prompts()[0]).not.toContain('Delete everything.');
     expect(applyCommand).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(applyCommand).mock.calls[0]![1]).toMatchObject({
-      actor: 'alice',
-      sourceId: 'interact:github:c-2',
-    });
+    // Keyed by the batch's oldest message (the console one), which a retry with a newer message keeps (0086).
+    expect(vi.mocked(applyCommand).mock.calls[0]![1]).toMatchObject({ actor: 'alice' });
+    expect(vi.mocked(applyCommand).mock.calls[0]![1].sourceId).toMatch(/^interact:console:/);
     // The answer goes where the latest message was written, once.
     const out = await replies();
     expect(out).toHaveLength(1);
@@ -234,16 +233,13 @@ describe('one liaison per thread that names no work item (0079)', () => {
       canRequest: true,
     });
 
-  it('answers the waiting messages of one thread together, and leaves other threads to their own turn', async () => {
+  it("answers the waiting messages of one thread together; the console's chat takes one lane (0086)", async () => {
     const { ctx, sent } = context();
     await ask(ctx, 'm-1', null, 'What are you working on?');
     await ask(ctx, 'm-2', 'm-1', 'And what is waiting on me?');
     await ask(ctx, 'm-3', null, 'A separate question.');
-    expect(sent.map(interactLane)).toEqual([
-      `interact:${projectId}:console:m-1`,
-      `interact:${projectId}:console:m-1`,
-      `interact:${projectId}:console:m-3`,
-    ]);
+    // The console's chat is one conversation: its messages never run side by side, whatever thread they start.
+    expect(new Set(sent.map(interactLane))).toEqual(new Set([`interact:${projectId}:console:chat:console`]));
     vi.mocked(runRole).mockResolvedValue(
       says({ reply: 'Here is where things stand.', action: 'none', note: null }),
     );

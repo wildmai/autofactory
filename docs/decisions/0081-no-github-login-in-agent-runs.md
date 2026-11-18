@@ -1,6 +1,6 @@
 # 0081 — No GitHub login in an agent's reach: the push token leaves git config, and gh reads go through a broker
 
-Status: accepted. Restores the section 14 control "no tracker tokens in agent env", which the clone's remote URL had
+Status: accepted; amended by 0086. Restores the section 14 control "no tracker tokens in agent env", which the clone's remote URL had
 broken, and replaces the `GH_TOKEN` passthrough of 0035. Prompted by Anthropic's "Building always-on agents"
 (November 2026): unattended runs act with the user's access, so credentials stay outside the agent's environment, and
 a proxy outside it adds them to the requests it allows.

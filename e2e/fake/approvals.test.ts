@@ -70,15 +70,21 @@ async function held(s: Stack, issue: { externalKey: string; externalId: string }
   const pending = (await s.app.request('GET', `/api/tool-approvals?project=${s.projectId}`)).json as Array<{
     taskKey: string;
     call: string;
+    ref: string;
     rule: string;
   }>;
   expect(pending).toEqual([
     expect.objectContaining({ taskKey: 'be', call: 'npm publish --tag next', rule: 'Bash(npm publish:*)' }),
   ]);
+  // Docs/decisions/0086: the comment names the call, so a late decision never lands on a newer one.
   await waitFor(
-    async () => s.app.tracker.commentsOn(issue.externalId).some((c) => c.body.includes('/factory allow be')),
+    async () =>
+      s.app.tracker
+        .commentsOn(issue.externalId)
+        .some((c) => c.body.includes(`/factory allow be ${pending[0]!.ref}`)),
     { what: 'the approval comment' },
   );
+  return pending[0]!.ref;
 }
 
 async function beRuns(s: Stack) {
@@ -118,11 +124,11 @@ describe('approval rules (0080)', () => {
     stack = await startStack(scratch, [], scenario());
     await askBeforePublish(stack);
     const issue = await stack.openIssue();
-    await held(stack, issue);
+    const ref = await held(stack, issue);
     const item = (await stack.detail(issue.externalKey)).item;
     const r = await stack.app.request('POST', `/api/work-items/${item.id}/commands`, {
       command: 'deny',
-      args: ['be', 'not', 'before', 'the', 'release'],
+      args: ['be', ref, 'not', 'before', 'the', 'release'],
     });
     expect(r.json).toMatchObject({ accepted: true });
     await stack.reach(issue.externalKey, 'awaiting_approval');
@@ -138,6 +144,26 @@ describe('approval rules (0080)', () => {
       'A person declined this call: not before the release',
     );
     expect(be[1]!.output).toMatchObject({ follow_ups: ['Publish the package with the next release'] });
+  });
+
+  it('a decision names the call it is for: one for another call, or a second one, is refused (0086)', async () => {
+    stack = await startStack(scratch, [], scenario());
+    await askBeforePublish(stack);
+    const issue = await stack.openIssue();
+    const ref = await held(stack, issue);
+    const item = (await stack.detail(issue.externalKey)).item;
+    const decide = (command: string, args: string[]) =>
+      stack!.app.request('POST', `/api/work-items/${item.id}/commands`, { command, args });
+    const stale = await decide('allow', ['be', '#00000000']);
+    expect(stale.status).toBe(409);
+    expect(stale.json).toMatchObject({
+      error: expect.stringMatching(/no longer waits.*read it before deciding/),
+    });
+    expect((await decide('allow', ['be', ref])).json).toMatchObject({ accepted: true });
+    expect((await decide('deny', ['be', ref, 'too', 'late'])).status).toBe(409);
+    await stack.reach(issue.externalKey, 'awaiting_approval');
+    const { approval } = await beRuns(stack);
+    expect(approval).toMatchObject({ status: 'allowed', decidedBy: 'console' });
   });
 
   it('stopping the item cancels the held call', async () => {

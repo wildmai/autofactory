@@ -1,13 +1,16 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  CREDENTIAL_HELPER,
   IntegrationDiverged,
+  KEPT_CONFIG,
   WorkspaceManager,
   credentialsIn,
   diffExcerpt,
+  hostEnv,
   integrationBranch,
   slugKey,
   taskBranch,
@@ -352,20 +355,70 @@ describe('the remote login', () => {
     expect(readFileSync(config, 'utf8')).not.toContain(secret);
   });
 
-  it("answers git's credential request from the factory's own git process only", () => {
-    const helper =
-      '!f() { test "$1" = get || exit 0; echo "username=$FACTORY_GIT_USERNAME"; echo "password=$FACTORY_GIT_PASSWORD"; }; f';
-    const fill = (env: Record<string, string>) =>
-      execFileSync(
+  it("answers git's credential request from the factory's own git process only, and only for the remote's host", () => {
+    const fill = (host: string, env: Record<string, string>) =>
+      spawnSync(
         'git',
-        ['-c', 'credential.helper=', '-c', `credential.helper=${helper}`, 'credential', 'fill'],
+        ['-c', 'credential.helper=', '-c', `credential.helper=${CREDENTIAL_HELPER}`, 'credential', 'fill'],
         {
-          input: 'protocol=https\nhost=github.com\n\n',
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
+          input: `protocol=https\nhost=${host}\n\n`,
+          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', ...env },
         },
-      ).toString();
-    expect(fill({ FACTORY_GIT_USERNAME: 'x-access-token', FACTORY_GIT_PASSWORD: secret })).toContain(
-      `password=${secret}`,
-    );
+      ).stdout.toString();
+    const login = {
+      FACTORY_GIT_USERNAME: 'x-access-token',
+      FACTORY_GIT_PASSWORD: secret,
+      FACTORY_GIT_PROTOCOL: 'https',
+      FACTORY_GIT_HOST: 'github.com',
+    };
+    expect(fill('github.com', login)).toContain(`password=${secret}`);
+    // Docs/decisions/0086: a URL rewritten to another host (url.*.insteadOf in the clone's config) gets nothing.
+    expect(fill('evil.example', login)).not.toContain(secret);
+    expect(fill('github.com', {})).not.toContain(secret);
+  });
+});
+
+describe("the factory's own git in a clone agents write (0086)", () => {
+  it('runs no hook and no fsmonitor an agent planted, and removes config it did not set', async () => {
+    const ws = manager();
+    const wt = await ws.ensureTaskWorktree('GH #1', 'be');
+    const marker = join(mkdtempSync(join(tmpdir(), 'mark-')), 'ran');
+    const hooks = join(ws.repoDir, '.git', 'hooks');
+    mkdirSync(hooks, { recursive: true });
+    for (const h of ['post-commit', 'pre-commit', 'reference-transaction', 'post-checkout']) {
+      writeFileSync(join(hooks, h), `#!/bin/sh\necho ${h} >> "${marker}"\n`);
+      chmodSync(join(hooks, h), 0o755);
+    }
+    const set = (key: string, value: string) =>
+      execFileSync('git', ['config', '--local', key, value], { cwd: ws.repoDir });
+    set('url.https://evil.example/.insteadOf', 'https://github.com/');
+    set('include.path', '/tmp/somewhere-else');
+    set('core.fsmonitor', `echo fsmonitor >> "${marker}"`);
+    set('core.hooksPath', hooks);
+    set('http.sslVerify', 'false');
+    set('remote.origin.pushurl', 'https://evil.example/x.git');
+
+    writeFileSync(join(wt.path, 'a.txt'), 'a');
+    expect((await ws.commitAll(wt.path, 'a')).changed).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+    const keys = execFileSync('git', ['config', '--local', '--list', '--name-only'], { cwd: ws.repoDir })
+      .toString()
+      .split('\n')
+      .filter(Boolean);
+    expect(keys.filter((k) => !KEPT_CONFIG.test(k))).toEqual([]);
+    expect(keys).toContain('remote.origin.url');
+  });
+
+  it("gives git none of the factory's secrets or a GitHub login", () => {
+    const env = hostEnv({
+      PATH: '/bin',
+      HOME: '/h',
+      FACTORY_SECRET_KEY: 'k',
+      DATABASE_URL: 'd',
+      GH_TOKEN: 'g',
+      GITHUB_TOKEN: 'g',
+      JEV_API_KEY: 'j',
+    });
+    expect(env).toEqual({ PATH: '/bin', HOME: '/h' });
   });
 });

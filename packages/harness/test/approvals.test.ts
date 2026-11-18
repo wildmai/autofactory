@@ -1,15 +1,15 @@
 // Docs/decisions/0080: approval rules. A role's ask rules are PreToolUse hooks; a matching call defers the run until
 // a person decides, and a resumed run hands the hook the decision.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakeBin } from '@factory/fake-harness';
 import { describe, expect, it } from 'vitest';
 import {
-  APPROVAL_HOOK,
   ClaudeCodeAdapter,
   CodexAdapter,
   type ToolApproval,
+  approvalHookCommand,
   approvalHooks,
   matchingAskRule,
   materializeClaude,
@@ -18,14 +18,11 @@ import {
 } from '../src/index';
 import { gitRepo, request, role, scenario, tmp, validReport } from './helpers';
 
-/** Runs the hook script as Claude Code would: the call on stdin, the decision on stdout. */
+/** Runs the hook's command as Claude Code would, in a shell: the call on stdin, the decision on stdout. */
 function hook(call: object, decisions: ToolApproval[] | null, mode: 'defer' | 'deny' = 'defer') {
-  const dir = tmp();
-  const script = join(dir, 'approval-hook.mjs');
-  writeFileSync(script, APPROVAL_HOOK);
-  const file = join(dir, 'approvals.json');
-  if (decisions) writeFileSync(file, JSON.stringify(decisions));
-  const out = execFileSync('node', [script, file, mode], { input: JSON.stringify(call) }).toString();
+  const out = execFileSync('sh', ['-c', approvalHookCommand(decisions ?? [], mode, process.execPath)], {
+    input: JSON.stringify(call),
+  }).toString();
   return JSON.parse(out).hookSpecificOutput as {
     permissionDecision: string;
     permissionDecisionReason: string;
@@ -55,7 +52,7 @@ describe('the approval hook', () => {
     expect(denied.permissionDecisionReason).toMatch(/cannot wait/);
   });
 
-  it('answers the decided call by its id, and the same call issued again by its tool and input', () => {
+  it('answers the decided call, and the same call issued again, by its tool and input', () => {
     expect(hook(publish, [decided()]).permissionDecision).toBe('allow');
     // Issued again after a parallel batch: a new id, other words in the description, the same command.
     const again = {
@@ -66,6 +63,28 @@ describe('the approval hook', () => {
     expect(hook(again, [decided()]).permissionDecision).toBe('allow');
     const other = { ...publish, tool_use_id: 'toolu_3', tool_input: { command: 'npm publish' } };
     expect(hook(other, [decided()]).permissionDecision).toBe('defer');
+    // Docs/decisions/0086: the id alone decides nothing; the input must be the one the person saw.
+    const changed = { ...publish, tool_input: { command: 'npm publish --tag latest' } };
+    expect(hook(changed, [decided()]).permissionDecision).toBe('defer');
+  });
+
+  it('fails closed: a call it cannot read, or decisions it cannot read, is blocked (exit 2)', () => {
+    const bad = spawnSync('sh', ['-c', approvalHookCommand([], 'defer', process.execPath)], {
+      input: 'not json',
+    });
+    expect(bad.status).toBe(2);
+    expect(String(bad.stderr)).toMatch(/blocked/);
+    const broken = approvalHookCommand([], 'defer', process.execPath).replace(
+      / \S+ defer$/,
+      ' bm90IGpzb24= defer',
+    );
+    expect(spawnSync('sh', ['-c', broken], { input: JSON.stringify(publish) }).status).toBe(2);
+  });
+
+  it('reads nothing from the run folder: its decisions are in its command', () => {
+    const command = approvalHookCommand([decided()], 'defer', '/usr/bin/node');
+    expect(command).toMatch(/^"\/usr\/bin\/node" -e "eval\(/);
+    expect(command).not.toMatch(/approvals\.json|\.mjs/);
   });
 
   it("hands the agent a person's reason to decline", () => {
@@ -81,7 +100,6 @@ describe('approvalHooks', () => {
   it('gives each ask rule a handler: its tool as the matcher, the rule as `if`', () => {
     const h = approvalHooks(
       ['Bash(npm publish:*)', 'Bash(./deploy prod*)', 'mcp__deploy__promote', ' '],
-      '/run',
       'defer',
     ) as {
       PreToolUse: Array<{ matcher: string; hooks: Array<{ if?: string; command: string }> }>;
@@ -90,10 +108,8 @@ describe('approvalHooks', () => {
     expect(h.PreToolUse[0]!.hooks.map((x) => x.if)).toEqual(['Bash(npm publish:*)', 'Bash(./deploy prod*)']);
     // A bare tool name needs no `if`: every call of the tool asks.
     expect(h.PreToolUse[1]!.hooks[0]!.if).toBeUndefined();
-    expect(h.PreToolUse[0]!.hooks[0]!.command).toBe(
-      `node "${join('/run', 'approval-hook.mjs')}" "${join('/run', 'approvals.json')}" defer`,
-    );
-    expect(approvalHooks([], '/run', 'defer')).toBeNull();
+    expect(h.PreToolUse[0]!.hooks[0]!.command).toBe(approvalHookCommand([], 'defer'));
+    expect(approvalHooks([], 'defer')).toBeNull();
   });
 
   it('names the ask rule a call matched', () => {
@@ -155,6 +171,23 @@ describe('a run with ask rules (fake Claude runs the hooks from --settings)', ()
     report: validReport,
     deny_report: { ...validReport, status: 'blocked', summary: 'A person declined the publish' },
   };
+
+  it('fails rather than run with a Claude Code too old to defer a call (0086)', async () => {
+    process.env.FAKE_CLAUDE_VERSION = '2.1.309';
+    try {
+      const cwd = gitRepo();
+      const r = await adapter().run(
+        request(cwd, { role: asking, canDefer: true, env: { FAKE_SCENARIO: scenario({ turns: [turn] }) } }),
+        () => {},
+        new AbortController().signal,
+      );
+      expect(r.status).toBe('failed');
+      expect(r.error).toMatch(/need Claude Code 2\.1\.326 or later; this one is 2\.1\.309/);
+      expect(existsSync(join(cwd, 'PUBLISHED.md'))).toBe(false);
+    } finally {
+      Reflect.deleteProperty(process.env, 'FAKE_CLAUDE_VERSION');
+    }
+  });
 
   it('ends deferred on the held call, with no repair turn, and goes on in the same session once allowed', async () => {
     const cwd = gitRepo();

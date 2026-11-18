@@ -1,6 +1,16 @@
 // Docs/decisions/0084: how loud the factory is, read from what it records, and proactive features that go quiet when
 // people do not want what they open.
-import { events, type Database, channelMessages, eq, newId, outbox, projects, workItems } from '@factory/db';
+import {
+  events,
+  type Database,
+  appendEvent,
+  channelMessages,
+  eq,
+  newId,
+  outbox,
+  projects,
+  workItems,
+} from '@factory/db';
 import { resetTestDb, truncateAll } from '@factory/db/testing';
 import { parseFactoryConfig } from '@factory/registry';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -99,6 +109,33 @@ describe('the noise report', () => {
     expect(r.asks).toEqual({ total: 2, answered: 1, pct: 50 });
     expect(r.reminders).toEqual({ sent: 1, answered: 0 });
   });
+
+  it("counts a tracker comment once, a person's merge as an answer, and leaves a fresh ask uncounted (0086)", async () => {
+    const a = await item();
+    const b = await item();
+    const c = await item();
+    await sent(`${a}:comment:attention:x`, 'comment.upsert', ago(30));
+    // The same comment, as the conversation ledger records it: not a second message.
+    await database.db.insert(channelMessages).values({
+      id: newId(),
+      projectId,
+      workItemId: a,
+      channel: 'github',
+      direction: 'out',
+      chatId: '1',
+      text: 'needs info',
+      status: 'sent',
+      createdAt: ago(30),
+    });
+    // b: a person merged the pull request the factory asked them to look at.
+    await event('attention.changed', b, ago(50), { open: true });
+    await event('work_item.state', b, ago(48), { from: 'awaiting_approval', to: 'done', event: 'pr.merged' });
+    // c: asked two hours ago, nobody answered yet: the day is not over.
+    await event('attention.changed', c, ago(2), { open: true });
+    const r = await noiseReport(database.db, { id: projectId, config }, 7, now);
+    expect(r.messages).toMatchObject({ total: 1, comments: 1, chat: 0 });
+    expect(r.asks).toEqual({ total: 1, answered: 1, pct: 100 });
+  });
 });
 
 describe('proactive features keep their place only while wanted', () => {
@@ -145,18 +182,36 @@ describe('proactive features keep their place only while wanted', () => {
     expect(await mayPropose(database.db, projectId, 'follow_ups')).toBe(true);
   });
 
-  it('default-branch bugs: rejected or cancelled is unwanted, fixed is wanted, failed says nothing', async () => {
+  it("default-branch bugs: a person's stop or close is unwanted, fixed is wanted; failed and the factory's own verdicts say nothing", async () => {
     const body =
       '<!-- factory:v1 kind=scheduled schedule=factory:main-health playbook=bug -->\nmain fails test';
-    for (const [state, h] of [
-      ['rejected', 90],
-      ['failed', 80],
-      ['cancelled', 70],
-      ['rejected', 60],
-    ] as const)
-      await item({ state, body, createdAt: ago(h) });
+    /** An item that ended by `event`, as the engine records it. */
+    const ended = async (state: string, h: number, event: string) => {
+      const id = await item({ state, body, createdAt: ago(h) });
+      await appendEvent(database.db, {
+        projectId,
+        workItemId: id,
+        type: 'work_item.state',
+        data: { from: 'in_progress', to: state, event },
+      });
+    };
+    await ended('rejected', 95, 'pr.closed');
+    // Docs/decisions/0086: the factory found nothing to fix, or another factory took it: neither says unwanted.
+    await ended('rejected', 92, 'plan.no_change');
+    await ended('cancelled', 91, 'claim.lost');
+    await ended('failed', 80, 'budget.exceeded');
+    await ended('cancelled', 70, 'command.stop');
+    expect((await proactiveRecord(database.db, projectId, 'main_health', now)).quiet).toBe(false);
+    await ended('cancelled', 60, 'issue.closed');
     const r = await proactiveRecord(database.db, projectId, 'main_health', now);
-    expect(r.outcomes.map((o) => o.outcome)).toEqual(['unwanted', 'unwanted', 'open', 'unwanted']);
+    expect(r.outcomes.map((o) => o.outcome)).toEqual([
+      'unwanted',
+      'unwanted',
+      'open',
+      'neutral',
+      'neutral',
+      'unwanted',
+    ]);
     expect(r.quiet).toBe(true);
     await item({ state: 'done', body, createdAt: ago(1) });
     expect((await proactiveRecord(database.db, projectId, 'main_health', now)).quiet).toBe(false);

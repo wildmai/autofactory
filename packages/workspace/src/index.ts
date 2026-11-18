@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { execa } from 'execa';
 
@@ -7,16 +7,35 @@ export type GitResult = { stdout: string; stderr: string; exitCode: number };
 export async function git(
   cwd: string,
   args: string[],
-  opts: { env?: Record<string, string>; allowFail?: boolean } = {},
+  opts: { env?: Record<string, string>; allowFail?: boolean; clean?: boolean } = {},
 ): Promise<GitResult> {
   const r = await execa('git', args, {
     cwd,
     reject: false,
-    env: { GIT_TERMINAL_PROMPT: '0', ...opts.env },
+    // Docs/decisions/0086: `clean` gives git none of the factory's secrets, only the variables given.
+    ...(opts.clean ? { extendEnv: false } : {}),
+    env: { ...(opts.clean ? hostEnv() : {}), GIT_TERMINAL_PROMPT: '0', ...opts.env },
   });
   const out = { stdout: String(r.stdout).trim(), stderr: String(r.stderr).trim(), exitCode: r.exitCode ?? 1 };
   if (out.exitCode !== 0 && !opts.allowFail)
     throw new Error(`git ${args.join(' ')} failed in ${cwd}: ${out.stderr || out.stdout}`);
+  return out;
+}
+
+/**
+ * The process environment without the factory's settings and secrets and without a GitHub login: what the
+ * factory's own git commands see (docs/decisions/0086).
+ */
+export function hostEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(source))
+    if (
+      v !== undefined &&
+      !/^(FACTORY_|JEV_)/i.test(k) &&
+      !/^(TEST_)?DATABASE_URL$/i.test(k) &&
+      !/^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)$/i.test(k)
+    )
+      out[k] = v;
   return out;
 }
 
@@ -49,11 +68,28 @@ export type WorkspaceOptions = {
 };
 
 /**
- * Docs/decisions/0081: git asks this helper for the login; it answers from variables set on that one git process.
- * The empty `credential.helper` first clears helpers from the operator's git config, so no other login is used.
+ * Docs/decisions/0081: git asks this helper for the login; it answers from variables set on that one git process,
+ * and only for the remote's own protocol and host (docs/decisions/0086), so a URL rewritten to another host gets
+ * nothing. The empty `credential.helper` first clears helpers from the operator's git config, so no other login is
+ * used.
  */
-const CREDENTIAL_HELPER =
-  '!f() { test "$1" = get || exit 0; echo "username=$FACTORY_GIT_USERNAME"; echo "password=$FACTORY_GIT_PASSWORD"; }; f';
+export const CREDENTIAL_HELPER =
+  '!f() { test "$1" = get || exit 0; p=; h=; while IFS= read -r l; do test -n "$l" || break; case "$l" in protocol=*) p="${l#protocol=}";; host=*) h="${l#host=}";; esac; done; test "$p" = "$FACTORY_GIT_PROTOCOL" && test "$h" = "$FACTORY_GIT_HOST" || exit 0; echo "username=$FACTORY_GIT_USERNAME"; echo "password=$FACTORY_GIT_PASSWORD"; }; f';
+
+/** Git commands that talk to the remote: the only ones that get the login (docs/decisions/0086). */
+const NETWORK = new Set(['clone', 'fetch', 'push', 'pull', 'ls-remote']);
+
+/** Where hooks would be: nowhere, so a hook an agent wrote in the clone never runs in the factory's git. */
+const NO_HOOKS = process.platform === 'win32' ? 'NUL' : '/dev/null';
+
+/**
+ * The clone's own config keys the factory keeps (docs/decisions/0086). Every other key is removed before the factory
+ * runs git there: an agent can write the shared config, and keys like `include.path`, `url.*.insteadOf`, `http.*`,
+ * `core.sshCommand`, `filter.*`, `merge.*.driver` or `extensions.worktreeConfig` would run its commands or send the
+ * login elsewhere from the factory's git.
+ */
+export const KEPT_CONFIG =
+  /^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)|remote\.origin\.(url|fetch)|branch\..+\.(remote|merge)|extensions\.objectformat|user\.(name|email)|init\.defaultbranch|gc\.[a-z]+|lfs\.repositoryformatversion)$/;
 
 /** The user and password a clone URL carries (`https://user:pass@host/…`), or undefined. */
 export function credentialsIn(url: string): { username: string; password: string } | undefined {
@@ -206,22 +242,92 @@ export class WorkspaceManager {
     return this.opts.credentials ?? credentialsIn(this.opts.remoteUrl);
   }
 
-  private gitEnv(): Record<string, string> {
-    const login = this.login;
+  /** The remote's protocol and host, as git's credential protocol names them. */
+  private get remoteHost(): { protocol: string; host: string } | null {
+    try {
+      const u = new URL(this.opts.remoteUrl);
+      return { protocol: u.protocol.replace(/:$/, ''), host: u.host };
+    } catch {
+      return null;
+    }
+  }
+
+  private gitEnv(network: boolean): Record<string, string> {
+    const login = network ? this.login : undefined;
+    const remote = this.remoteHost;
     return {
       GIT_AUTHOR_NAME: this.author.name,
       GIT_AUTHOR_EMAIL: this.author.email,
       GIT_COMMITTER_NAME: this.author.name,
       GIT_COMMITTER_EMAIL: this.author.email,
-      ...(login ? { FACTORY_GIT_USERNAME: login.username, FACTORY_GIT_PASSWORD: login.password } : {}),
+      ...(login && remote
+        ? {
+            FACTORY_GIT_USERNAME: login.username,
+            FACTORY_GIT_PASSWORD: login.password,
+            FACTORY_GIT_PROTOCOL: remote.protocol,
+            FACTORY_GIT_HOST: remote.host,
+          }
+        : {}),
     };
   }
 
-  /** Docs/decisions/0081: the remote's login reaches git through the helper, never through its config. */
-  private gitArgs(args: string[]): string[] {
-    return this.login
-      ? ['-c', 'credential.helper=', '-c', `credential.helper=${CREDENTIAL_HELPER}`, ...args]
-      : args;
+  /**
+   * Docs/decisions/0081: the remote's login reaches git through the helper, never through its config, and only on
+   * commands that talk to the remote. Docs/decisions/0086: no hook or fsmonitor an agent wrote runs, and network
+   * commands verify TLS without a proxy whatever a config says.
+   */
+  private gitArgs(args: string[], network: boolean): string[] {
+    const safe = ['-c', `core.hooksPath=${NO_HOOKS}`, '-c', 'core.fsmonitor=false'];
+    if (!network) return [...safe, ...args];
+    const login = this.login
+      ? ['-c', 'credential.helper=', '-c', `credential.helper=${CREDENTIAL_HELPER}`]
+      : [];
+    return [...safe, '-c', 'http.sslVerify=true', '-c', 'http.proxy=', ...login, ...args];
+  }
+
+  /** The config file every checkout of the clone shares, and its size and time when it was last cleaned. */
+  private cleanedConfig: string | null = null;
+  private cleaning: Promise<void> | null = null;
+
+  /**
+   * Docs/decisions/0086: removes the config keys the factory does not keep (KEPT_CONFIG) and puts the remote back,
+   * before the factory's git reads the clone's config. Checked by the file's size and time, and always before a
+   * command that talks to the remote.
+   */
+  private async cleanConfig(network: boolean): Promise<void> {
+    const file = join(this.repoDir, '.git', 'config');
+    let stamp: string;
+    try {
+      const st = statSync(file);
+      stamp = `${st.size}:${st.mtimeMs}`;
+    } catch {
+      return;
+    }
+    if (!network && stamp === this.cleanedConfig) return;
+    this.cleaning ??= (async () => {
+      const raw = await git(this.repoDir, ['config', '--local', '--list', '-z'], {
+        clean: true,
+        allowFail: true,
+      });
+      const remote = withoutCredentials(this.opts.remoteUrl);
+      for (const entry of raw.stdout.split('\0').filter(Boolean)) {
+        const nl = entry.indexOf('\n');
+        const key = nl < 0 ? entry : entry.slice(0, nl);
+        const value = nl < 0 ? '' : entry.slice(nl + 1);
+        if (key === 'remote.origin.url' && value !== remote)
+          await git(this.repoDir, ['config', '--local', '--replace-all', key, remote], { clean: true });
+        else if (!KEPT_CONFIG.test(key))
+          await git(this.repoDir, ['config', '--local', '--unset-all', key], {
+            clean: true,
+            allowFail: true,
+          });
+      }
+      const st = statSync(file);
+      this.cleanedConfig = `${st.size}:${st.mtimeMs}`;
+    })().finally(() => {
+      this.cleaning = null;
+    });
+    await this.cleaning;
   }
 
   /**
@@ -247,7 +353,11 @@ export class WorkspaceManager {
   }
 
   private g(cwd: string, args: string[], allowFail = false): Promise<GitResult> {
-    const run = () => git(cwd, this.gitArgs(args), { env: this.gitEnv(), allowFail });
+    const network = NETWORK.has(args[0] ?? '');
+    const run = async () => {
+      await this.cleanConfig(network);
+      return git(cwd, this.gitArgs(args, network), { env: this.gitEnv(network), allowFail, clean: true });
+    };
     if (cwd !== this.repoDir && cwd !== this.root) return run();
     const next = this.repoLock.then(run, run);
     this.repoLock = next.catch(() => undefined);

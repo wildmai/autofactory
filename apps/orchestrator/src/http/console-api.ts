@@ -32,7 +32,7 @@ import { z } from 'zod';
 import { syncClaudeAgents } from '../agent-files';
 import { pendingApprovals } from '../approvals';
 import { type AppContext, configOf } from '../context';
-import { PROACTIVE, type ProactiveFeature, noiseReport, resumeProactive } from '../noise';
+import { PROACTIVE, type ProactiveFeature, noiseReport, proactiveRecord, resumeProactive } from '../noise';
 import { restorePreference } from '../preference-review';
 import { forgetPreference } from '../preferences';
 import { spendToday } from '../spend';
@@ -484,6 +484,11 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
     const { id, feature } = req.params as { id: string; feature: string };
     if (!(PROACTIVE as readonly string[]).includes(feature))
       return bad(reply, `feature must be one of ${PROACTIVE.join(', ')}`);
+    const [project] = await ctx.db.select({ id: projects.id }).from(projects).where(eq(projects.id, id));
+    if (!project) return bad(reply, 'no project', 404);
+    // Resume starts the record over; a feature that is not quiet keeps its record.
+    if (!(await proactiveRecord(ctx.db, id, feature as ProactiveFeature)).quiet)
+      return bad(reply, `${feature} is not quiet`, 409);
     const actor = (req.body as { actor?: string } | undefined)?.actor ?? 'console';
     await resumeProactive(ctx.db, id, feature as ProactiveFeature, actor);
     ctx.notify();

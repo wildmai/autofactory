@@ -25,7 +25,7 @@ function flag(name) {
 if (args.includes('--version')) {
   const v =
     flavor === 'claude'
-      ? (process.env.FAKE_CLAUDE_VERSION ?? '2.1.309')
+      ? (process.env.FAKE_CLAUDE_VERSION ?? '2.1.326')
       : (process.env.FAKE_CODEX_VERSION ?? '0.50.0');
   process.stdout.write(flavor === 'claude' ? `${v} (Claude Code)\n` : `codex-cli ${v}\n`);
   process.exit(0);
@@ -160,6 +160,8 @@ function preToolUse(sessionId, call) {
       try {
         decision = JSON.parse(r.stdout || '{}').hookSpecificOutput ?? null;
       } catch {}
+      // Exit 2 blocks the call, as in Claude Code.
+      if (r.status === 2) decision = { permissionDecision: 'deny', permissionDecisionReason: r.stderr };
       if (!decision?.permissionDecision) continue;
       if (!best || order.indexOf(decision.permissionDecision) < order.indexOf(best.permissionDecision))
         best = decision;

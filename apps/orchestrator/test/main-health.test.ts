@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { events, type Database, newId, outbox, projects, workItems } from '@factory/db';
+import { events, type Database, appendEvent, newId, outbox, projects, workItems } from '@factory/db';
 import { resetTestDb, truncateAll } from '@factory/db/testing';
 import { parseFactoryConfig } from '@factory/registry';
 import { WorkspaceManager } from '@factory/workspace';
@@ -130,9 +130,10 @@ describe('watching the default branch (docs/decisions/0051)', () => {
   it('goes quiet once people rejected its last three issues (0084)', async () => {
     const { ctx, project, remote } = await setup(passing);
     expect(await mainHealth(ctx, project)).toBe('healthy');
-    for (const n of [1, 2, 3])
+    for (const n of [1, 2, 3]) {
+      const id = newId();
       await database.db.insert(workItems).values({
-        id: newId(),
+        id,
         projectId: project.id,
         provider: 'github',
         externalId: String(n),
@@ -145,6 +146,14 @@ describe('watching the default branch (docs/decisions/0051)', () => {
         state: 'rejected',
         budgetUsd: '15',
       });
+      // A person closed the pull request each time (docs/decisions/0086: the factory's own verdicts do not count).
+      await appendEvent(database.db, {
+        projectId: project.id,
+        workItemId: id,
+        type: 'work_item.state',
+        data: { from: 'awaiting_approval', to: 'rejected', event: 'pr.closed' },
+      });
+    }
     push(remote, failing);
     expect(await mainHealth(ctx, project)).toBe('quiet');
     expect(await database.db.select().from(outbox)).toEqual([]);

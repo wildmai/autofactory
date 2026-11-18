@@ -1,7 +1,8 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { validateAgainst } from '@factory/contracts';
-import type { DeferredCall } from './approvals';
+import { versionAtLeast } from './agents';
+import { DEFER_SINCE, type DeferredCall } from './approvals';
 import { type ContainerOptions, containerCommand } from './container';
 import { type GhBrokerLink, withoutGhLogin, writeGhShim } from './gh-broker';
 import { passthroughEnv } from './local-config';
@@ -191,6 +192,11 @@ export abstract class CliAdapter implements HarnessAdapter {
       const grant = req.container ? null : (this.opts.ghBroker?.open(req.runId, req.cwd) ?? null);
       env = withoutGhLogin(env, paths.runDir, grant ? writeGhShim(paths.runDir, grant) : null);
       await this.detectVersion();
+      // Docs/decisions/0086: an older Claude Code ignores `defer` and would run a held call unasked.
+      if ((req.role.tools.ask ?? []).length && !versionAtLeast(this.detectedVersion, DEFER_SINCE))
+        throw new Error(
+          `approval rules (tools.ask) need Claude Code ${DEFER_SINCE} or later; this one is ${this.detectedVersion ?? 'unknown'}`,
+        );
       await this.materialize(req, paths, resolve);
       mkdirSync(dirname(paths.transcriptPath), { recursive: true });
 

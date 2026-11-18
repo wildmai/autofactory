@@ -58,7 +58,7 @@ export async function waitOnTimer(
 ): Promise<boolean> {
   if ((await waitsOf(ctx.db, a.task.id)) >= MAX_WAITS_PER_TASK) return false;
   const fireAt = new Date(now.getTime() + a.wait.minutes * 60_000);
-  await withTx(ctx.database.pool, async (tx) => {
+  const waits = await withTx(ctx.database.pool, async (tx) => {
     await tx.db.insert(timers).values({
       id: newId(),
       projectId: a.item.projectId,
@@ -83,10 +83,19 @@ export async function waitOnTimer(
         reason: a.wait.reason,
       },
     });
-    await ctx.engine.task(a.task.id, { type: 'run.waiting' }, { tx, data: { run_id: a.runId } });
+    // A task that is no longer running (stopped as the run ended) does not wait: nothing is recorded.
+    const t = await ctx.engine.task(a.task.id, { type: 'run.waiting' }, { tx, data: { run_id: a.runId } });
+    if (!t) throw new Refused();
+    return true;
+  }).catch((err) => {
+    if (err instanceof Refused) return false;
+    throw err;
   });
-  return true;
+  return waits;
 }
+
+/** A transition the task's state refused: the transaction rolls back. */
+class Refused extends Error {}
 
 /** The task's pending timer, newest first. */
 async function pendingTimer(db: Db, taskId: string): Promise<TimerRow | null> {
@@ -148,7 +157,10 @@ export async function cancelTimers(tx: TxContext, task: TaskRow): Promise<void> 
     .where(and(eq(timers.taskId, task.id), eq(timers.status, 'pending')));
 }
 
-/** Fires one timer: marks it, records it and makes the task ready. False when it was no longer pending. */
+/**
+ * Fires one timer: marks it, records it and makes the task ready. False when it was no longer pending; a timer whose
+ * task no longer waits is cancelled instead, so no later run is told a wait it never had is over.
+ */
 async function fire(ctx: AppContext, tx: TxContext, row: TimerRow, by: string | null): Promise<boolean> {
   const done = await tx.db
     .update(timers)
@@ -156,6 +168,11 @@ async function fire(ctx: AppContext, tx: TxContext, row: TimerRow, by: string | 
     .where(and(eq(timers.id, row.id), eq(timers.status, 'pending')))
     .returning({ id: timers.id });
   if (!done.length) return false;
+  const t = await ctx.engine.task(row.taskId, { type: 'timer.fired' }, { tx, data: { timer: row.id } });
+  if (!t) {
+    await tx.db.update(timers).set({ status: 'cancelled' }).where(eq(timers.id, row.id));
+    return false;
+  }
   await appendEvent(tx.db, {
     projectId: row.projectId,
     workItemId: row.workItemId,
@@ -163,7 +180,6 @@ async function fire(ctx: AppContext, tx: TxContext, row: TimerRow, by: string | 
     type: 'timer.fired',
     data: { reason: row.reason, by },
   });
-  await ctx.engine.task(row.taskId, { type: 'timer.fired' }, { tx, data: { timer: row.id } });
   return true;
 }
 

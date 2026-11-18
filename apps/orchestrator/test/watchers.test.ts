@@ -21,6 +21,7 @@ import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/context';
 import { messageOf } from '../src/conversation';
+import { resumeProactive } from '../src/noise';
 import { proposeFollowUps, remindWaiting } from '../src/watchers';
 
 let database: Database;
@@ -252,10 +253,13 @@ describe('follow-up proposals (0060)', () => {
     expect(await proposeFollowUps(ctx)).toBe(0);
     expect((await database.db.select().from(outbox)).filter((o) => o.status === 'pending')).toEqual([]);
     const types = (await database.db.select().from(events)).map((e) => [e.type, e.data]);
-    expect(types).toContainEqual(['follow_ups.checked', { proposed: 0, noted: 3, quiet: true }]);
     expect(types.filter(([t]) => t === 'proactive.quieted')).toHaveLength(1);
-    // It is checked once: the next pass does not propose this item's follow-ups late.
+    // Docs/decisions/0086: while quiet the item stays unchecked, so a Resume while it waits proposes its follow-ups.
+    expect(types.filter(([t]) => t === 'follow_ups.checked')).toEqual([]);
     expect(await proposeFollowUps(ctx)).toBe(0);
-    expect(id).toBeTruthy();
+    await resumeProactive(database.db, projectId, 'follow_ups', 'alice');
+    expect(await proposeFollowUps(ctx)).toBe(1);
+    const checked = await database.db.select().from(events).where(eq(events.type, 'follow_ups.checked'));
+    expect(checked.map((e) => e.workItemId)).toEqual([id]);
   });
 });

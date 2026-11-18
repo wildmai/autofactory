@@ -53,7 +53,7 @@ export function projectConfig(remote: string, over: Record<string, unknown> = {}
     project: { slug: 'sandbox', name: 'Sandbox', timezone: 'UTC', default_branch: 'main' },
     bindings: { github: { owner: 'acme', repo: 'sandbox' }, repo_url: remote },
     checks: { test: "node --test 'tests/*.test.js'" },
-    harnesses: { claude_code: { pinned_version: '2.1.309' }, codex: { pinned_version: null } },
+    harnesses: { claude_code: { pinned_version: '2.1.326' }, codex: { pinned_version: null } },
     ...over,
     // Docs/decisions/0029 and 0048: the checker and preference learning are off unless a test turns them on, so other
     // scenarios script no checker or learn turn.

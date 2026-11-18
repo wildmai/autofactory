@@ -3,7 +3,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sql } from '@factory/db';
+import { eq, newId, runs, sql } from '@factory/db';
 import { recover } from '@factory/orchestrator/app';
 import {
   type Supervisor,
@@ -166,7 +166,7 @@ describe('several factories, and work that stalls (0033)', () => {
     expect(parseMarker(ours!.body)?.attrs.claim).toBeUndefined();
   });
 
-  it('resumes planning whose job failed, once the item has been quiet for two minutes', async () => {
+  it('resumes planning whose job failed once the item is quiet and no process holds a live run of it', async () => {
     const flaky = flakySupervisor(1);
     const { projectId, reconcile } = await start(flaky.supervisor);
     const i = issue('Plan me');
@@ -182,6 +182,31 @@ describe('several factories, and work that stalls (0033)', () => {
     await reconcile();
     expect(await count('work_item.resumed', id)).toBe(0);
 
+    // Docs/decisions/0085: quiet, but another process holds a live run of the item: still nothing is resumed.
+    const other = newId();
+    await app!.ctx.db.insert(runs).values({
+      id: other,
+      workItemId: id,
+      kind: 'supervisor',
+      roleId: 'supervisor',
+      roleVersion: 1,
+      harness: 'claude_code',
+      harnessVersion: 'x',
+      argv: [],
+      status: 'running',
+      cycle: 0,
+      startedAt: new Date(Date.now() - 5 * 60_000),
+      leaseOwner: 'another-process',
+      leaseUntil: new Date(Date.now() + 60_000),
+    });
+    await quietSince(id, new Date(Date.now() - 5 * 60_000));
+    await reconcile();
+    expect(await count('work_item.resumed', id)).toBe(0);
+    // That process died: its lease lapses, and the item resumes.
+    await app!.ctx.db
+      .update(runs)
+      .set({ leaseUntil: new Date(Date.now() - 1000) })
+      .where(eq(runs.id, other));
     await quietSince(id, new Date(Date.now() - 5 * 60_000));
     await reconcile();
     await waitFor(async () => (await workItemState(app!, projectId, i.externalKey)) === 'awaiting_approval', {
@@ -292,7 +317,7 @@ describe('several factories, and work that stalls (0033)', () => {
     expect(await workItemState(app!, projectId, i.externalKey)).toBe('awaiting_approval');
   });
 
-  it('on restart, fails jobs the old process left active, so their work runs again at once', async () => {
+  it('on restart, fails jobs a dead process left active, so their work runs again at once', async () => {
     const flaky = flakySupervisor(1);
     const { projectId, reconcile } = await start(flaky.supervisor);
     const i = issue('Interrupted plan');
@@ -301,9 +326,15 @@ describe('several factories, and work that stalls (0033)', () => {
       (await workItemState(app!, projectId, i.externalKey)) === 'planning' ? itemId(i.externalKey) : null,
     );
     await waitFor(async () => (await supervisorJobs(id)).at(-1) === 'failed');
-    // As if the process died mid-plan: its job still reads active and holds the singleton key.
+    // Docs/decisions/0085: a live process's job (its heartbeat fresh) is left to it.
     await app!.ctx.db.execute(sql`
-      update pgboss.job set state = 'active', started_on = now()
+      update pgboss.job set state = 'active', started_on = now(), heartbeat_on = now()
+      where name = 'supervisor' and data->>'workItemId' = ${id}`);
+    await recover(app!.ctx);
+    expect(await supervisorJobs(id)).toContain('active');
+    // As if the process died mid-plan: its job still reads active and holds the singleton key, its heartbeat lapsed.
+    await app!.ctx.db.execute(sql`
+      update pgboss.job set heartbeat_on = now() - interval '5 minutes', started_on = now() - interval '6 minutes'
       where name = 'supervisor' and data->>'workItemId' = ${id}`);
     await recover(app!.ctx);
     await waitFor(async () => (await workItemState(app!, projectId, i.externalKey)) === 'awaiting_approval', {

@@ -13,7 +13,7 @@ import { harnessSchema } from '@factory/contracts';
 import { execa } from 'execa';
 import { stringify as stringifyToml } from 'smol-toml';
 import { agentPrompt } from './agents';
-import { APPROVALS_FILE, APPROVAL_HOOK, APPROVAL_HOOK_FILE, approvalHooks } from './approvals';
+import { approvalHooks } from './approvals';
 import {
   copyLogin,
   operatorClaudeDir,
@@ -174,11 +174,13 @@ export async function materializeClaude(
   );
   writeFile(paths.mcpPath, JSON.stringify({ mcpServers }, null, 2));
   // Docs/decisions/0080: the role's ask rules are hooks that hold a matching call for a person.
-  const hooks = approvalHooks(req.role.tools.ask ?? [], paths.runDir, req.canDefer ? 'defer' : 'deny');
-  if (hooks) {
-    writeFile(join(paths.runDir, APPROVAL_HOOK_FILE), APPROVAL_HOOK);
-    writeFile(join(paths.runDir, APPROVALS_FILE), JSON.stringify(req.approvals ?? [], null, 2));
-  }
+  // Docs/decisions/0086: the hook and the decisions are in its command, which Claude Code reads once at start.
+  const hooks = approvalHooks(
+    req.role.tools.ask ?? [],
+    req.canDefer ? 'defer' : 'deny',
+    req.approvals ?? [],
+    req.container ? 'node' : process.execPath,
+  );
   writeFile(
     paths.settingsPath,
     JSON.stringify({ permissions: { deny: SECRET_READ_DENIES }, ...(hooks ? { hooks } : {}) }, null, 2),

@@ -1,6 +1,16 @@
 // Docs/decisions/0082: a weekly review merges preferences that say the same thing and retires ones a newer one
 // reverses; code applies only valid proposals, every change can be restored, and an unchanged list is not reviewed.
-import { events, type Database, eq, newId, outbox, preferences, projects, withTx } from '@factory/db';
+import {
+  events,
+  type Database,
+  appendEvent,
+  eq,
+  newId,
+  outbox,
+  preferences,
+  projects,
+  withTx,
+} from '@factory/db';
 import { resetTestDb, truncateAll } from '@factory/db/testing';
 import { parseFactoryConfig } from '@factory/registry';
 import { checkCommand } from '@factory/trackers';
@@ -162,7 +172,8 @@ describe('the weekly review', () => {
     expect(byNumber.get(2)).toMatchObject({ active: false, retiredReason: 'merged into P-5' });
     expect(byNumber.get(3)).toMatchObject({ active: false, retiredReason: 'superseded by P-4' });
     expect(byNumber.get(4)).toMatchObject({ active: true });
-    expect((await allActivePreferences(database.db, project.id)).map((p) => p.number)).toEqual([4, 5]);
+    // Oldest first by when they were decided: P-5 says what P-1 and P-2 decided, before P-4 (0086).
+    expect((await allActivePreferences(database.db, project.id)).map((p) => p.number)).toEqual([5, 4]);
     expect(await types()).toEqual(['preference.merged', 'preference.superseded', 'preferences.reviewed']);
 
     const posts = await database.db.select().from(outbox).where(eq(outbox.projectId, project.id));
@@ -222,6 +233,76 @@ describe('the weekly review', () => {
       reviewed: false,
       why: 'fewer than two active preferences',
     });
+  });
+});
+
+describe('what the review leaves alone (0086)', () => {
+  const restore = (number: number) =>
+    withTx(database.pool, (tx) =>
+      restorePreference(tx, { projectId: project.id, workItemId: null, number, actor: 'alice' }),
+    );
+
+  it('a reply that taught nothing does not start a review; one learnt while a review ran starts the next', async () => {
+    await seed();
+    expect(await reviewPreferences(ctx([]), project)).toMatchObject({ reviewed: true });
+    await appendEvent(database.db, { projectId: project.id, type: 'preference.none', data: {} });
+    expect(await reviewPreferences(ctx([]), project)).toMatchObject({ reviewed: false });
+
+    // A reply is learnt while the supervisor reads the list: the next review sees it.
+    const during = {
+      ...ctx([]),
+      supervisor: {
+        reviewPreferences: async () => {
+          await appendEvent(database.db, {
+            projectId: project.id,
+            type: 'preference.recorded',
+            data: { number: 9 },
+          });
+          return { changes: [], runId: null };
+        },
+      },
+    } as unknown as AppContext;
+    await database.db
+      .insert(preferences)
+      .values({ id: newId(), projectId: project.id, number: 5, title: 'X', decision: 'Y', author: 'bob' });
+    await appendEvent(database.db, {
+      projectId: project.id,
+      type: 'preference.recorded',
+      data: { number: 5 },
+    });
+    expect(await reviewPreferences(during, project)).toMatchObject({ reviewed: true });
+    expect(await reviewPreferences(ctx([]), project)).toMatchObject({ reviewed: true });
+  });
+
+  it('a merged preference is as new as the newest it merged: a later one still reverses it', async () => {
+    await seed({
+      prefs: [
+        { title: 'Order', decision: 'Keep the list alphabetical.' },
+        { title: 'Sorting', decision: 'Sort the list by name.' },
+        { title: 'Newest first', decision: 'Show new projects at the top.' },
+      ],
+    });
+    await reviewPreferences(ctx([merge([1, 2], 'Order', 'Sort the list by name.')]), project);
+    const active = await allActivePreferences(database.db, project.id);
+    expect(active.map((p) => p.number)).toEqual([4, 3]);
+    const { apply, dropped } = validChanges(active, [supersede([3, 4])]);
+    expect(apply).toEqual([]);
+    expect(dropped.map((d) => d.why)).toEqual(['a supersede names the older one first']);
+    expect(validChanges(active, [supersede([4, 3])]).apply).toHaveLength(1);
+  });
+
+  it('a preference a person restored is never merged or superseded again', async () => {
+    await seed();
+    await reviewPreferences(ctx([merge([1, 2])]), project);
+    expect(await restore(1)).toBeNull();
+    const active = await allActivePreferences(database.db, project.id);
+    expect(active.find((p) => p.number === 1)?.restored).toBe(true);
+    expect(active.find((p) => p.number === 5)?.restored).toBe(false);
+    expect(validChanges(active, [merge([1, 5]), supersede([1, 4])]).dropped.map((d) => d.why)).toEqual([
+      'restored by a person: P-1',
+      'restored by a person: P-1',
+    ]);
+    expect(reviewPrompt(project, active, 'n')).toMatch(/P-1 \([0-9-]+, @alice, restored by a person\)/);
   });
 });
 

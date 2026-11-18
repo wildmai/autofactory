@@ -1006,3 +1006,18 @@ limit survives a restart. Check runs take lane slots, and the ledger prunes old 
     a one-minute job heartbeat.
 - The fake Claude reports 2.1.326 (the approval rules' minimum).
 
+
+## autofactory 0.11.0
+
+Decisions 0079–0086. These follow Anthropic's "Building always-on agents":
+- Each conversation has one liaison, which answers the messages that piled up in one reply.
+- A role's ask rules hold a call until a person allows or declines it.
+- Agents hold no GitHub login: gh reads go through a read-only broker, and the push token stays with the factory's
+  own git.
+- A weekly review keeps learnt preferences tidy.
+- A blocked worker can wait on a timer.
+- The Monitor shows how loud the factory is, and unwanted proactive features go quiet.
+- Jobs, runs and lanes hold leases, so several worker processes can share one database.
+- A review of all seven (0086) closed bypasses in the gh broker, the factory's git and the approval hook.
+
+Approval rules need Claude Code 2.1.326 or later.

@@ -64,7 +64,7 @@ import {
 } from './jobs/intake';
 import { LANED, Lanes } from './jobs/lanes';
 import { integrateJob, killJob, tickJob } from './jobs/pipeline';
-import { type JobQueue, PgBossQueue, type QueueName } from './jobs/queue';
+import { type JobQueue, PgBossQueue, type QueueName, lostJobLogger } from './jobs/queue';
 import { type TidyData, tidyJob } from './jobs/tidy';
 import { actJob, checksJob, harnessJob } from './jobs/work';
 import { liveLease, newLeaseOwner, releaseOwner, startLeaseLoop } from './leases';
@@ -141,6 +141,8 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   const queue: JobQueue = new PgBossQueue(env.DATABASE_URL, {
     pollingIntervalSeconds: o.queuePollSeconds ?? 1,
     onError: (err) => logger.error({ err }, 'job queue error'),
+    // Docs/decisions/0087: a lost claim is not a queue error; it is said once a minute per queue.
+    onLost: lostJobLogger(logger),
   });
   const secrets = new SecretStore(database.db, await SecretBox.fromBase64(env.FACTORY_SECRET_KEY));
   const configDir = o.configDir ?? env.FACTORY_CONFIG_DIR ?? join(process.cwd(), 'config');

@@ -39,6 +39,54 @@ export type SendOptions = {
  * would then run twice); pg-boss does not stop the handler of a job it failed.
  */
 export const JOB_HEARTBEAT_SECONDS = 60;
+/**
+ * A job whose claim this process lost while its handler still ran: pg-boss failed or retried it (its heartbeat was
+ * late, or it ran past its expiry), so another attempt may run beside this one. Not reported while the queue stops.
+ */
+export type LostJob = { queue: QueueName; id: string; reason: string; ranMs: number };
+
+/**
+ * Queues whose job may be lost without anyone needing to hear of it: `tick` is idempotent and sent again every few
+ * seconds, so a lost tick is only a slow one.
+ */
+const QUIET_WHEN_LOST: ReadonlySet<QueueName> = new Set(['tick']);
+
+/**
+ * Docs/decisions/0087: lost jobs for the log. Each queue says so at most once a minute (with how many more it lost
+ * meanwhile), as a warning (debug for `tick`), with pg-boss's reason and how long the handler had run. A queue pg-boss
+ * retries says that the job may run twice.
+ */
+export function lostJobLogger(
+  log: { warn: (o: object, msg: string) => void; debug: (o: object, msg: string) => void },
+  everyMs = 60_000,
+  now: () => number = Date.now,
+): (job: LostJob) => void {
+  const last = new Map<string, { at: number; more: number }>();
+  return (job) => {
+    const seen = last.get(job.queue);
+    if (seen && now() - seen.at < everyMs) {
+      seen.more++;
+      return;
+    }
+    last.set(job.queue, { at: now(), more: 0 });
+    const o = {
+      queue: job.queue,
+      job: job.id,
+      reason: job.reason,
+      ran_s: Math.round(job.ranMs / 1000),
+      ...(seen?.more ? { more_since_last: seen.more } : {}),
+    };
+    if (QUIET_WHEN_LOST.has(job.queue)) log.debug(o, 'job claim lost while it ran');
+    else
+      log.warn(
+        o,
+        NO_RETRY.has(job.queue)
+          ? 'job claim lost while it ran; its handler carries on'
+          : 'job claim lost while it ran; pg-boss may run it again beside this one',
+      );
+  };
+}
+
 export type JobHandler<T> = (data: T, job: { id: string; retryCount: number }) => Promise<void>;
 /** A job waiting or running: what the resume pass reads to tell a stalled item from a busy one (0033). */
 export type QueuedJob = {
@@ -82,7 +130,14 @@ export class PgBossQueue implements JobQueue {
 
   constructor(
     connectionString: string,
-    private readonly opts: { pollingIntervalSeconds?: number; onError?: (err: Error) => void } = {},
+    private readonly opts: {
+      pollingIntervalSeconds?: number;
+      onError?: (err: Error) => void;
+      /** Docs/decisions/0087: a job's claim was lost while its handler ran. */
+      onLost?: (job: LostJob) => void;
+      /** How often a running job's heartbeat is renewed; half the heartbeat by default (tests shorten it). */
+      heartbeatRefreshSeconds?: number;
+    } = {},
   ) {
     this.boss = new PgBoss({ connectionString, schema: 'pgboss', max: 4 });
     this.boss.on('error', (err: Error) => this.opts.onError?.(err));
@@ -104,7 +159,11 @@ export class PgBossQueue implements JobQueue {
     }
   }
 
+  /** Set once stop begins: pg-boss aborts the handlers still running then, which is not a lost job. */
+  private stopping = false;
+
   async stop(): Promise<void> {
+    this.stopping = true;
     await this.boss.stop({ graceful: true, timeout: 5_000 });
   }
 
@@ -168,14 +227,32 @@ export class PgBossQueue implements JobQueue {
         batchSize: 1,
         localConcurrency: opts.concurrency,
         pollingIntervalSeconds: this.opts.pollingIntervalSeconds ?? 2,
+        ...(this.opts.heartbeatRefreshSeconds
+          ? { heartbeatRefreshSeconds: this.opts.heartbeatRefreshSeconds }
+          : {}),
       },
       async (jobs) => {
         for (const job of jobs) {
-          // pg-boss gave up on the job (its heartbeat was late): it may be sent again while this handler runs.
-          (job as { signal?: AbortSignal }).signal?.addEventListener('abort', () =>
-            this.opts.onError?.(new Error(`job ${queue}/${job.id} lost its heartbeat while it ran`)),
-          );
-          await handler(job.data, { id: job.id, retryCount: job.retryCount });
+          // Docs/decisions/0087: pg-boss aborts a job's signal when this worker no longer holds its claim (failed or
+          // retried after a late heartbeat, or past its expiry) and when the worker stops. Only the first is news.
+          const signal = (job as { signal?: AbortSignal }).signal;
+          const started = Date.now();
+          const lost = () => {
+            if (this.stopping) return;
+            const r = signal?.reason as { message?: string } | string | undefined;
+            this.opts.onLost?.({
+              queue,
+              id: job.id,
+              reason: (typeof r === 'string' ? r : r?.message) || 'aborted',
+              ranMs: Date.now() - started,
+            });
+          };
+          signal?.addEventListener('abort', lost, { once: true });
+          try {
+            await handler(job.data, { id: job.id, retryCount: job.retryCount });
+          } finally {
+            signal?.removeEventListener('abort', lost);
+          }
         }
       },
     );

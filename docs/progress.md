@@ -1021,3 +1021,12 @@ Decisions 0079–0086. These follow Anthropic's "Building always-on agents":
 - A review of all seven (0086) closed bypasses in the gh broker, the factory's git and the approval hook.
 
 Approval rules need Claude Code 2.1.326 or later.
+
+## A lost job is not a queue error (0087)
+
+- `job <queue>/<id> lost its heartbeat while it ran` is gone. A job whose claim pg-boss gave up while its handler ran
+  is reported at most once a minute per queue: with pg-boss's reason and how long it ran, as a warning (debug for
+  `tick`). Nothing is reported while the queue stops, which 0086 logged as an error each time.
+- Tests: queue (a claim taken by another process is reported once; a stop with a job in hand is not; the logger's
+  rate, levels and messages).
+

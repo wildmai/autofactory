@@ -1,7 +1,7 @@
 import { type Database, withTx } from '@factory/db';
 import { TEST_DATABASE_URL, resetTestDb } from '@factory/db/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { JOB_HEARTBEAT_SECONDS, PgBossQueue, QUEUES } from '../src/jobs/queue';
+import { JOB_HEARTBEAT_SECONDS, type LostJob, PgBossQueue, QUEUES, lostJobLogger } from '../src/jobs/queue';
 
 let database: Database;
 let queue: PgBossQueue;
@@ -90,5 +90,73 @@ describe('job leases', () => {
       alive: false,
     });
     await sql("delete from pgboss.job where name = 'verify'");
+  });
+});
+
+// Docs/decisions/0087: a job whose claim is lost while its handler runs is reported once, with pg-boss's reason; a
+// handler still running when the queue stops is not.
+describe('a lost job', () => {
+  it('is reported when pg-boss gives its claim up, and not when the queue stops', async () => {
+    const lost: LostJob[] = [];
+    const c = new PgBossQueue(TEST_DATABASE_URL, {
+      pollingIntervalSeconds: 0.5,
+      heartbeatRefreshSeconds: 0.5,
+      onLost: (j) => lost.push(j),
+    });
+    await c.start();
+    const release: Array<() => void> = [];
+    const running: string[] = [];
+    await c.work<{ n: number }>('role-test', { concurrency: 2 }, async (_d, job) => {
+      running.push(job.id);
+      await new Promise<void>((r) => release.push(r));
+    });
+    await c.send('role-test', { n: 1 }, { singletonKey: 'lost-1' });
+    await waitFor(() => running.length === 1);
+    // Another process found it dead and failed it: this worker no longer holds its claim.
+    const [job] = (await c.queued()).filter((j) => j.id === running[0]);
+    await b.failAbandoned([job!], 'test');
+    await waitFor(() => lost.length === 1, 5000);
+    expect(lost[0]).toMatchObject({
+      queue: 'role-test',
+      id: running[0],
+      reason: expect.stringMatching(/no longer active/),
+    });
+    release.shift()!();
+
+    // Still running when the queue stops: pg-boss aborts it after the grace period, which is no lost job.
+    await c.send('role-test', { n: 2 }, { singletonKey: 'lost-2' });
+    await waitFor(() => running.length === 2);
+    const stopped = c.stop();
+    setTimeout(() => release.shift()?.(), 6_000);
+    await stopped;
+    await new Promise((r) => setTimeout(r, 200));
+    expect(lost).toHaveLength(1);
+  }, 30_000);
+
+  it('is said once a minute per queue, quietly for tick', () => {
+    const lines: Array<[string, object, string]> = [];
+    let t = 0;
+    const log = lostJobLogger(
+      { warn: (o, m) => lines.push(['warn', o, m]), debug: (o, m) => lines.push(['debug', o, m]) },
+      60_000,
+      () => t,
+    );
+    const job = (queue: LostJob['queue'], id: string): LostJob => ({ queue, id, reason: 'r', ranMs: 61_000 });
+    log(job('intake', 'a'));
+    log(job('intake', 'b'));
+    log(job('intake', 'c'));
+    log(job('harness', 'd'));
+    log(job('tick', 'e'));
+    t = 61_000;
+    log(job('intake', 'f'));
+    expect(lines.map(([level, o]) => [level, (o as { job: string }).job])).toEqual([
+      ['warn', 'a'],
+      ['warn', 'd'],
+      ['debug', 'e'],
+      ['warn', 'f'],
+    ]);
+    expect(lines[0]![2]).toMatch(/may run it again/);
+    expect(lines[1]![2]).toMatch(/carries on/);
+    expect(lines[3]![1]).toMatchObject({ more_since_last: 2, ran_s: 61 });
   });
 });

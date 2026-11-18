@@ -1030,3 +1030,7 @@ Approval rules need Claude Code 2.1.326 or later.
 - Tests: queue (a claim taken by another process is reported once; a stop with a job in hand is not; the logger's
   rate, levels and messages).
 
+## autofactory 0.11.1
+
+Decision 0087: a job whose claim pg-boss gave up while it ran is no longer logged as a queue error. A lost `tick` is
+debug; other queues warn at most once a minute with pg-boss's reason; a stop logs nothing.

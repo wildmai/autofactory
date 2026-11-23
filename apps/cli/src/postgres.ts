@@ -1,8 +1,18 @@
 // Embedded PostgreSQL 16 for `factory start` without a database URL (docs/decisions/0016). The binaries come
 // from the @embedded-postgres/<platform> package; pg_ctl runs the server detached, so a server left behind by a
 // crashed CLI is found again and reused.
-import { execFile } from 'node:child_process';
-import { constants, accessSync, chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import {
+  constants,
+  accessSync,
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { arch, platform } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
@@ -42,13 +52,44 @@ async function binaries(): Promise<Binaries> {
 
 function run(bin: string, args: string[]): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
-    execFile(bin, args, { timeout: 120_000 }, (err, stdout, stderr) =>
+    execFile(bin, args, { timeout: 120_000, windowsHide: true }, (err, stdout, stderr) =>
       resolve({
         code: err ? ((err as { code?: number }).code ?? 1) : 0,
         out: `${stdout}${stderr}`.trim(),
       }),
     );
   });
+}
+
+async function startServer(bin: string, args: string[], logFile: string): Promise<void> {
+  if (platform() !== 'win32') {
+    const r = await run(bin, [...args, '-l', logFile]);
+    if (r.code !== 0) throw new Error(`Postgres did not start (see ${logFile}): ${r.out.slice(-1000)}`);
+    return;
+  }
+
+  // Windows Postgres inherits pg_ctl's handles. Give it the log file directly, without -l reopening it,
+  // and a separate console so Ctrl+C lets the factory drain its workers before stopping the database.
+  const fd = openSync(logFile, 'a');
+  try {
+    const child = spawn(bin, [...args, '-s'], {
+      detached: true,
+      windowsHide: true,
+      stdio: ['ignore', fd, fd],
+      timeout: 120_000,
+    });
+    await new Promise<void>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', (code, signal) => {
+        if (code === 0) resolve();
+        else reject(new Error(`pg_ctl ${signal ? `received ${signal}` : `exited with code ${code}`}`));
+      });
+    });
+  } catch (err) {
+    throw new Error(`Postgres did not start (see ${logFile}): ${String(err)}`, { cause: err });
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function ensureExecutable(file: string): void {
@@ -94,19 +135,11 @@ export async function startEmbeddedPostgres(o: EmbeddedPostgresOptions): Promise
   const running = (await run(bin.pg_ctl, ['status', '-D', o.dataDir])).code === 0;
   if (!running) {
     mkdirSync(join(o.logFile, '..'), { recursive: true });
-    const r = await run(bin.pg_ctl, [
-      'start',
-      '-D',
-      o.dataDir,
-      '-w',
-      '-t',
-      '60',
-      '-l',
+    await startServer(
+      bin.pg_ctl,
+      ['start', '-D', o.dataDir, '-w', '-t', '60', '-o', `-p ${o.port}`],
       o.logFile,
-      '-o',
-      `-p ${o.port}`,
-    ]);
-    if (r.code !== 0) throw new Error(`Postgres did not start (see ${o.logFile}): ${r.out.slice(-1000)}`);
+    );
   }
 
   const base = `postgres://${user}:${encodeURIComponent(o.password)}@127.0.0.1:${o.port}`;

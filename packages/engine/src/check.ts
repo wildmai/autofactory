@@ -1,5 +1,6 @@
 // no count ends it (a retried checker, reopens); the budget does, and a round that spent nothing stops (C4).
 import type { WorkReport } from '@factory/contracts';
+import { runBudgetExhausted } from './act';
 import { isRetiredCriterion } from './retired';
 // Docs/decisions/0029: the work item's Act after its Check phase (rules C1–C4, first match wins). Docs/decisions/0063:
 
@@ -84,7 +85,7 @@ export function decideItemCheck(i: ItemCheckInput): ItemCheckOutcome {
 function decideItemRules(i: ItemCheckInput): ItemCheckOutcome {
   const { auto, supervisor } = i.thresholds;
   const run = i.checker;
-  // C0: a checker run that crashed or returned an invalid report is retried.
+  // C0: recover a crash, but keep the evidence from an exhausted report repair or run budget (0088).
   // C0L (docs/decisions/0055, like R2L): the account's usage limit is not a crash, so it does not spend C0's retry;
   // the checker runs again once the limit resets.
   if (run?.status === 'failed' && run.error?.startsWith('usage_limit')) {
@@ -93,6 +94,13 @@ function decideItemRules(i: ItemCheckInput): ItemCheckOutcome {
       rule: 'C0L',
       action: 'retry',
       reason: `The agent's usage limit is reached; the checker runs again when it resets${at ? ` (${at})` : ''}.`,
+    };
+  }
+  if (run && (run.status === 'invalid_output' || runBudgetExhausted(run.error))) {
+    return {
+      rule: 'C0',
+      action: 'escalate',
+      reason: `The checker could not finish its report (${run.error ?? run.status}). Review the saved evidence before retrying.`,
     };
   }
   if (run && run.status !== 'succeeded') {

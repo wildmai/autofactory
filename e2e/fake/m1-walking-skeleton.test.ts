@@ -34,6 +34,31 @@ afterEach(async () => {
 });
 
 describe('M1 walking skeleton', () => {
+  it('holds invalid work after the same-session report repair instead of rerunning the task', async () => {
+    useScenario(scratch, { turns: [{ files: greetFiles, report: { status: 'done' }, times: 2 }] });
+    app = await createTestApp(skeleton);
+    await app.start('all');
+    const { projectId, bindingId } = await setupProject(app, sampleRepo(), M1_SYNC);
+    const issue = app.tracker.openIssue({ title: 'Add greet', labels: ['factory'], author: 'alice' });
+    await app.request('POST', `/api/bindings/${bindingId}/reconcile`);
+
+    await waitFor(async () => (await workItemState(app!, projectId, issue.externalKey)) === 'escalated', {
+      what: 'escalation after report repair',
+    });
+
+    const items = (await app.request('GET', `/api/projects/${projectId}/work-items`)).json as {
+      id: string;
+    }[];
+    const detail = (await app.request('GET', `/api/work-items/${items[0]!.id}`)).json as {
+      runs: Array<{ status: string; output: unknown; argv: string[] }>;
+      decisions: Array<{ action: string; ruleId: string }>;
+    };
+    expect(detail.runs).toHaveLength(1);
+    expect(detail.runs[0]).toMatchObject({ status: 'invalid_output', output: { status: 'done' } });
+    expect(detail.runs[0]!.argv.filter((arg) => arg === '&&')).toHaveLength(1);
+    expect(detail.decisions).toMatchObject([{ action: 'escalate', ruleId: 'R3' }]);
+  });
+
   it('turns a labelled issue into a pushed integration branch, a PR and two comments', async () => {
     useScenario(scratch, {
       turns: [{ events: [{ type: 'text', text: 'Adding greet()' }], files: greetFiles, report: report() }],

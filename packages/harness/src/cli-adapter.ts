@@ -85,6 +85,7 @@ export type CliAdapterOptions = {
 
 export const REPAIR_PROMPT_HEADER =
   'Your last answer did not match the required JSON schema. Fix these errors and answer again with only the corrected object:';
+const REPORT_REPAIR_MS = 120_000;
 
 /** Shared run loop for CLI harnesses: materialize, spawn, stream, validate, one repair turn, clean up. */
 export abstract class CliAdapter implements HarnessAdapter {
@@ -94,7 +95,12 @@ export abstract class CliAdapter implements HarnessAdapter {
   constructor(protected readonly opts: CliAdapterOptions) {}
 
   protected abstract materialize(req: RunRequest, paths: RunPaths, resolve: SecretResolver): Promise<void>;
-  protected abstract buildArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[];
+  protected abstract buildArgv(
+    req: RunRequest,
+    paths: RunPaths,
+    resumeSessionId: string | null,
+    reportOnly?: boolean,
+  ): string[];
   protected abstract childEnv(req: RunRequest, paths: RunPaths): Record<string, string>;
   protected abstract parseLine(line: string): LineInfo;
   /** Turns final token counts into a usage record (Codex estimates cost from pricing). */
@@ -266,18 +272,26 @@ export abstract class CliAdapter implements HarnessAdapter {
           usageLimit: turn.state.usageLimit,
         };
       }
-      if (output === null && (turn.exitCode !== 0 || turn.state.final?.isError || !turn.state.final)) {
+      const resultReason = turn.state.final?.reason;
+      if (resultReason === 'error_max_budget_usd') return fail('failed', 'run_budget_exceeded');
+      if (
+        output === null &&
+        (!turn.state.final ||
+          (turn.state.final.isError && resultReason !== 'error_max_structured_output_retries'))
+      ) {
         const why =
           turn.state.final?.reason ?? (turn.stderr.trim().split('\n').slice(-3).join(' ') || 'no result');
         return fail('failed', `exit ${turn.exitCode}: ${why}`);
       }
 
       let check = validateAgainst(req.outputSchema, output);
-      if (!check.ok && sessionId) {
+      const cap = req.role.budget.max_cost_usd;
+      const remaining = cap === null ? null : Math.floor((cap - this.finishUsage(usage).costUsd) * 100) / 100;
+      if (!check.ok && sessionId && Date.now() < deadline && (remaining === null || remaining >= 0.01)) {
         const errors = output === null ? ['/ no structured output was returned'] : check.errors;
         writeFileSync(
           paths.promptPath,
-          `${REPAIR_PROMPT_HEADER}\n\n${errors.map((e) => `- ${e}`).join('\n')}\n`,
+          `${REPAIR_PROMPT_HEADER}\nUse the evidence, commands and files already recorded in this session. Do not run commands, change files, or claim results that were not observed. Preserve the original outcome and evidence references.\n\n${errors.map((e) => `- ${e}`).join('\n')}\n`,
         );
         try {
           onEvent({
@@ -287,31 +301,40 @@ export abstract class CliAdapter implements HarnessAdapter {
           });
         } catch {}
         turn = await this.turn(
-          req,
+          remaining === null
+            ? req
+            : { ...req, role: { ...req.role, budget: { ...req.role.budget, max_cost_usd: remaining } } },
           paths,
           env,
           sessionId,
-          deadline,
+          Math.min(deadline, Date.now() + REPORT_REPAIR_MS),
           onEvent,
           signal,
           argvLog,
           denials,
           usage.sessionCostUsd,
+          undefined,
+          true,
         );
         exitCode = turn.exitCode;
         addUsage(usage, turn.state.usage);
         usage.sessionCostUsd = turn.state.sessionCost?.usd ?? usage.sessionCostUsd;
         if (turn.aborted) return fail('failed', 'cancelled');
         if (turn.state.deferred) return deferred(turn.state.deferred);
-        if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
-        output = stripNul(this.readOutput(paths, turn.state));
-        check = validateAgainst(req.outputSchema, output);
+        if (turn.state.final?.reason === 'error_max_budget_usd') {
+          return { ...fail('failed', 'run_budget_exceeded'), output };
+        }
+        if (!turn.timedOut && !turn.state.final?.isError) {
+          output = stripNul(this.readOutput(paths, turn.state)) ?? output;
+          check = validateAgainst(req.outputSchema, output);
+        }
       }
       if (!check.ok) {
         return {
           ...fail('invalid_output', 'output did not match the schema after one repair turn'),
           output,
           validationErrors: output === null ? ['no structured output'] : check.errors,
+          ...(turn.state.usageLimit ? { usageLimit: turn.state.usageLimit } : {}),
         };
       }
       return {
@@ -357,10 +380,11 @@ export abstract class CliAdapter implements HarnessAdapter {
     denials: ToolRefusal[],
     sessionBefore: number | undefined,
     monitor?: ProgressMonitor,
+    reportOnly = false,
   ) {
     let env = childEnv;
     let bin = this.opts.bin;
-    let argv = this.buildArgv(req, paths, resumeSessionId);
+    let argv = this.buildArgv(req, paths, resumeSessionId, reportOnly);
     if (req.container) {
       const wrapped = containerCommand(req.container, {
         bin,

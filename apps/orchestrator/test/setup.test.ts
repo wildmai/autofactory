@@ -1,10 +1,12 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 // docs/decisions/0016: project import from a file, /api/system and the Logs API.
-import { events, bindings, eq } from '@factory/db';
+import { events, appendEvent, bindings, eq, newId } from '@factory/db';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildServer } from '../src/http/server';
 import { LogBuffer } from '../src/logger';
 import { importProject } from '../src/projects';
 import { ADMIN_TOKEN, type TestApp, createTestApp, skeleton } from '../src/testing';
@@ -138,5 +140,29 @@ describe('system and logs API', () => {
     ac.abort();
     expect(text).toContain('event: log');
     expect(text).not.toContain('not sent');
+  });
+
+  it('stops the HTTP server while the console keeps its event and log streams open', async () => {
+    const listeners = new Set<() => void>();
+    const server = await buildServer({ ctx: app.ctx, version: 'test', listeners });
+    const origin = await server.listen({ host: '127.0.0.1', port: 0 });
+    const streams = new AbortController();
+    try {
+      await appendEvent(app.ctx.db, { projectId: newId(), type: 'test.event', data: {} });
+      for (const path of ['/api/stream?since=-1', '/api/logs/stream']) {
+        const res = await fetch(`${origin}${path}`, {
+          headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+          signal: streams.signal,
+        });
+        expect(res.headers.get('content-type')).toBe('text/event-stream');
+      }
+      expect(await Promise.race([server.close().then(() => true), delay(2000, false, { ref: false })])).toBe(
+        true,
+      );
+      expect(listeners.size).toBe(0);
+    } finally {
+      streams.abort();
+      await server.close();
+    }
   });
 });

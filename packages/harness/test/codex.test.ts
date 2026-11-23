@@ -22,9 +22,9 @@ describe('buildCodexArgv', () => {
       'exec',
       '--json',
       '--output-schema',
-      '/fh/runs/r1/schema.json',
+      join('/fh', 'runs', 'r1', 'schema.json'),
       '-o',
-      '/fh/runs/r1/last-message.json',
+      join('/fh', 'runs', 'r1', 'last-message.json'),
       '--sandbox',
       'workspace-write',
       '-C',
@@ -232,6 +232,9 @@ describe('CodexAdapter with the fake harness', () => {
       new AbortController().signal,
     );
     expect(r.status).toBe('succeeded');
-    expect(r.argv.slice(r.argv.indexOf('&&'))).toContain('resume');
+    const repair = r.argv.slice(r.argv.indexOf('&&'));
+    expect(repair).toContain('resume');
+    expect(repair[repair.indexOf('--sandbox') + 1]).toBe('read-only');
+    expect(repair).toEqual(expect.arrayContaining(['shell_tool', 'unified_exec', 'mcp_servers={}']));
   });
 });

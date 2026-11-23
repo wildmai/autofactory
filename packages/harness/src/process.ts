@@ -18,6 +18,11 @@ export type SpawnResult = { exitCode: number | null; timedOut: boolean; aborted:
 
 const STDERR_LIMIT = 64_000;
 
+// Node scripts can serve as harness binaries without a shell wrapper on Windows.
+function cliCommand(bin: string, argv: string[]): [string, string[]] {
+  return bin.endsWith('.mjs') ? [process.execPath, [bin, ...argv]] : [bin, argv];
+}
+
 /**
  * Spawns a CLI in its own process group, streams stdout line by line, and on timeout or abort sends
  * SIGTERM to the whole group, then SIGKILL after the grace period. Uses node:child_process directly
@@ -27,7 +32,8 @@ const STDERR_LIMIT = 64_000;
 export function spawnStreaming(bin: string, argv: string[], opts: SpawnOptions): Promise<SpawnResult> {
   return new Promise((resolve, reject) => {
     const stdinFd = opts.stdinFile ? openSync(opts.stdinFile, 'r') : null;
-    const child = spawn(bin, argv, {
+    const [command, args] = cliCommand(bin, argv);
+    const child = spawn(command, args, {
       cwd: opts.cwd,
       env: opts.env,
       detached: true,
@@ -112,6 +118,7 @@ export function signalGroup(
 
 /** Runs a short command and returns trimmed stdout; used for --version probes. */
 export async function capture(bin: string, argv: string[], env?: Record<string, string>): Promise<string> {
-  const r = await execa(bin, argv, { env, timeout: 30_000 });
+  const [command, args] = cliCommand(bin, argv);
+  const r = await execa(command, args, { env, timeout: 30_000 });
   return String(r.stdout).trim();
 }

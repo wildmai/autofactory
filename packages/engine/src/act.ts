@@ -157,6 +157,9 @@ export function decideAct(i: ActInput): ActOutcome {
   return stopFreeRound(stopAtQuota(stopStandstill(decideRules(i), i.noProgress), i), i.freeRound);
 }
 
+export const runBudgetExhausted = (error: string | null): boolean =>
+  error === 'run_budget_exceeded' || !!error?.endsWith(': error_max_budget_usd');
+
 function decideRules(i: ActInput): ActOutcome {
   const { auto, supervisor } = i.thresholds;
 
@@ -177,14 +180,26 @@ function decideRules(i: ActInput): ActOutcome {
       `The agent's usage limit is reached; the task runs again when it resets${at ? ` (${at})` : ''}.`,
     );
   }
+  // 0088: preserve the work when the report or its run budget cannot be recovered in the harness.
+  if (i.run.status === 'invalid_output') {
+    return decide(
+      'escalate',
+      'R3',
+      'The report is invalid after its repair. Review the saved evidence and report before retrying.',
+    );
+  }
+  if (i.run.status === 'failed' && runBudgetExhausted(i.run.error)) {
+    return decide(
+      'escalate',
+      'R2B',
+      'The CLI stopped at its run budget. Review the saved work and available budget before retrying.',
+    );
+  }
+
   // R2 timeout or crash
   if (i.run.status === 'timeout' || i.run.status === 'failed' || i.run.status === 'cancelled') {
     const what = i.run.status === 'timeout' ? 'timed out' : `crashed (${i.run.error ?? 'no error text'})`;
     return decide('retry', 'R2', `The run ${what}; retrying with a fresh session.`);
-  }
-  // R3 invalid output (the adapter already spent its one repair turn)
-  if (i.run.status === 'invalid_output') {
-    return decide('retry', 'R3', 'The report did not match the schema after a repair turn; retrying.');
   }
   // ENV (docs/decisions/0066): a required check could not run at all on this host (the shell could not find or run
   // its command). That is the host's or the settings' problem, not the work's: another round cannot fix it.
@@ -392,6 +407,8 @@ const withInstructions = (d: Decision): string =>
 export function waitsForPerson(o: ActDecision): boolean {
   return (
     o.ruleId === 'R1' ||
+    o.ruleId === 'R2B' ||
+    o.ruleId === 'R3' ||
     o.ruleId === 'R15' ||
     // Docs/decisions/0066: the host or settings (ENV), and a standstill the supervisor could not end (NP2).
     o.ruleId === 'ENV' ||

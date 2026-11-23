@@ -13,8 +13,24 @@ import type { RunRequest, Usage } from './types';
 /** USD per million tokens, from factory.yaml `pricing.codex`. */
 export type TokenPricing = { input: number | null; output: number | null };
 
-export function buildCodexArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[] {
+export function buildCodexArgv(
+  req: RunRequest,
+  paths: RunPaths,
+  resumeSessionId: string | null,
+  reportOnly = false,
+): string[] {
   const common = ['--json', '--output-schema', paths.schemaPath, '-o', paths.lastMessagePath];
+  if (reportOnly)
+    common.push(
+      '--sandbox',
+      'read-only',
+      '--disable',
+      'shell_tool',
+      '--disable',
+      'unified_exec',
+      '-c',
+      'mcp_servers={}',
+    );
   if (resumeSessionId) return ['exec', ...common, 'resume', resumeSessionId, '-'];
   const sandbox =
     req.role.group === 'control' || req.role.outputSchema === 'review'
@@ -125,8 +141,13 @@ export class CodexAdapter extends CliAdapter {
     });
   }
 
-  protected buildArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[] {
-    return buildCodexArgv(req, paths, resumeSessionId);
+  protected buildArgv(
+    req: RunRequest,
+    paths: RunPaths,
+    resumeSessionId: string | null,
+    reportOnly?: boolean,
+  ): string[] {
+    return buildCodexArgv(req, paths, resumeSessionId, reportOnly);
   }
 
   /** Provider keys the operator's config.toml names by `env_key` pass through to codex. */

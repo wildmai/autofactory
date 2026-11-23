@@ -33,6 +33,7 @@ describe('embedded Postgres', () => {
     try {
       expect(a.reused).toBe(false);
       expect(await query(a.url, 'select current_database() as db')).toEqual([{ db: 'factory' }]);
+      expect(readFileSync(opts.logFile, 'utf8')).toContain('database system is ready to accept connections');
       // A CLI that crashed leaves the server running; the next start adopts it.
       const b = await startEmbeddedPostgres(opts);
       expect(b.reused).toBe(true);
@@ -42,7 +43,14 @@ describe('embedded Postgres', () => {
     }
     await expect(query(a.url, 'select 1')).rejects.toThrow();
     await a.stop(); // stopping twice is harmless
-  }, 120_000);
+    const restarted = await startEmbeddedPostgres(opts);
+    try {
+      expect(restarted.reused).toBe(false);
+      expect(await query(restarted.url, 'select 1 as ok')).toEqual([{ ok: 1 }]);
+    } finally {
+      await restarted.stop();
+    }
+  }, 90_000);
 
   it('factory uninstall stops the server and deletes its data (0041)', async () => {
     const home = tmp('factory-uninstall-');

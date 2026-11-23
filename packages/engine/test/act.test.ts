@@ -69,16 +69,16 @@ describe('Act rules (section 6.3)', () => {
       }),
       'R2L:retry',
     ],
-    ['R3 invalid output', base({ run: { status: 'invalid_output', error: null } }), 'R3:retry'],
+    ['R3 invalid output', base({ run: { status: 'invalid_output', error: null } }), 'R3:escalate'],
     [
-      'R3 invalid output again: no retry limit (0063)',
-      base({ run: { status: 'invalid_output', error: null }, cycle: 5 }),
-      'R3:retry',
+      'R2B run budget is not a crash',
+      base({ run: { status: 'failed', error: 'run_budget_exceeded' } }),
+      'R2B:escalate',
     ],
     [
-      'R15 invalid output after a free round',
+      'R3 preserves the evidence after a free round too',
       base({ run: { status: 'invalid_output', error: null }, freeRound: true }),
-      'R15:escalate',
+      'R3:escalate',
     ],
     [
       'R4 blocked with questions',
@@ -329,7 +329,8 @@ describe('recovering from an escalation (docs/decisions/0022)', () => {
     expect(waitsForPerson(escalation('R8'))).toBe(false);
     expect(waitsForPerson(escalation('R4', ['q']))).toBe(false);
     expect(waitsForPerson(escalation('R11', ['q']))).toBe(false);
-    for (const r of ['R2', 'R3', 'R7', 'R13']) expect(waitsForPerson(escalation(r))).toBe(false);
+    for (const r of ['R2B', 'R3']) expect(waitsForPerson(escalation(r))).toBe(true);
+    for (const r of ['R2', 'R7', 'R13']) expect(waitsForPerson(escalation(r))).toBe(false);
   });
 
   it('applies the recovery as R14, with rework instructions in the reason the agent reads', () => {

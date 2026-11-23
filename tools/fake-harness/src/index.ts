@@ -3,7 +3,8 @@ import { fileURLToPath } from 'node:url';
 
 /** Directory holding the fake `claude` and `codex` executables (FACTORY_FAKE_HARNESS). */
 export const FAKE_HARNESS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
-export const fakeBin = (name: 'claude' | 'codex'): string => join(FAKE_HARNESS_DIR, name);
+export const fakeBin = (name: 'claude' | 'codex'): string =>
+  join(FAKE_HARNESS_DIR, process.platform === 'win32' ? `${name}.mjs` : name);
 
 export type FakeTurn = {
   when?: { prompt_includes?: string; resume?: boolean; role_includes?: string };

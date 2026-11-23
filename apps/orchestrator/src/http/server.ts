@@ -51,6 +51,7 @@ import {
 import { workItemTiming } from '../timing';
 import { boardCards, registerConsoleApi } from './console-api';
 import { registerConversationApi } from './conversation-api';
+import { eventStreams } from './event-streams';
 import { serveConsole } from './static';
 import { registerSystemApi } from './system-api';
 
@@ -128,7 +129,8 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
   registerConsoleApi(app, ctx);
   registerConversationApi(app, ctx);
-  registerSystemApi(app, ctx, deps.version);
+  const openStream = eventStreams(app);
+  registerSystemApi(app, ctx, deps.version, openStream);
   serveConsole(app, ctx.env.FACTORY_CONSOLE_DIR);
 
   // Docs/decisions/0081: the gh broker. Only from this computer, and only with a live run's capability; the session
@@ -455,11 +457,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       const [latest] = await ctx.db.select({ id: events.id }).from(events).orderBy(desc(events.id)).limit(1);
       cursor = latest?.id ?? 0;
     }
-    reply.raw.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
-      connection: 'keep-alive',
-    });
+    if (!openStream(reply)) return;
     let closed = false;
     let pumping = false;
     const pump = async () => {
@@ -474,6 +472,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
           .where(and(...conds))
           .orderBy(asc(events.id))
           .limit(500);
+        if (closed || reply.raw.destroyed) return;
         for (const e of rows) {
           reply.raw.write(`id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
           cursor = e.id;
@@ -487,7 +486,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       reply.raw.write(': ping\n\n');
       void pump();
     }, 15_000);
-    req.raw.on('close', () => {
+    reply.raw.once('close', () => {
       closed = true;
       clearInterval(heartbeat);
       deps.listeners.delete(pump);

@@ -19,6 +19,7 @@ import {
   capBriefing,
   fenceUntrusted,
   newNonce,
+  runBudgetExhausted,
 } from '@factory/engine';
 import { LEVEL_P } from '@factory/jev';
 import { type Playbook, parseRoleSpec, thresholdsFor } from '@factory/registry';
@@ -34,7 +35,10 @@ import { preferencesBriefing } from '../preferences';
 import { projectMap } from '../project-map';
 import { CONVERGE_RULE, decisionsSection, oldPlanSection, taskReportsSection } from '../replan-briefing';
 import { limitText } from '../spend';
-import { RUN_PROFILES, runRole } from './role-run';
+import { RUN_PROFILES, type RoleRunResult, runRole } from './role-run';
+
+const terminalRunFailure = (run: RoleRunResult): boolean =>
+  run.status === 'invalid_output' || runBudgetExhausted(run.error);
 
 export async function issueSection(
   ctx: AppContext,
@@ -166,6 +170,7 @@ export const TEAM_RULES = [
   'You coordinate; the agents investigate. Put what you learned while planning into the goals (files, lines, decisions) so no task has to find it again.',
   "You do not run commands. When the plan depends on a command's result or a fact you cannot read in the files (does the bug reproduce, do the tests pass on the default branch, is a repository public), set `investigate` to the worker role to ask (null: the tester) and the request, with no tasks: an agent finds it out and you plan again with its answer. Otherwise set investigate to null.",
   "Plan each fact to be established once: a later task receives the earlier tasks' reports, evidence and check results, so do not plan tasks that re-verify, re-review or write up accepted work. The factory's checker verifies the merged work against the issue at the end.",
+  'For a run or usability check, identify the exact ref and the minimum evidence that answers the request. Only plan fixes that block that result. Verify that the criteria agree with the existing rules and measure cleanup only for processes and ports the test itself owns.',
 ].join('\n');
 
 /** Docs/decisions/0066: the small-issue path of the playbook, as the supervisor reads it. */
@@ -342,6 +347,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
           ok: false,
           errors: [`The supervisor run failed: ${r.error ?? 'no output'}`],
           runId: r.runId,
+          terminal: terminalRunFailure(r),
         };
       const out = r.output as Plan;
       const ask = nextInvestigation(out.investigate, done);
@@ -366,12 +372,12 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     mode: 'decide' | 'recover' = 'decide',
   ): Promise<{ decision: Decision; runId: string | null }> {
     const prefs = await preferencesBriefing(ctx.db, project.id);
-    const escalate = (reason: string, runId: string | null) => ({
+    const escalate = (reason: string, runId: string | null, question: string | null = null) => ({
       decision: {
         action: 'escalate' as const,
         reason,
         rework_instructions: null,
-        question_for_human: null,
+        question_for_human: question,
         investigate: null,
       },
       runId,
@@ -405,7 +411,13 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
         profile: RUN_PROFILES.decide,
       });
       if (!r.ok || !r.output)
-        return escalate(`The supervisor could not decide: ${r.error ?? 'no output'}`, r.runId);
+        return escalate(
+          `The supervisor could not decide: ${r.error ?? 'no output'}`,
+          r.runId,
+          terminalRunFailure(r)
+            ? 'Review the saved work and the supervisor run before deciding how to resume.'
+            : null,
+        );
       const out = r.output as Decision;
       const ask = nextInvestigation(out.investigate, done);
       if (ask === 'none') return { decision: out, runId: r.runId };

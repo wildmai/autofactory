@@ -83,7 +83,7 @@ export interface Judgments {
 
 export type PlanOutcome =
   | { ok: true; plan: Plan; runId: string | null }
-  | { ok: false; errors: string[]; runId: string | null };
+  | { ok: false; errors: string[]; runId: string | null; terminal?: boolean };
 
 /** Supervisor decision points (section 11). */
 export interface Supervisor {

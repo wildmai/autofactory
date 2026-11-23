@@ -31,8 +31,15 @@ export function ghExec(token: string, bin = 'gh'): GhExec {
       const stderr = String(r.stderr);
       const status = stderr.match(/HTTP (\d{3})/)?.[1];
       const retry = stderr.match(/retry-after:\s*(\d+)/i)?.[1];
+      const processFailure = r.timedOut
+        ? 'timed out after 60 seconds'
+        : r.signal
+          ? `signal ${r.signal}`
+          : typeof r.exitCode === 'number'
+            ? `exit ${r.exitCode}`
+            : 'could not start';
       throw new TrackerHttpError(
-        `gh ${args.slice(0, 2).join(' ')}: ${stderr.trim().slice(0, 500)}`,
+        `gh ${args.slice(0, 2).join(' ')} (${processFailure}): ${stderr.trim().slice(0, 500) || 'no stderr'}`,
         status ? Number(status) : null,
         retry ? Number(retry) : null,
       );

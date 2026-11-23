@@ -39,14 +39,16 @@ describe('buildClaudeArgv', () => {
     expect(at('--permission-mode')).toBe('acceptEdits');
     expect(at('--allowedTools')).toBe(['Read', 'Edit', 'Bash(npm test:*)', ...WORKER_UTILITIES].join(','));
     expect(at('--disallowedTools')).toBe('Bash(git push:*),WebFetch');
-    expect(at('--mcp-config')).toBe('/fh/runs/r1/mcp.json');
+    expect(at('--mcp-config')).toBe(join('/fh', 'runs', 'r1', 'mcp.json'));
     expect(argv).toContain('--strict-mcp-config');
-    expect(at('--settings')).toBe('/fh/runs/r1/settings.json');
+    expect(at('--settings')).toBe(join('/fh', 'runs', 'r1', 'settings.json'));
     // Docs/decisions/0063: no turn limit; the run ends by time (the timeout) or cost (--max-budget-usd).
     expect(argv).not.toContain('--max-turns');
     expect(at('--max-budget-usd')).toBe('5');
-    expect(at('--add-dir')).toBe('/fh/runs/r1/scratch');
-    expect(at('--append-system-prompt')).toContain('use /fh/runs/r1/scratch (also $TMPDIR), not /tmp');
+    expect(at('--add-dir')).toBe(join('/fh', 'runs', 'r1', 'scratch'));
+    expect(at('--append-system-prompt')).toContain(
+      `use ${join('/fh', 'runs', 'r1', 'scratch')} (also $TMPDIR), not /tmp`,
+    );
     expect(argv).not.toContain('--resume');
     expect(argv).not.toContain('--model');
   });
@@ -375,7 +377,10 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     );
     expect(r.status).toBe('succeeded');
     expect(r.argv).toContain('&&');
-    expect(r.argv.slice(r.argv.indexOf('&&'))).toContain('--resume');
+    const repair = r.argv.slice(r.argv.indexOf('&&'));
+    expect(repair).toContain('--resume');
+    expect(repair[repair.indexOf('--tools') + 1]).toBe('');
+    expect(repair[repair.indexOf('--mcp-config') + 1]).toBe('{"mcpServers":{}}');
     expect(r.usage.costUsd).toBeCloseTo(0.02);
   });
 
@@ -388,6 +393,8 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     );
     expect(r.status).toBe('invalid_output');
     expect(r.validationErrors.join()).toContain('summary');
+    expect(r.output).toEqual({ status: 'done' });
+    expect(r.argv.filter((arg) => arg === '&&')).toHaveLength(1);
   });
 
   it('falls back to JSON in the result text when there is no structured output', async () => {
@@ -475,7 +482,7 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     const first = await run();
     const stopped = await run(first.sessionId!, first.usage.sessionCostUsd);
     expect(stopped.status).toBe('failed');
-    expect(stopped.error).toContain('error_max_budget_usd');
+    expect(stopped.error).toBe('run_budget_exceeded');
     expect(stopped.usage.costUsd).toBeCloseTo(1.6);
     expect(stopped.usage.sessionCostUsd).toBeCloseTo(3);
   });

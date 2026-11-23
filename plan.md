@@ -369,7 +369,8 @@ The picture shows the main path and where people step in; the table below is the
 | --- | --- | --- |
 | R1 | Work item `spent_usd` ≥ `budget_usd`, or daily cap reached | escalate |
 | R2 | Run timed out or crashed | retry once per cycle with a fresh session; then escalate |
-| R3 | Output invalid after one in-session repair prompt | retry once; then escalate |
+| R2B | The CLI reached its run budget | escalate with the saved work (0088) |
+| R3 | Output invalid after bounded in-session report repair | escalate with the saved evidence (0088) |
 | R4 | Report status `blocked` with open questions | escalate with the questions as a comment |
 | R5 | All checks ok, every acceptance answer ≥ auto threshold, report status `done`, no blocker or major finding | accept |
 | R6 | `same_failure_streak` ≥ 2 | escalate |
@@ -573,7 +574,7 @@ The engine compiles `prompt.md` from the ledger, never from chat history. Sectio
 
 - Spawn with `execa`, `detached: true`, in the worktree. Timeout = role `max_minutes`: send SIGTERM to the process group, wait 10 s, then SIGKILL.
 - Write every raw stream line to `artifacts/<run>/transcript.jsonl`. Map lines to `HarnessEvent { ts, kind: tool | message | error | usage | result, text }` and publish at most 2 per second per run to the console stream.
-- Invalid output gets one repair turn in the same session with the Ajv errors. Still invalid → `invalid_output`, handled by Act rule R3.
+- Invalid output gets one bounded report-only repair turn in the same session with the Ajv errors and existing evidence. Still invalid → `invalid_output`, handled by Act rule R3 (0088).
 - At boot and every hour, compare `claude --version` and `codex --version` with the pinned versions. A mismatch stops new runs for that harness and raises an attention item, unless `allow_unpinned: true`.
 - Harness slots come from Settings (default 4 each). The scheduler counts `running` runs per harness before starting another.
 

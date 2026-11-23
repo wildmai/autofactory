@@ -1,6 +1,6 @@
 import { appendEvent, eq, newId, runs } from '@factory/db';
 import type { WorkItemRow } from '@factory/engine';
-import { throttleEvents } from '@factory/harness';
+import { type RunResult, throttleEvents } from '@factory/harness';
 import {
   type Effort,
   type ModelTier,
@@ -28,6 +28,7 @@ export type RoleRunResult = {
   runId: string;
   costUsd: number;
   error: string | null;
+  status?: RunResult['status'];
 };
 
 /**
@@ -151,13 +152,14 @@ export async function runRole(
       });
     ctx.notify();
     // A run the limit ended is not a failure of the work it was for: that work waits for the reset.
-    throwIfLimited(ctx, role.harness, r);
+    if (r.status !== 'invalid_output') throwIfLimited(ctx, role.harness, r);
     return {
       output: r.status === 'succeeded' ? r.output : null,
       ok: r.status === 'succeeded',
       runId,
       costUsd: r.usage.costUsd,
       error: r.error,
+      status: r.status,
     };
   } finally {
     ctx.runs.release(runId);

@@ -750,12 +750,16 @@ export async function supervisorJob(
       data: { errors: finalErrors, attempt },
     });
     ctx.logger.warn({ work_item: item.id, errors: finalErrors, attempt }, 'plan rejected');
-    const free = (await spentSince(ctx.db, { workItemId: item.id, since: started })) <= 0;
     const [now] = await ctx.db
       .select({ state: workItems.state })
       .from(workItems)
       .where(eq(workItems.id, item.id));
     if (now?.state !== expected) return;
+    if (!outcome.ok && outcome.terminal) {
+      await ctx.engine.workItem(item.id, { type: 'plan.invalid', attempt, errors: finalErrors });
+      return;
+    }
+    const free = (await spentSince(ctx.db, { workItemId: item.id, since: started })) <= 0;
     if (free) {
       const errors = [
         ...finalErrors,

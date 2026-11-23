@@ -1034,3 +1034,12 @@ Approval rules need Claude Code 2.1.326 or later.
 
 Decision 0087: a job whose claim pg-boss gave up while it ran is no longer logged as a queue error. A lost `tick` is
 debug; other queues warn at most once a minute with pg-boss's reason; a stop logs nothing.
+
+## autofactory 0.11.2
+
+Decision 0088 keeps the existing execution boundaries and replaces whole-task retries after an exhausted report repair with escalation.
+The report repair uses the same session, limited tools, the remaining CLI budget and at most two minutes.
+The planner asks for only the work needed for the requested result, and GitHub CLI failures include the process outcome.
+The Windows package also includes embedded database startup and console stream shutdown fixes.
+Verification passed in 141 targeted unit tests and two fake end-to-end cases covering one bounded repair and the ordinary issue-to-PR path.
+The full Biome check and three focused TypeScript checks passed on Windows.

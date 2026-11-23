@@ -60,9 +60,9 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
     ['C1 everything passed', base(), 'C1:pass'],
     ['C0 the checker crashed', base({ checker: { status: 'failed', error: 'boom' } }), 'C0:retry'],
     [
-      'C0 the checker crashed again: no retry limit (0063)',
+      'C0 the checker report could not be repaired (0088)',
       base({ checker: { status: 'invalid_output', error: null } }),
-      'C0:retry',
+      'C0:escalate',
     ],
     [
       'C4 the checker crashed after a round that spent nothing (0063)',

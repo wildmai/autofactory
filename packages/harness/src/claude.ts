@@ -110,9 +110,10 @@ export function buildClaudeArgv(
   paths: RunPaths,
   resumeSessionId: string | null,
   features: ClaudeFeatures = { agents: false, effort: false },
+  reportOnly = false,
 ): string[] {
   const control = req.role.group === 'control';
-  const mode = control ? 'plan' : req.role.permissions.claude.permission_mode;
+  const mode = control || reportOnly ? 'plan' : req.role.permissions.claude.permission_mode;
   const checks = req.checkCommands ?? [];
   // Docs/decisions/0062: no rules at all; the CLI allows every tool and asks for nothing.
   const open = isUnrestricted(req.role, 'claude_code');
@@ -142,10 +143,15 @@ export function buildClaudeArgv(
     '--permission-mode',
     mode,
   ];
-  if (allow.length > 0) argv.push('--allowedTools', allow.join(','));
-  if (deny.length > 0) argv.push('--disallowedTools', deny.join(','));
-  argv.push('--mcp-config', paths.mcpPath, '--strict-mcp-config', '--settings', paths.settingsPath);
-  if (writes(req)) argv.push('--add-dir', paths.scratchDir);
+  if (reportOnly) {
+    argv.push('--tools', '', '--mcp-config', '{"mcpServers":{}}');
+  } else {
+    if (allow.length > 0) argv.push('--allowedTools', allow.join(','));
+    if (deny.length > 0) argv.push('--disallowedTools', deny.join(','));
+    argv.push('--mcp-config', paths.mcpPath);
+    if (writes(req)) argv.push('--add-dir', paths.scratchDir);
+  }
+  argv.push('--strict-mcp-config', '--settings', paths.settingsPath);
   const cap = req.role.budget.max_cost_usd;
   if (cap !== null && cap > 0) argv.push('--max-budget-usd', String(cap));
   if (req.role.model) argv.push('--model', req.role.model);
@@ -380,8 +386,13 @@ export class ClaudeCodeAdapter extends CliAdapter {
     );
   }
 
-  protected buildArgv(req: RunRequest, paths: RunPaths, resumeSessionId: string | null): string[] {
-    return buildClaudeArgv(req, paths, resumeSessionId, this.features());
+  protected buildArgv(
+    req: RunRequest,
+    paths: RunPaths,
+    resumeSessionId: string | null,
+    reportOnly?: boolean,
+  ): string[] {
+    return buildClaudeArgv(req, paths, resumeSessionId, this.features(), reportOnly);
   }
 
   protected childEnv(req: RunRequest, paths: RunPaths): Record<string, string> {

@@ -1,9 +1,10 @@
 // `pnpm pack:npm` (docs/decisions/0016): bundles apps/cli with every @factory/* workspace package into one file,
 // keeps third-party packages external at the versions installed here, copies the seed config, migrations and
 // built console next to it, and runs `npm pack`. Prints the tarball path; nothing is published.
-import { execFileSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { type Plugin, build } from 'esbuild';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -43,7 +44,8 @@ function externals(found: Map<string, Set<string>>): Plugin {
     name: 'factory-externals',
     setup(b) {
       b.onResolve({ filter: /^[^./]/ }, (args) => {
-        if (args.path.startsWith('@factory/') || args.path.startsWith('node:')) return undefined;
+        if (args.kind === 'entry-point' || args.path.startsWith('@factory/') || args.path.startsWith('node:'))
+          return undefined;
         const name = packageName(args.path);
         const versions = found.get(name) ?? new Set<string>();
         versions.add(installedVersion(name, args.importer));
@@ -61,7 +63,7 @@ export async function packNpm(opts: { skipConsoleBuild?: boolean } = {}): Promis
 
   if (!opts.skipConsoleBuild)
     // A NODE_ENV inherited from a test runner would ship React's development build.
-    execFileSync('pnpm', ['--filter', '@factory/console', 'build'], {
+    execSync('pnpm --filter @factory/console build', {
       cwd: ROOT,
       stdio: 'inherit',
       env: { ...process.env, NODE_ENV: 'production' },
@@ -120,14 +122,14 @@ export async function packNpm(opts: { skipConsoleBuild?: boolean } = {}): Promis
   };
   writeFileSync(join(STAGE, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 
-  const tarball = execFileSync('npm', ['pack', '--pack-destination', OUT], { cwd: STAGE, encoding: 'utf8' })
+  const tarball = execSync('npm pack --pack-destination ..', { cwd: STAGE, encoding: 'utf8' })
     .trim()
     .split('\n')
     .at(-1)!;
   return join(OUT, tarball);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   packNpm({ skipConsoleBuild: process.argv.includes('--skip-console-build') }).then(
     (tarball) => console.log(tarball),
     (err) => {

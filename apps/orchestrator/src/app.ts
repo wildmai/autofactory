@@ -147,6 +147,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   const secrets = new SecretStore(database.db, await SecretBox.fromBase64(env.FACTORY_SECRET_KEY));
   const configDir = o.configDir ?? env.FACTORY_CONFIG_DIR ?? join(process.cwd(), 'config');
   const fakeDir = env.FACTORY_FAKE_HARNESS;
+  const fakeExtension = process.platform === 'win32' ? '.mjs' : '';
   // Docs/decisions/0081: agents' gh reads go through the broker, which listens once the HTTP server does.
   let brokerUrl: string | null = null;
   let stopLeases: (() => void) | null = null;
@@ -180,12 +181,12 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       o.harnesses?.claude_code ??
       new ClaudeCodeAdapter({
         ...adapterOpts,
-        bin: fakeDir ? join(fakeDir, 'claude') : 'claude',
+        bin: fakeDir ? join(fakeDir, `claude${fakeExtension}`) : 'claude',
         agentDefinitions: env.FACTORY_CLAUDE_AGENTS_MODE === 'agent',
       }),
     codex:
       o.harnesses?.codex ??
-      new CodexAdapter({ ...adapterOpts, bin: fakeDir ? join(fakeDir, 'codex') : 'codex' }),
+      new CodexAdapter({ ...adapterOpts, bin: fakeDir ? join(fakeDir, `codex${fakeExtension}`) : 'codex' }),
   };
   const listeners = new Set<() => void>();
   const trackerCache = new Map<string, TrackerClient>();

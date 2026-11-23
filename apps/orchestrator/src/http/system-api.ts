@@ -1,13 +1,18 @@
 // docs/decisions/0016: the setup wizard's environment checks and the Logs screen.
 import { bindings, eq, projects } from '@factory/db';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { AppContext } from '../context';
 import { type EnvCheck, redactUrl, runDoctor } from '../doctor';
 import { type LogRecord, levelValue } from '../logger';
 
 const CHECKS_TTL_MS = 30_000;
 
-export function registerSystemApi(app: FastifyInstance, ctx: AppContext, version: string): void {
+export function registerSystemApi(
+  app: FastifyInstance,
+  ctx: AppContext,
+  version: string,
+  openStream: (reply: FastifyReply) => boolean,
+): void {
   let cached: { at: number; checks: EnvCheck[] } | null = null;
 
   app.get('/api/system', async (req) => {
@@ -55,13 +60,7 @@ export function registerSystemApi(app: FastifyInstance, ctx: AppContext, version
     const q = req.query as { level?: string; q?: string; after?: string };
     const minLevel = levelValue(q.level);
     const text = q.q?.toLowerCase();
-    reply.raw.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
-      connection: 'keep-alive',
-    });
-    // Flushes the headers now instead of at the first record or heartbeat.
-    reply.raw.write(': connected\n\n');
+    if (!openStream(reply)) return;
     const send = (r: LogRecord) => {
       if (r.level < minLevel || (text && !JSON.stringify(r).toLowerCase().includes(text))) return;
       reply.raw.write(`id: ${r.seq}\nevent: log\ndata: ${JSON.stringify(r)}\n\n`);
@@ -70,7 +69,7 @@ export function registerSystemApi(app: FastifyInstance, ctx: AppContext, version
     if (after) for (const r of ctx.logs.list({ after })) send(r);
     const unsubscribe = ctx.logs.subscribe(send);
     const heartbeat = setInterval(() => reply.raw.write(': ping\n\n'), 15_000);
-    req.raw.on('close', () => {
+    reply.raw.once('close', () => {
       clearInterval(heartbeat);
       unsubscribe();
     });

@@ -1043,3 +1043,10 @@ The planner asks for only the work needed for the requested result, and GitHub C
 The Windows package also includes embedded database startup and console stream shutdown fixes.
 Verification passed in 141 targeted unit tests and two fake end-to-end cases covering one bounded repair and the ordinary issue-to-PR path.
 The full Biome check and three focused TypeScript checks passed on Windows.
+
+## autofactory 0.11.3
+
+The first live attempt on GH #29 stopped after one invalid plan repair and recorded $1.4728 of run cost.
+The Claude prompt and the bounded repair now include the exact response schema for providers that return text JSON.
+Small, low-risk questions use lower planning effort, and question workers run read-only and answer through the issue comment.
+Fifty-five targeted unit tests and the question-to-comment fake end-to-end case passed.

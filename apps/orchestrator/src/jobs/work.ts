@@ -315,6 +315,16 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     ...pinned,
     tools: currentSpec?.tools ?? pinned.tools,
     budget: { ...limits, max_cost_usd: cost.capUsd },
+    ...(item.kind === 'question'
+      ? {
+          prompt:
+            'Investigate the issue without changing the repository. Answer the question with evidence in the work report summary. The summary will be posted on the issue.',
+          permissions: {
+            claude: { permission_mode: 'plan' as const },
+            codex: { sandbox: 'read-only' as const },
+          },
+        }
+      : {}),
   };
 
   const deps = task.dependsOn.length
@@ -349,8 +359,9 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   const comments = tracker
     ? ((await tracker.getIssue(item.externalId).catch(() => null))?.comments ?? [])
     : [];
-  // Reviewers get no command checks (checksJob skips them for read-only roles), so they are neither told nor allowed.
-  const projectChecks = role.outputSchema === 'review' ? [] : commandChecks(config.checks);
+  // Review and answer tasks skip project checks, so they are neither told nor allowed to run them as checks.
+  const projectChecks =
+    item.kind === 'question' || role.outputSchema === 'review' ? [] : commandChecks(config.checks);
   const briefing = workerBriefing({
     task: {
       key: task.key,
@@ -358,7 +369,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       goal,
       cycle: task.cycle,
       criteria: task.acceptance as Array<{ id: string; text: string }>,
-      allowedPaths: task.allowedPaths,
+      allowedPaths: item.kind === 'question' ? [] : task.allowedPaths,
     },
     workItemKey: item.externalKey,
     forbiddenPaths: config.policies.forbidden_paths,
@@ -598,7 +609,7 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
   const run = await latestRun(ctx, task.id);
   const role = await getRoleVersion(ctx.db, task.roleId, task.roleVersion);
   const spec = role ? parseRoleSpec(role.spec) : null;
-  const readOnly = spec?.output_schema === 'review';
+  const readOnly = item.kind === 'question' || spec?.output_schema === 'review';
   // Codex cannot enforce the role's tool denies while it runs; they are checked here (decision 0025), against the
   // rules the run had: the current published ones (docs/decisions/0037).
   const now = await currentRoleVersion(ctx.db, task.roleId);
@@ -759,8 +770,8 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     quota: await taskQuota(ctx.db, task, item.id),
     freeRound: await freeRound(),
     routedFindings: routed,
-    readOnly: task.allowedPaths.length === 0,
-    outsidePlan: outsidePlan(current, config.policies.forbidden_paths),
+    readOnly: item.kind === 'question' || task.allowedPaths.length === 0,
+    outsidePlan: item.kind === 'question' ? [] : outsidePlan(current, config.policies.forbidden_paths),
     checkerVerifies: checkerOn(item, project),
   };
   // NP (docs/decisions/0066): where this round ended, against where the round before it ended.

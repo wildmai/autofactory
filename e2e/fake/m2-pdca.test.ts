@@ -751,7 +751,7 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
                 role: 'analyst',
                 title: 'Answer the question',
                 depends_on: [],
-                allowed_paths: ['docs/**'],
+                allowed_paths: [],
               },
             ]),
           ),

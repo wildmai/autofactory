@@ -289,9 +289,10 @@ export abstract class CliAdapter implements HarnessAdapter {
       const remaining = cap === null ? null : Math.floor((cap - this.finishUsage(usage).costUsd) * 100) / 100;
       if (!check.ok && sessionId && Date.now() < deadline && (remaining === null || remaining >= 0.01)) {
         const errors = output === null ? ['/ no structured output was returned'] : check.errors;
+        const schema = readFileSync(paths.schemaPath, 'utf8');
         writeFileSync(
           paths.promptPath,
-          `${REPAIR_PROMPT_HEADER}\nUse the evidence, commands and files already recorded in this session. Do not run commands, change files, or claim results that were not observed. Preserve the original outcome and evidence references.\n\n${errors.map((e) => `- ${e}`).join('\n')}\n`,
+          `${REPAIR_PROMPT_HEADER}\nUse the evidence, commands and files already recorded in this session. Do not run commands, change files, or claim results that were not observed. Preserve the original outcome and evidence references.\n\n${errors.map((e) => `- ${e}`).join('\n')}\n\nUse the exact field names in this schema:\n${schema}\n`,
         );
         try {
           onEvent({

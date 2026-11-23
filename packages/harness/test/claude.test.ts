@@ -368,7 +368,13 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
 
   it('repairs invalid output once in the same session', async () => {
     const sc = scenario({
-      turns: [{ report: { status: 'done' } }, { when: { resume: true }, report: validReport }],
+      turns: [
+        { report: { status: 'done' } },
+        {
+          when: { resume: true, prompt_includes: '"required":["status","summary"' },
+          report_raw: JSON.stringify(validReport),
+        },
+      ],
     });
     const r = await adapter().run(
       request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
@@ -399,7 +405,12 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
 
   it('falls back to JSON in the result text when there is no structured output', async () => {
     const sc = scenario({
-      turns: [{ report_raw: `Here you go:\n\`\`\`json\n${JSON.stringify(validReport)}\n\`\`\`` }],
+      turns: [
+        {
+          when: { resume: false, prompt_includes: '"required":["status","summary"' },
+          report_raw: `Here you go:\n\`\`\`json\n${JSON.stringify(validReport)}\n\`\`\``,
+        },
+      ],
     });
     const r = await adapter().run(
       request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),

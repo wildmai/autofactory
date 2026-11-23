@@ -737,7 +737,7 @@ A plan is rejected, with errors fed back for one repair turn, when any of these 
 | refactor | architect scopes → developer → tester runs regressions → reviewer | PR approved or merged |
 | docs | analyst writes → reviewer | PR approved or merged |
 | ops | developer or deployer by area → tester → reviewer | PR approved or merged |
-| question | analyst answers in a comment | Answer posted; a reply reopens it |
+| question | read-only analyst answers in a comment | Answer posted; a reply reopens it |
 | scheduled | the schedule's own playbook, for example `deps-update` | As its playbook |
 
 Playbooks are YAML in `config/playbooks/` with `requires` (roles that must appear), `order_rules` (for example `contract_before_parallel`), `spec_when_readiness_below` and `approval: required | none`.

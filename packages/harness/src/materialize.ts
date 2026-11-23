@@ -164,10 +164,17 @@ export async function materializeClaude(
   agents: Record<string, unknown> | null = null,
 ): Promise<void> {
   mkdirSync(paths.artifactDir, { recursive: true });
-  writeFile(paths.schemaPath, JSON.stringify(harnessSchema(req.outputSchema as Record<string, unknown>)));
+  const schema = JSON.stringify(harnessSchema(req.outputSchema as Record<string, unknown>));
+  writeFile(paths.schemaPath, schema);
   writeFile(paths.rolePromptPath, rolePrompt);
   if (agents) writeFile(paths.agentsPath, JSON.stringify(agents, null, 2));
-  writeFile(paths.promptPath, req.prompt);
+  // Some Claude-compatible providers return text and do not enforce --json-schema.
+  writeFile(
+    paths.promptPath,
+    req.prompt
+      ? `${req.prompt}\n\n## Response contract\nReturn one JSON object matching this schema. Use its exact field names.\n${schema}\n`
+      : '',
+  );
   const servers = await resolveServers(req.role.mcpServers, resolve);
   const mcpServers = Object.fromEntries(
     servers.map((s) => [s.name, { command: s.command, args: s.args, env: s.env }]),

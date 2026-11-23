@@ -17,3 +17,9 @@ Planning also allowed optional work and host-wide cleanup criteria onto the deli
 5. Include the process exit, timeout or signal when GitHub CLI reports an error with an empty diagnostic.
 
 Verify report repair and the state-machine branches with fake harnesses and validate the installed package through a fresh, scoped GitHub issue.
+
+The first live issue reached escalation after an initial text JSON reply and one invalid correction in the same Claude session.
+The provider emitted no structured output in either turn, and the correction lacked the schema's exact task field names.
+Put the response schema in the Claude prompt and in each bounded correction alongside the CLI schema flag.
+Use lower reasoning effort for XS, low-risk questions and plan one analyst task whose read-only report is the answer.
+Enforce read-only question runs and check their changes through the existing path check.

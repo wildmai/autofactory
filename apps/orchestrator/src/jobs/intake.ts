@@ -828,7 +828,13 @@ async function planErrors(
     published.map((r) => {
       const spec = parseRoleSpec(r.spec);
       const unavailable = roleUnavailable(ctx, spec) ?? undefined;
-      return [r.id, { writes: spec.group === 'worker' && spec.output_schema === 'work_report', unavailable }];
+      return [
+        r.id,
+        {
+          writes: item.kind !== 'question' && spec.group === 'worker' && spec.output_schema === 'work_report',
+          unavailable,
+        },
+      ];
     }),
   );
   const installed = new Set(

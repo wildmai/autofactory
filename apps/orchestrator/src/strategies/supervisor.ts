@@ -103,7 +103,7 @@ async function repoMap(ctx: AppContext, project: ProjectRow): Promise<string> {
   }
 }
 
-async function roleCatalog(ctx: AppContext): Promise<string> {
+async function roleCatalog(ctx: AppContext, readOnly: boolean): Promise<string> {
   const rows = await ctx.db
     .select({ id: roles.id, spec: roleVersions.spec })
     .from(roles)
@@ -115,7 +115,7 @@ async function roleCatalog(ctx: AppContext): Promise<string> {
     .orderBy(asc(roles.id));
   const lines = rows.map((r) => {
     const s = parseRoleSpec(r.spec);
-    const writes = s.group === 'worker' && s.output_schema === 'work_report';
+    const writes = !readOnly && s.group === 'worker' && s.output_schema === 'work_report';
     const unavailable = roleUnavailable(ctx, s);
     if (unavailable)
       return `- ${s.id} (${s.name}): not available on this host (${unavailable}); do not assign it.`;
@@ -236,6 +236,8 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     const playbook = playbookFor(ctx.registry, item);
     const triage = item.triage as TriageResult | null;
     const small = playbook && triage?.size && smallIssue(playbook, item, config) ? playbook : null;
+    const question = item.kind === 'question';
+    const simpleQuestion = question && triage?.size === 'XS' && !triage.highRisk;
     const installed = (['claude_code', 'codex'] as const).filter((h) => ctx.harnessAvailable(h, config));
     const sections: BriefingSection[] = [
       {
@@ -253,7 +255,15 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
           : '## Playbook\n\n(none for this kind)',
       },
       ...(small ? [smallIssueSection(small, triage!.size!)] : []),
-      { name: 'roles', full: await roleCatalog(ctx) },
+      ...(simpleQuestion
+        ? [
+            {
+              name: 'answer',
+              full: '## Answer-only issue\n\nPlan one read-only analyst task with allowed_paths: []. Its report summary is posted as the answer. Put commands and evidence gathering in the task goal. Set investigate and no_change to null. No report file or PR is needed.',
+            },
+          ]
+        : []),
+      { name: 'roles', full: await roleCatalog(ctx, question) },
       {
         name: 'limits',
         full: [
@@ -262,10 +272,10 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
           `- At most ${config.policies.max_parallel_tasks} tasks run at once. Tasks that can run at the same time must not share allowed_paths.`,
           `- Default allowed paths: ${config.policies.allowed_paths_default.join(', ')}. Never allowed: ${config.policies.forbidden_paths.join(', ')}.`,
           `- Installed harnesses: ${installed.join(', ') || 'none'}. Set harness to null to use the role's default.`,
-          '- Every task needs at least one acceptance criterion with an id (AC1, AC2, ...). Writing roles need allowed_paths.',
+          `- Every task needs at least one acceptance criterion with an id (AC1, AC2, ...).${question ? ' Answer tasks cannot change files.' : ' Writing roles need allowed_paths.'}`,
         ].join('\n'),
       },
-      checksSection(config),
+      ...(question ? [] : [checksSection(config)]),
       { name: 'repo', full: await repoMap(ctx, project) },
     ];
     const prefs = await preferencesBriefing(ctx.db, project.id);
@@ -340,7 +350,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
         prompt: capBriefing([...sections.slice(0, -1), ...extra, sections.at(-1)!]),
         label: mode,
         scope: 'plan',
-        profile: RUN_PROFILES.plan,
+        profile: simpleQuestion ? { effort: 'low' } : RUN_PROFILES.plan,
       });
       if (!r.ok || !r.output)
         return {

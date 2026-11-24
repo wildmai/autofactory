@@ -180,6 +180,7 @@ export function createJevJudgments(
     const svc = await serviceFor(i.project);
     const thresholds = thresholdsFor(config, 'check.acceptance');
     const report = i.report as WorkReport | null;
+    const answerOnly = i.item.kind === 'question';
     const testTail = i.checks.find((c) => c.name === 'test')?.tail ?? '';
     const out: Array<{ id: string; p: number; judgmentId: string | null }> = [];
     // Docs/decisions/0068: a criterion about the retired change-size limit is not judged.
@@ -198,6 +199,7 @@ export function createJevJudgments(
           criterion: c,
           claim,
           checks: i.checks,
+          answerOnly,
           diffStat: i.diffStat,
           testTail: testTail ?? '',
           ...(i.patch ? { patch: i.patch } : {}),
@@ -216,6 +218,7 @@ export function createJevJudgments(
         task: { key: i.task.key, title: i.task.title },
         report: i.report,
         checks: i.checks,
+        answerOnly,
         diffStat: i.diffStat,
         changedFiles: i.changedFiles ?? report?.files_changed ?? [],
         ...(i.patch ? { patch: i.patch } : {}),

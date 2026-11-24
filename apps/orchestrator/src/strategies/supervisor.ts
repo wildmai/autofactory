@@ -400,7 +400,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       const prompt = capBriefing([
         {
           name: 'header',
-          full: `# Supervisor briefing\n\nMode: ${mode}\nWork item: ${item.externalKey}\nTask: ${task.key} (${task.roleId})`,
+          full: `# Supervisor briefing\n\nMode: ${mode}\nWork item: ${item.externalKey}\nTask: ${task.key} (${task.roleId})${item.kind === 'question' ? '\n\nThis is an answer-only task. Judge the evidence against its stated criteria. An empty diff is expected. Matching full Git commit IDs identify the same tree. Require another source only if a criterion requires it or the sources disagree.' : ''}`,
         },
         { name: 'facts', full: `## Facts from the ledger\n\n${briefing}` },
         ...(done.length

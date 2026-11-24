@@ -1057,3 +1057,9 @@ The GH #29 analyst collected the evidence but returned a text answer in plan mod
 Deadline wrap-up and repair now use tool-free report turns in normal permission mode with the remaining budget.
 The repair prompt includes the previous text as evidence, and small question plans request only the evidence the issue needs.
 The focused unit suites and the fake issue-to-comment case passed, including recovery from an initial text answer.
+
+## autofactory 0.11.5
+
+Question acceptance and consistency judgments now identify the deliverable as a read-only answer and evaluate its evidence against the stated criterion.
+Supervisors use the same evidence standard when reviewing a question.
+The fake issue-to-comment case verified that both acceptance and consistency requests carry the answer-only flag.

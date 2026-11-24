@@ -56,6 +56,7 @@ export function acceptanceState(i: {
   criterion: { id: string; text: string };
   claim: { met: boolean; evidence: string } | null;
   checks: CheckSummary[];
+  answerOnly?: boolean;
   diffStat: string;
   testTail: string;
   /** Docs/decisions/0078: the change itself, so a claim can be checked against it. */
@@ -65,6 +66,7 @@ export function acceptanceState(i: {
     checkpoint: 'check.acceptance',
     task: i.task,
     criterion: i.criterion,
+    ...(i.answerOnly ? { answer_only: true } : {}),
     checks: i.checks.map((c) => ({ name: c.name, ok: c.ok, summary: c.summary })),
     diff_stat: i.diffStat,
     untrusted: untrusted(
@@ -77,6 +79,7 @@ export function consistencyState(i: {
   task: { key: string; title: string };
   report: unknown;
   checks: CheckSummary[];
+  answerOnly?: boolean;
   diffStat: string;
   changedFiles: string[];
   patch?: string;
@@ -85,6 +88,7 @@ export function consistencyState(i: {
     checkpoint: 'check.acceptance',
     request: 'report_consistent',
     task: i.task,
+    ...(i.answerOnly ? { answer_only: true } : {}),
     checks: i.checks.map((c) => ({ name: c.name, ok: c.ok, summary: c.summary })),
     diff: { stat: i.diffStat, files: i.changedFiles },
     untrusted: untrusted(

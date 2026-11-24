@@ -29,3 +29,7 @@ Use a tool-free report turn outside Claude plan mode for both deadline wrap-up a
 Put any previous text answer into the correction as evidence and distinguish the response object from the schema describing it.
 Keep the same remaining CLI budget limit for wrap-up and correction.
 For short questions, require only the evidence needed for the answer and prefer a single brokered GitHub read for remote facts.
+
+The live acceptance judgment rejected an answer with a matching full remote and local commit ID because the check rubric expected a patch.
+Flag question acceptance and consistency checks as answer-only and judge their evidence against the criterion with an empty diff.
+The supervisor applies the same rule if the answer goes to it for a decision.

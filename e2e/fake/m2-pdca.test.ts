@@ -775,6 +775,11 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     expect(d.item.kind).toBe('question');
     expect(d.runs.filter((r) => r.kind === 'supervisor').length).toBe(2);
     expect(d.runs.filter((r) => r.kind === 'worker').map((r) => r.status)).toEqual(['succeeded']);
+    const answerChecks = jev!.requests
+      .map((r) => r.state as { checkpoint: string; answer_only?: boolean })
+      .filter((state) => state.checkpoint === 'check.acceptance');
+    expect(answerChecks.length).toBeGreaterThanOrEqual(2);
+    expect(answerChecks.every((state) => state.answer_only === true)).toBe(true);
     await waitFor(
       async () =>
         app!.tracker.commentsOn(issue.externalId).some((c) => c.body.includes('only exports add()')),

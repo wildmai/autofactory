@@ -130,6 +130,18 @@ describe('validatePlan (section 11.1)', () => {
     expect(lowReadiness).toMatch(/spec_first/);
   });
 
+  it('keeps spec and contract tasks document-only and protects the artifacts from later writers', () => {
+    const p = featurePlan();
+    p.tasks.unshift(task('spec', 'analyst', { allowed_paths: ['docs/specs/**', 'src/bootstrap.ts'] }));
+    p.tasks.find((t) => t.key === 'api')!.depends_on = ['spec'];
+    p.tasks.find((t) => t.key === 'api')!.allowed_paths.push('src/scaffold.ts');
+    p.tasks.find((t) => t.key === 'be')!.allowed_paths.push('./docs/contracts/greet.md');
+    const errors = validatePlan(p, ctx({ playbook: playbooks.get('feature')! })).join('\n');
+    expect(errors).toContain('Move scaffolding and implementation to a dependent developer task.');
+    expect(errors).toContain('Specification task "spec" must write under docs/specs/ only.');
+    expect(errors).toContain('Task "be" may not change the specification or contract');
+  });
+
   it('bug plans reproduce first', () => {
     const p = plan([
       task('fix', 'backend', { allowed_paths: ['src/**'] }),

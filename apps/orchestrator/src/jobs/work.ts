@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
+  type CheckOutcome,
   allRequiredOk,
   commandChecks,
   isRetiredCheck,
@@ -37,12 +38,14 @@ import {
   type TaskRow,
   type WorkItemRow,
   applyRecovery,
+  contractDocumentPath,
   decideAct,
   decideHumanApproval,
   isRetiredCriterion,
   reproduceTaskKeys,
   resumeBriefing,
   sectionHashes,
+  specDocumentPath,
   waitsForPerson,
   workerBriefing,
 } from '@factory/engine';
@@ -97,6 +100,7 @@ import {
 } from '../spend';
 import { markResumed, waitOf, waitOnTimer, wakeNote } from '../timers';
 import { checkerOn } from './checker';
+import { CONTRACT_ALIGNMENT, checkContractAlignment, contractGate } from './contract-alignment';
 import { findingsFor, markFixed, needsBranchSync, recheckFor, recordFindings, unrouteRun } from './findings';
 
 async function loadTask(db: Db, taskId: string): Promise<{ task: TaskRow; item: WorkItemRow }> {
@@ -104,6 +108,14 @@ async function loadTask(db: Db, taskId: string): Promise<{ task: TaskRow; item: 
   if (!task) throw new Error(`task ${taskId} not found`);
   const [item] = await db.select().from(workItems).where(eq(workItems.id, task.workItemId));
   return { task, item: item! };
+}
+
+function designDocsOnly(task: TaskRow): boolean {
+  return (
+    task.allowedPaths.length > 0 &&
+    ((task.roleId === 'analyst' && task.allowedPaths.every(specDocumentPath)) ||
+      (task.roleId === 'architect' && task.allowedPaths.every(contractDocumentPath)))
+  );
 }
 
 /**
@@ -151,6 +163,7 @@ async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow)
   const running = new Set<string>([
     'forbidden_paths',
     'role_rules',
+    CONTRACT_ALIGNMENT,
     ...commandChecks(config.checks).map((c) => c.name),
   ]);
   const changes = decision ? await changesSince(ctx.db, project.id, task.roleId, decision.createdAt) : [];
@@ -359,9 +372,11 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   const comments = tracker
     ? ((await tracker.getIssue(item.externalId).catch(() => null))?.comments ?? [])
     : [];
-  // Review and answer tasks skip project checks, so they are neither told nor allowed to run them as checks.
+  // Review, answer and design documents are verified without running application checks.
   const projectChecks =
-    item.kind === 'question' || role.outputSchema === 'review' ? [] : commandChecks(config.checks);
+    item.kind === 'question' || role.outputSchema === 'review' || designDocsOnly(task)
+      ? []
+      : commandChecks(config.checks);
   const briefing = workerBriefing({
     task: {
       key: task.key,
@@ -610,6 +625,8 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
   const role = await getRoleVersion(ctx.db, task.roleId, task.roleVersion);
   const spec = role ? parseRoleSpec(role.spec) : null;
   const readOnly = item.kind === 'question' || spec?.output_schema === 'review';
+  const gate = await contractGate(ctx, project, item, task);
+  const docsOnly = designDocsOnly(task);
   // Codex cannot enforce the role's tool denies while it runs; they are checked here (decision 0025), against the
   // rules the run had: the current published ones (docs/decisions/0037).
   const now = await currentRoleVersion(ctx.db, task.roleId);
@@ -636,19 +653,39 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
     ...(reproduces ? { optional: ['test'] } : {}),
     cwd: task.worktreePath!,
     baseRef: integrationBranch(item.externalKey),
-    config: readOnly
-      ? { ...config.checks, build: null, test: null, lint: null, typecheck: null, custom: [] }
-      : config.checks,
+    config:
+      readOnly || docsOnly
+        ? { ...config.checks, build: null, test: null, lint: null, typecheck: null, custom: [] }
+        : config.checks,
     allowedPaths: readOnly ? ['__read_only__'] : task.allowedPaths,
     forbiddenPaths: config.policies.forbidden_paths,
     roleRules,
     logDir: projectPath(ctx, project, 'runs', run?.id ?? task.id, 'checks'),
-  }).finally(() => ctx.runs.release(`checks:${task.id}`));
+  })
+    .then(async (outcomes) => {
+      if (!controller.signal.aborted && gate && allRequiredOk(outcomes))
+        outcomes.push(await checkContractAlignment(ctx, project, item, task, gate));
+      return outcomes;
+    })
+    .finally(() => ctx.runs.release(`checks:${task.id}`));
   if (controller.signal.aborted) return;
+  const noCommands = !readOnly && !docsOnly && !commandChecks(config.checks).length;
+  if (noCommands)
+    outcomes.push({
+      name: 'execution_evidence',
+      ok: false,
+      required: false,
+      summary: 'No project commands are configured. Factory did not run build, test, lint or typecheck.',
+      detail: { skipped: true, status: 'not_configured' },
+      logPath: null,
+    } satisfies CheckOutcome);
   if (reproduces)
-    for (const c of outcomes)
-      if (c.name === 'test' && !c.ok)
+    for (const c of outcomes) {
+      if (c.name !== 'test' || c.ok) continue;
+      if (c.detail?.status === 'no_tests') c.required = true;
+      else
         c.summary = `${c.summary} (not required: this task reproduces the bug, so its new test is expected to fail)`;
+    }
   for (const c of outcomes) {
     await ctx.db.insert(checks).values({
       id: newId(),
@@ -660,6 +697,12 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
       detail: { ...c.detail, required: c.required },
       logPath: c.logPath,
     });
+  }
+  // The gate findings already name what to fix. Do not pay to score the architect's report on a blocked candidate.
+  if (outcomes.some((c) => c.name === CONTRACT_ALIGNMENT && !c.ok)) {
+    await ctx.engine.task(task.id, { type: 'checks.done' });
+    ctx.notify();
+    return;
   }
   // Docs/decisions/0031: a read-only task changes nothing; Jev judges its report against the change it reviewed,
   // everything its worktree holds over the default branch, not against its own empty diff.
@@ -685,7 +728,7 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
     cycle: task.cycle,
     report: run?.output ?? null,
     checks: outcomes
-      .filter((c) => !isSkippedCheck(c))
+      .filter((c) => !isSkippedCheck(c) || c.name === 'execution_evidence')
       .map((c) => ({
         name: c.name,
         ok: c.ok,
@@ -754,6 +797,16 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   const acceptance = runSucceeded ? await ctx.judgments.acceptanceFor(project, item, task, task.cycle) : [];
   const output = run?.output ?? null;
   const isReview = run?.kind === 'reviewer';
+  const alignment = current.find((c) => c.name === CONTRACT_ALIGNMENT && !c.ok);
+  const gate = await contractGate(ctx, project, item, task);
+  const missingAlignment =
+    !!gate &&
+    runSucceeded &&
+    !current.some(
+      (c) =>
+        c.name === CONTRACT_ALIGNMENT ||
+        (!c.ok && (c.detail as { required?: boolean } | null)?.required !== false),
+    );
   // Docs/decisions/0028: store the run's findings and route them to the tasks that own the files (rule F1).
   const routed = run && runSucceeded ? await recordFindings(ctx.db, task, item, run, isReview) : [];
 
@@ -767,12 +820,15 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     },
     report: isReview ? reviewAsReport(output as Review | null) : ((output as WorkReport | null) ?? null),
     review: isReview ? (output as Review | null) : null,
-    checks: current.map((c) => ({
-      name: c.name,
-      ok: c.ok,
-      required: (c.detail as { required?: boolean } | null)?.required !== false,
-      exitCode: (c.detail as { exit_code?: number | null } | null)?.exit_code ?? null,
-    })),
+    checks: [
+      ...current.map((c) => ({
+        name: c.name,
+        ok: c.ok,
+        required: (c.detail as { required?: boolean } | null)?.required !== false,
+        exitCode: (c.detail as { exit_code?: number | null } | null)?.exit_code ?? null,
+      })),
+      ...(missingAlignment ? [{ name: CONTRACT_ALIGNMENT, ok: false, required: true }] : []),
+    ],
     acceptance,
     thresholds,
     cycle: task.cycle,
@@ -780,13 +836,24 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     freeRound: await freeRound(),
     routedFindings: routed,
     readOnly: item.kind === 'question' || task.allowedPaths.length === 0,
-    outsidePlan: item.kind === 'question' ? [] : outsidePlan(current, config.policies.forbidden_paths),
+    outsidePlan:
+      item.kind === 'question' || gate ? [] : outsidePlan(current, config.policies.forbidden_paths),
+    contractFailure: missingAlignment
+      ? {
+          reason:
+            'The accepted contract needs an alignment check on this candidate. Retry the task to run the check.',
+          needsDecision: true,
+        }
+      : alignment
+        ? {
+            reason: alignment.summary,
+            needsDecision: (alignment.detail as { status?: string } | null)?.status !== 'changes_required',
+          }
+        : undefined,
     checkerVerifies: checkerOn(item, project),
   };
   // NP (docs/decisions/0066): where this round ended, against where the round before it ended.
-  const progress = runSucceeded
-    ? await progressMark(task, current, acceptance, thresholds.auto, output)
-    : null;
+  const progress = runSucceeded ? await progressMark(task, current, acceptance, thresholds.auto) : null;
   input.noProgress = progress ? await standstill(ctx.db, task.id, progress) : null;
 
   const approvedBy = await humanApproval(ctx.db, task, item);
@@ -891,6 +958,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   if (input.noProgress && outcome.decidedBy === 'supervisor' && ['rework', 'retry'].includes(outcome.action))
     recoveredFromStandstill = true;
 
+  if (!(await stillDeciding())) return;
   const reason = outcome.questions?.length
     ? `${outcome.reason} Questions: ${outcome.questions.join(' ')}`
     : outcome.reason;
@@ -951,34 +1019,45 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       return;
     }
   }
-  await ctx.db.insert(decisions).values({
-    id: newId(),
-    workItemId: item.id,
-    taskId: task.id,
-    cycle: task.cycle,
-    action: outcome.action,
-    ruleId: outcome.ruleId,
-    reason,
-    judgmentId,
-    runId: decisionRunId,
-    decidedBy: outcome.decidedBy,
-    actor: approvedBy || null,
-  });
-  await appendEvent(ctx.db, {
-    projectId: project.id,
-    workItemId: item.id,
-    taskId: task.id,
-    type: 'decision.created',
-    data: {
-      action: outcome.action,
-      rule: outcome.ruleId,
+  const decision = outcome;
+  const committed = await withTx(ctx.database.pool, async (tx) => {
+    const [current] = await tx.db
+      .select({ state: tasks.state, cycle: tasks.cycle })
+      .from(tasks)
+      .where(eq(tasks.id, task.id))
+      .for('update');
+    if (current?.state !== 'deciding' || current.cycle !== task.cycle) return false;
+    await tx.db.insert(decisions).values({
+      id: newId(),
+      workItemId: item.id,
+      taskId: task.id,
+      cycle: task.cycle,
+      action: decision.action,
+      ruleId: decision.ruleId,
       reason,
-      ...(outcome.paths ? { task_key: task.key, paths: outcome.paths } : {}),
-      ...(progress ? { progress } : {}),
-      ...(recoveredFromStandstill ? { no_progress: true } : {}),
-    },
+      judgmentId,
+      runId: decisionRunId,
+      decidedBy: decision.decidedBy,
+      actor: approvedBy || null,
+    });
+    await appendEvent(tx.db, {
+      projectId: project.id,
+      workItemId: item.id,
+      taskId: task.id,
+      type: 'decision.created',
+      data: {
+        action: decision.action,
+        rule: decision.ruleId,
+        reason,
+        ...(decision.paths ? { task_key: task.key, paths: decision.paths } : {}),
+        ...(progress ? { progress } : {}),
+        ...(recoveredFromStandstill ? { no_progress: true } : {}),
+      },
+    });
+    await ctx.engine.task(task.id, { type: 'act', action: decision.action, reason }, { tx });
+    return true;
   });
-  await ctx.engine.task(task.id, { type: 'act', action: outcome.action, reason });
+  if (!committed) return;
   if (outcome.action === 'accept') {
     await markFixed(ctx.db, task.id);
     // Docs/decisions/0069: the work is merged into the integration branch, so the task's checkout and the temporary
@@ -1052,7 +1131,7 @@ export async function headCommit(cwd: string): Promise<string | null> {
   );
 }
 
-/** Docs/decisions/0066: where a round ended: the task's committed tree, and what still fails in it. */
+/** The candidate tree is recorded for diagnosis. Only evidence of acceptance advances the loop. */
 export type ProgressMark = { tree: string | null; signature: string };
 
 async function progressMark(
@@ -1060,7 +1139,6 @@ async function progressMark(
   current: Array<{ name: string; ok: boolean; detail: unknown }>,
   acceptance: Array<{ id: string; p: number }>,
   auto: number,
-  output: unknown,
 ): Promise<ProgressMark> {
   const tree = task.worktreePath
     ? await promisify(execFile)('git', ['rev-parse', 'HEAD^{tree}'], { cwd: task.worktreePath }).then(
@@ -1068,19 +1146,28 @@ async function progressMark(
         () => null,
       )
     : null;
-  const report = output as { status?: string; verdict?: string } | null;
+  const required = current.filter((c) => (c.detail as { required?: boolean } | null)?.required !== false);
+  const blockers = required
+    .filter((c) => !c.ok)
+    .flatMap((c) => {
+      const detail = c.detail as {
+        findings?: Array<{ criterion_id?: string | null; file: string; title: string }>;
+      } | null;
+      if (c.name === CONTRACT_ALIGNMENT && detail?.findings?.length)
+        return detail.findings.map((f) => `${c.name}:${f.criterion_id ?? `${f.file} ${f.title}`}`);
+      return [c.name];
+    });
+  const proved = [
+    ...required.filter((c) => c.ok).map((c) => `check:${c.name}`),
+    ...acceptance.filter((a) => a.p >= auto).map((a) => `criterion:${a.id}`),
+  ];
   const signature = JSON.stringify({
-    tree,
-    failed: current
-      .filter((c) => !c.ok && (c.detail as { required?: boolean } | null)?.required !== false)
-      .map((c) => c.name)
-      .sort(),
+    failed: [...new Set(blockers)].sort(),
     unmet: acceptance
       .filter((a) => a.p < auto)
       .map((a) => a.id)
       .sort(),
-    status: report?.status ?? null,
-    verdict: report?.verdict ?? null,
+    proved: [...new Set(proved)].sort(),
   });
   return { tree, signature };
 }
@@ -1100,15 +1187,26 @@ async function standstill(
     | { action?: string; progress?: ProgressMark; no_progress?: boolean }
     | undefined;
   if (!last?.progress || !['rework', 'retry'].includes(last.action ?? '')) return null;
-  if (last.progress.signature !== now.signature) return null;
-  const s = JSON.parse(now.signature) as { failed: string[]; unmet: string[] };
+  type Evidence = { failed: string[]; unmet: string[]; proved?: string[] };
+  const s = JSON.parse(now.signature) as Evidence;
+  const before = JSON.parse(last.progress.signature) as Evidence;
+  const reducedBlockers = (a: string[], b: string[]) =>
+    b.length < a.length && b.every((id) => a.includes(id));
+  const retainedProof = (before.proved ?? []).every((id) => s.proved?.includes(id));
+  if (
+    retainedProof &&
+    (reducedBlockers(before.failed, s.failed) ||
+      reducedBlockers(before.unmet, s.unmet) ||
+      (before.proved && (s.proved?.length ?? 0) > before.proved.length))
+  )
+    return null;
   const still = [
     ...(s.failed.length ? [`check ${s.failed.join(', ')} still failing`] : []),
     ...(s.unmet.length ? [`${s.unmet.join(', ')} still judged not met`] : []),
   ];
   return {
     repeated: last.no_progress === true,
-    what: `the ${last.action} round ended with the same files as before it${still.length ? ` and ${still.join('; ')}` : ''}`,
+    what: `the ${last.action} round ended without stronger acceptance evidence${still.length ? `, with ${still.join('; ')}` : ''}`,
   };
 }
 

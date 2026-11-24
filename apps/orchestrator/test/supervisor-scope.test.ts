@@ -109,7 +109,7 @@ describe('the supervisor delegates commands to agents (0067)', () => {
     expect(more).toContain('2 of 14 fail');
     expect(more).toContain('Decide now unless a different fact is still missing.');
     expect(investigationsSection([inv({ costUsd: 0 })], false)).toContain(
-      'No further investigation is possible now',
+      'No further investigation is available',
     );
   });
 

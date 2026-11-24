@@ -150,7 +150,8 @@ export class PgBossQueue implements JobQueue {
         retryLimit: NO_RETRY.has(name) ? 0 : 3,
         retryDelay: 5,
         retryBackoff: true,
-        expireInSeconds: NO_RETRY.has(name) ? 4 * 3600 : 15 * 60,
+        // Act includes bounded supervisor runs and a probe. Its per-cycle lane excludes overlapping retries.
+        expireInSeconds: NO_RETRY.has(name) || name === 'act' ? 4 * 3600 : 15 * 60,
         heartbeatSeconds: JOB_HEARTBEAT_SECONDS,
       };
       await this.boss.createQueue(name, { policy: 'exclusive', ...options });

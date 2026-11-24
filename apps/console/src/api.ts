@@ -136,6 +136,7 @@ export type Check = {
   name: string;
   ok: boolean;
   summary: string;
+  detail?: { skipped?: boolean; status?: string } | null;
   createdAt: string;
 };
 export type Judgment = {

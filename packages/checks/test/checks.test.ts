@@ -3,8 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkspaceManager } from '@factory/workspace';
 import { bareRemote } from '@factory/workspace/testing';
-import { describe, expect, it } from 'vitest';
-import { allRequiredOk, pathViolations, roleRuleViolations, runChecks, shellParts } from '../src/index';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  allRequiredOk,
+  pathViolations,
+  roleRuleViolations,
+  runChecks,
+  runCommandCheck,
+  shellParts,
+} from '../src/index';
 
 describe('pathViolations', () => {
   it('flags files outside allowed paths or inside forbidden ones', () => {
@@ -60,6 +67,15 @@ describe('role rules (decision 0025)', () => {
 });
 
 describe('runChecks', () => {
+  it('fails a test command that exits successfully after discovering zero tests', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'checks-no-tests-'));
+    const result = await runCommandCheck(
+      { name: 'test', command: 'node --test', required: true },
+      { cwd, logDir: cwd },
+    );
+    expect(result).toMatchObject({ ok: false, required: true, detail: { exit_code: 0, status: 'no_tests' } });
+    expect(result.summary).toContain('ran zero tests');
+  });
   it('runs configured commands and diff checks in the worktree', async () => {
     const ws = new WorkspaceManager({
       factoryHome: mkdtempSync(join(tmpdir(), 'fh-')),
@@ -171,7 +187,9 @@ describe('check cache and first failure (docs/decisions/0074)', () => {
     const { dir } = repo();
     const { m, cache } = memory();
     const marker = join(dir, '..', `ran-${Date.now()}`);
-    const config = { test: `echo x >> ${marker}` };
+    const config = {
+      test: `node -e "require('node:fs').appendFileSync(process.argv[1], 'x\\n')" "${marker}"`,
+    };
     expect((await runChecks(input(dir, config, { cache }))).find((c) => c.name === 'test')?.ok).toBe(true);
     const again = (await runChecks(input(dir, config, { cache }))).find((c) => c.name === 'test')!;
     expect(again.summary).toContain('cached');
@@ -197,7 +215,7 @@ describe('check cache and first failure (docs/decisions/0074)', () => {
     const res = await runChecks(
       input(
         dir,
-        { test: 'exit 1', custom: [{ id: 'x', command: 'true', required: true }] },
+        { test: 'exit 1', custom: [{ id: 'x', command: 'exit 0', required: true }] },
         { optional: ['test'] },
       ),
     );
@@ -207,11 +225,18 @@ describe('check cache and first failure (docs/decisions/0074)', () => {
 
   it('runs commands with only the environment it is given', async () => {
     const { dir } = repo();
-    process.env.FACTORY_TEST_SECRET = 'leak';
-    const res = await runChecks(
-      input(dir, { test: 'test -z "$FACTORY_TEST_SECRET"' }, { env: { PATH: process.env.PATH! } }),
-    );
-    expect(res.find((c) => c.name === 'test')?.ok).toBe(true);
-    process.env.FACTORY_TEST_SECRET = '';
+    vi.stubEnv('FACTORY_TEST_SECRET', 'leak');
+    try {
+      const res = await runChecks(
+        input(
+          dir,
+          { test: 'node -e "process.exit(process.env.FACTORY_TEST_SECRET ? 1 : 0)"' },
+          { env: { PATH: process.env.PATH! } },
+        ),
+      );
+      expect(res.find((c) => c.name === 'test')?.ok).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

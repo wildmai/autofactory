@@ -1,4 +1,4 @@
-import { isRetiredCheck } from '@factory/checks';
+import { isRetiredCheck, isSkippedCheck } from '@factory/checks';
 import type { Plan } from '@factory/contracts';
 import {
   type TxContext,
@@ -243,7 +243,7 @@ export class FactorySink implements EffectSink {
             .select({ name: checks.name, summary: checks.summary, detail: checks.detail })
             .from(checks)
             .where(and(eq(checks.taskId, task.id), eq(checks.cycle, task.cycle), eq(checks.ok, false)))
-            .then((rows) => rows.filter((c) => !isRetiredCheck(c.name)));
+            .then((rows) => rows.filter((c) => !isRetiredCheck(c.name) && !isSkippedCheck(c)));
           await this.comment(
             tx,
             item,

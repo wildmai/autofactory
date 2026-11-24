@@ -3,7 +3,7 @@
 // with the agent's report.
 import { commandChecks } from '@factory/checks';
 import { type WorkReport, getSchema } from '@factory/contracts';
-import { appendEvent, eq, newId, runs } from '@factory/db';
+import { events, and, appendEvent, eq, newId, runs, sql } from '@factory/db';
 import { type WorkItemRow, compileInvestigationPrompt } from '@factory/engine';
 import { throttleEvents } from '@factory/harness';
 import { currentRoleVersion, loadSkills, parseRoleSpec, resolveRole, tierModel } from '@factory/registry';
@@ -19,6 +19,7 @@ import {
 } from './context';
 import { peopleComments } from './conversation';
 import { agentEnv } from './jobs/work';
+import { hash } from './outbox';
 import { costCapFields, overBudget, refreshSpent, runCostCap } from './spend';
 import { assertNotLimited, throwIfLimited } from './usage-limit';
 
@@ -71,6 +72,8 @@ export async function investigate(
     /** The commit or branch to look at: the task's branch, the integration branch, or the default branch. */
     ref: string;
     purpose: string;
+    /** Only repeated attempts to decide the same task cycle can reuse the probe. */
+    decisionKey?: string;
   },
 ): Promise<Investigation> {
   const { project, item } = a;
@@ -89,6 +92,35 @@ export async function investigate(
   if (!row) throw new Error(`role ${roleId} has no published version`);
   const ws = await ctx.workspace(project);
   await ws.ensureRepo();
+  const projectChecks = commandChecks(config.checks);
+  const ref = a.decisionKey ? await ws.head(a.ref) : a.ref;
+  const evidenceKey = a.decisionKey
+    ? hash(JSON.stringify([a.decisionKey, ref, roleId, row.version, a.request.trim(), projectChecks]))
+    : null;
+  if (evidenceKey) {
+    const [prior] = await ctx.db
+      .select({ runId: runs.id, output: runs.output })
+      .from(events)
+      .innerJoin(runs, eq(runs.id, events.runId))
+      .where(
+        and(
+          eq(events.workItemId, item.id),
+          eq(events.type, 'run.started'),
+          eq(runs.status, 'succeeded'),
+          sql`${events.data}->>'evidence_key' = ${evidenceKey}`,
+        ),
+      )
+      .limit(1);
+    if (prior?.output)
+      return {
+        role: roleId,
+        request: a.request,
+        status: 'succeeded',
+        answer: answerOf(prior.output as WorkReport, 'succeeded', null),
+        runId: prior.runId,
+        costUsd: 0,
+      };
+  }
   const resolved = resolveRole(row, {
     skills: loadSkills(ctx.registry.configDir, ws.repoDir),
     mcp: ctx.registry.mcp,
@@ -107,8 +139,7 @@ export async function investigate(
   // Docs/decisions/0076: the supervisor's job waits for the reset instead of an investigation that cannot run.
   assertNotLimited(ctx, role.harness);
   const runId = newId();
-  const cwd = await ws.investigationWorktree(item.externalKey, runId.slice(-12), a.ref);
-  const projectChecks = commandChecks(config.checks);
+  const cwd = await ws.investigationWorktree(item.externalKey, runId.slice(-12), ref);
   const tracker = await ctx.trackers.forProject(project.id, item.provider as 'github' | 'linear');
   const comments = tracker
     ? ((await tracker.getIssue(item.externalId).catch(() => null))?.comments ?? [])
@@ -142,7 +173,13 @@ export async function investigate(
     workItemId: item.id,
     runId,
     type: 'run.started',
-    data: { role: role.id, kind: 'worker', label: 'investigate', request: a.request },
+    data: {
+      role: role.id,
+      kind: 'worker',
+      label: 'investigate',
+      request: a.request,
+      ...(evidenceKey ? { evidence_key: evidenceKey, commit: ref } : {}),
+    },
   });
   ctx.notify();
   const log = ctx.logger.child({ project: project.slug, work_item: item.id, job: 'investigate' });
@@ -167,7 +204,12 @@ export async function investigate(
         role,
         prompt,
         outputSchema: getSchema('work_report'),
-        timeoutMs: Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000,
+        timeoutMs:
+          Math.min(
+            role.budget.max_minutes,
+            config.budgets.task_wall_clock_minutes,
+            a.decisionKey ? 5 : Number.POSITIVE_INFINITY,
+          ) * 60_000,
         env: agentEnv(ctx, config),
         checkCommands: projectChecks.map((c) => c.command),
         container: sandboxFor(ctx.env, config, role),
@@ -240,6 +282,6 @@ export function investigationsSection(done: Investigation[], canAskMore: boolean
     ...parts,
     canAskMore
       ? 'Decide now unless a different fact is still missing.'
-      : 'No further investigation is possible now (the last one spent nothing, or the budget is used up): decide with what you have, and set investigate to null.',
+      : 'No further investigation is available for this decision. Decide with what you have and set investigate to null.',
   ].join('\n\n');
 }

@@ -1,6 +1,6 @@
 kind: feature
 description: A new capability, or a change users will notice.
-default_chain: analyst spec if readiness < 4 → architect contract → frontend and backend in parallel → tester → reviewer → deployer preview
+default_chain: analyst spec if readiness < 4 → architect contract docs and alignment check → frontend and backend in parallel → tester → reviewer → deployer preview
 requires: [tester, reviewer]
 order_rules: [contract_before_parallel, spec_first, tester_after_developers, reviewer_last]
 spec_when_readiness_below: 4

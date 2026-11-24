@@ -374,6 +374,12 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
           await (project ? lanes.run(`${lane}:${project}`, LANED[lane].perProject, () => fn(d)) : fn(d));
         })(data);
     const claudeSlots = 4;
+    // A recovered queue claim can overlap its original handler. Serialize each task cycle across workers,
+    // then let the handler re-read the task state before it starts any paid work.
+    const taskCycle =
+      (step: 'checks' | 'act', fn: (data: { taskId: string; cycle: number }) => Promise<void>) =>
+      (data: { taskId: string; cycle: number }) =>
+        lanes.run(`${step}:task:${data.taskId}:${data.cycle}`, 1, () => fn(data));
     await queue.work(
       'intake',
       { concurrency: 2 },
@@ -407,12 +413,18 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     await queue.work(
       'checks',
       { concurrency: LANED.checks.concurrency },
-      laned('checks', (d: { taskId: string; cycle: number }) => checksJob(ctx, d)),
+      laned(
+        'checks',
+        taskCycle('checks', (d) => checksJob(ctx, d)),
+      ),
     );
     await queue.work(
       'act',
       { concurrency: LANED.act.concurrency },
-      laned('act', (d: { taskId: string; cycle: number }) => actJob(ctx, d)),
+      laned(
+        'act',
+        taskCycle('act', (d) => actJob(ctx, d)),
+      ),
     );
     await queue.work(
       'integrate',

@@ -251,7 +251,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       {
         name: 'playbook',
         full: playbook
-          ? `## Playbook: ${playbook.kind}\n\nDefault chain: ${playbook.default_chain}\nRequired roles: ${playbook.requires.join(', ') || 'none'}\nOrder rules: ${playbook.order_rules.join(', ') || 'none'}${playbook.spec_when_readiness_below ? `\nAn analyst spec task comes first when readiness is below ${playbook.spec_when_readiness_below}.` : ''}`
+          ? `## Playbook: ${playbook.kind}\n\nDefault chain: ${playbook.default_chain}\nRequired roles: ${playbook.requires.join(', ') || 'none'}\nOrder rules: ${playbook.order_rules.join(', ') || 'none'}${playbook.spec_when_readiness_below ? `\nAn analyst spec task comes first when readiness is below ${playbook.spec_when_readiness_below}.` : ''}${playbook.order_rules.includes('contract_before_parallel') ? '\nWhen frontend and backend are both planned, place the analyst specification with stable requirement IDs in docs/specs/ if an analyst is needed. Give the architect docs/contracts/ and optionally docs/adr/ only. The contract maps mandatory requirements to interfaces, rules and examples. The Factory checks it against the spec and issue before either implementation begins. Put scaffolding under a dependent developer task. Only the analyst and architect own these artifacts.' : ''}`
           : '## Playbook\n\n(none for this kind)',
       },
       ...(small ? [smallIssueSection(small, triage!.size!)] : []),
@@ -403,9 +403,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
           full: `# Supervisor briefing\n\nMode: ${mode}\nWork item: ${item.externalKey}\nTask: ${task.key} (${task.roleId})${item.kind === 'question' ? '\n\nThis is an answer-only task. Decide from the ledger evidence against the stated criteria and set investigate to null. An empty diff is expected. Matching full Git commit IDs identify the same tree. Require another source only if a criterion requires it or the sources disagree.' : ''}`,
         },
         { name: 'facts', full: `## Facts from the ledger\n\n${briefing}` },
-        ...(done.length
-          ? [{ name: 'investigations', full: investigationsSection(done, canAskMore(done)) }]
-          : []),
+        ...(done.length ? [{ name: 'investigations', full: investigationsSection(done, false) }] : []),
         ...(prefs ? [prefs] : []),
         { name: 'rules', full: mode === 'recover' ? RECOVER_RULES : DECIDE_RULES },
       ]);
@@ -434,14 +432,24 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
           'The answer-only decision requested an investigation outside the supplied evidence.',
           r.runId,
         );
-      const ask = nextInvestigation(out.investigate, done);
+      const ask =
+        done.length && out.investigate?.request.trim() ? 'refused' : nextInvestigation(out.investigate, done);
       if (ask === 'none') return { decision: out, runId: r.runId };
       if (ask === 'refused')
         return escalate(
-          `The supervisor asked for another investigation (${out.investigate?.request ?? ''}) after the last one, which repeated a request or could not run; a person decides.`,
+          `The supervisor used its investigation for this decision and requested more evidence (${out.investigate?.request ?? ''}). The existing evidence is in the ledger.`,
           r.runId,
         );
-      done.push(await investigate(ctx, { project, item, ...ask, ref, purpose }));
+      done.push(
+        await investigate(ctx, {
+          project,
+          item,
+          ...ask,
+          ref,
+          purpose,
+          decisionKey: `${task.id}:${task.cycle}`,
+        }),
+      );
     }
   }
 

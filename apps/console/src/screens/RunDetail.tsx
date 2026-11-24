@@ -70,7 +70,7 @@ function cyclesOf(task: Task, runs: Run[], checks: Check[], decisions: Decision[
   for (let c = 1; c <= task.cycle; c++) {
     const run = runs.filter((r) => r.taskId === task.id && r.cycle === c)[0];
     const cyc = checks.filter((x) => x.taskId === task.id && x.cycle === c);
-    const failed = cyc.filter((x) => !x.ok);
+    const failed = cyc.filter((x) => !x.ok && !x.detail?.skipped);
     const decision = decisions.filter((x) => x.taskId === task.id && x.cycle === c).at(-1);
     const doing = run?.status === 'running';
     const plan: Phase = { name: 'Plan', cls: 'ph-plan', sub: c === 1 ? 'Done' : 'Reused', state: 'done' };
@@ -88,7 +88,11 @@ function cyclesOf(task: Task, runs: Run[], checks: Check[], decisions: Decision[
       ? {
           name: 'Check',
           cls: 'ph-check',
-          sub: failed.length ? `Failed · ${failed.map((f) => f.name).join(', ')}` : 'Passed',
+          sub: failed.length
+            ? `Failed · ${failed.map((f) => f.name).join(', ')}`
+            : cyc.some((x) => x.detail?.skipped)
+              ? 'Checks incomplete'
+              : 'Passed',
           state: failed.length ? 'failed' : 'done',
         }
       : {
@@ -221,13 +225,13 @@ function CheckPanel({ detail, task }: { detail: WorkItemDetail; task: Task }) {
         </span>
       </div>
       <div className="stack" style={{ gap: 6 }}>
-        <h3 className="s13 ink-2">Deterministic checks</h3>
+        <h3 className="s13 ink-2">Factory checks</h3>
         {latest.size === 0 && <span className="s13 muted">Not run yet</span>}
         {[...latest.values()].map((c) => (
           <div key={c.name} className="spread s13" data-testid={`check-${c.name}`}>
             <span>{label(c.name)}</span>
-            <span className={c.ok ? 'pass' : 'fail'}>
-              {c.ok ? 'Pass' : 'Fail'} · {c.summary}
+            <span className={c.ok ? 'pass' : c.detail?.skipped ? 'muted' : 'fail'}>
+              {c.ok ? 'Pass' : c.detail?.skipped ? 'Not run' : 'Fail'} · {c.summary}
             </span>
           </div>
         ))}
@@ -342,9 +346,8 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
   const lastCycle = task
     ? Math.max(0, ...d.checks.filter((c) => c.taskId === task.id).map((c) => c.cycle))
     : 0;
-  const failedChecks = task
-    ? d.checks.filter((c) => c.taskId === task.id && c.cycle === lastCycle && !c.ok).length
-    : 0;
+  const recentChecks = task ? d.checks.filter((c) => c.taskId === task.id && c.cycle === lastCycle) : [];
+  const failedChecks = recentChecks.filter((c) => !c.ok && !c.detail?.skipped).length;
   const messages = conversation.data?.length ?? 0;
   const badges: Record<TabId, ReactNode> = {
     overview: d.tasks.length ? <span className="count">{d.tasks.length}</span> : null,
@@ -352,6 +355,8 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
     checks: lastCycle ? (
       failedChecks ? (
         <span className="count tone-fail">{failedChecks} failed</span>
+      ) : recentChecks.some((c) => c.detail?.skipped) ? (
+        <span className="count">incomplete</span>
       ) : (
         <span className="count tone-ok">passed</span>
       )

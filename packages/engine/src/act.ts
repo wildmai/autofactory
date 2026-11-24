@@ -48,10 +48,12 @@ export type ActInput = {
    * them (none is in policies.forbidden_paths). Empty when any is forbidden by policy.
    */
   outsidePlan?: string[];
+  /** A failed, required contract review has a specific correction or needs an upstream decision. */
+  contractFailure?: { reason: string; needsDecision: boolean };
   /**
    * NP (docs/decisions/0066): the previous decision on this task started another round (rework, retry) and this round
-   * ended exactly where that one did: the same change, the same failed checks, the same unmet criteria. `repeated`:
-   * the supervisor already chose a way out of the same standstill, and it did not move either.
+   * ended without stronger acceptance evidence. `repeated`: the supervisor already chose a way out of the
+   * standstill, and it did not move either.
    */
   noProgress?: { repeated: boolean; what: string } | null;
   /**
@@ -255,6 +257,10 @@ function decideRules(i: ActInput): ActOutcome {
       questions: i.report.open_questions,
     });
   }
+  if (i.contractFailure) {
+    const { needsDecision, reason } = i.contractFailure;
+    return decide(needsDecision ? 'escalate' : 'rework', 'CONTRACT', `Contract alignment: ${reason}`);
+  }
   // P1 (docs/decisions/0049): the work is done and only went outside the plan's paths, to files policy allows. The
   // project needed those files changed (its own tests, a config next to the code), so the plan scoped the task too
   // narrowly. A rework could only undo a change the project needs; a replan gives those paths to a task.
@@ -412,6 +418,7 @@ export function waitsForPerson(o: ActDecision): boolean {
     o.ruleId === 'R15' ||
     // Docs/decisions/0066: the host or settings (ENV), and a standstill the supervisor could not end (NP2).
     o.ruleId === 'ENV' ||
+    o.ruleId === 'CONTRACT' ||
     o.ruleId === 'NP2' ||
     (o.ruleId === 'R8' && (o.questions?.length ?? 0) > 0)
   );

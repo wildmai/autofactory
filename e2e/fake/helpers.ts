@@ -11,7 +11,7 @@ export function sampleRepo(): string {
   return bareRemote({
     'README.md': '# sample\n',
     'package.json': JSON.stringify(
-      { name: 'sample', private: true, type: 'module', scripts: { test: "node --test 'tests/*.test.js'" } },
+      { name: 'sample', private: true, type: 'module', scripts: { test: 'node --test tests/*.test.js' } },
       null,
       2,
     ),
@@ -25,7 +25,7 @@ export const report = (over: Record<string, unknown> = {}) => ({
   status: 'done',
   summary: 'Added greet() with a test',
   files_changed: ['src/greet.js', 'tests/greet.test.js'],
-  commands_run: [{ cmd: "node --test 'tests/*.test.js'", exit_code: 0 }],
+  commands_run: [{ cmd: 'node --test tests/*.test.js', exit_code: 0 }],
   acceptance: [{ id: 'AC1', met: true, evidence: 'tests/greet.test.js passes' }],
   open_questions: [],
   risks: [],
@@ -52,7 +52,7 @@ export function projectConfig(remote: string, over: Record<string, unknown> = {}
   return {
     project: { slug: 'sandbox', name: 'Sandbox', timezone: 'UTC', default_branch: 'main' },
     bindings: { github: { owner: 'acme', repo: 'sandbox' }, repo_url: remote },
-    checks: { test: "node --test 'tests/*.test.js'" },
+    checks: { test: 'node --test tests/*.test.js' },
     harnesses: { claude_code: { pinned_version: '2.1.326' }, codex: { pinned_version: null } },
     ...over,
     // Docs/decisions/0029 and 0048: the checker and preference learning are off unless a test turns them on, so other

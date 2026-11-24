@@ -230,6 +230,10 @@ describe('Section 2 scenarios (fake)', () => {
       turns: [
         turns.plan(parallel),
         turns.task('ar', { 'docs/contracts/greet.md': '# greet\n\nReturns `Hello, <name>!`.\n' }),
+        {
+          when: { prompt_includes: 'Mode: contract alignment' },
+          report: { verdict: 'approve', summary: 'The greeting matches the issue.', findings: [] },
+        },
         turns.task('fe', { 'web/greet.html': '<p id="greeting"></p>\n' }, {}, { sleep_ms: 2500 }),
         turns.task('be', greetFiles, {}, { sleep_ms: 2500 }),
         turns.task('qa', edgeTest),
@@ -298,7 +302,7 @@ describe('Section 2 scenarios (fake)', () => {
     const be = d.tasks.find((t) => t.key === 'be')!;
     expect(be).toMatchObject({ roleVersion: v, harness: 'codex' });
     const beRun = d.runs.find((r) => r.taskId === be.id)!;
-    expect(basename(beRun.argv[0]!)).toBe('codex');
+    expect(basename(beRun.argv[0]!, '.mjs')).toBe('codex');
   });
 
   it('6: every task cycle stores a work report, check results and an Act decision', async () => {
@@ -464,7 +468,7 @@ describe('Section 2 scenarios (fake)', () => {
       expect([...hosts]).toEqual([new URL(s.jev.url).host]);
       const d = await full(s, issue.externalKey);
       expect(d.runs.length).toBeGreaterThan(0);
-      for (const r of d.runs) expect(['claude', 'codex']).toContain(basename(r.argv[0]!));
+      for (const r of d.runs) expect(['claude', 'codex']).toContain(basename(r.argv[0]!, '.mjs'));
     } finally {
       globalThis.fetch = realFetch;
     }

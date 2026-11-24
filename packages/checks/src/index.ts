@@ -12,6 +12,8 @@ export type CheckName =
   | 'typecheck'
   | 'forbidden_paths'
   | 'role_rules'
+  | 'contract_alignment'
+  | 'execution_evidence'
   | `custom:${string}`;
 export type CheckOutcome = {
   name: CheckName;
@@ -105,7 +107,9 @@ async function cachedCommand(
   required: boolean,
   tree: string | null,
 ): Promise<CheckOutcome> {
-  const hit = tree && input.cache ? await input.cache.get(tree, command).catch(() => null) : null;
+  // Old exits of zero could have run no tests. Cache test passes under the evidence rule that verified them.
+  const cacheKey = name === 'test' ? JSON.stringify(['test-evidence-v1', command]) : command;
+  const hit = tree && input.cache ? await input.cache.get(tree, cacheKey).catch(() => null) : null;
   if (hit)
     return {
       name,
@@ -116,7 +120,7 @@ async function cachedCommand(
       required,
     };
   const out = await runCommand(name, command, input, required);
-  if (out.ok && tree && input.cache) await input.cache.put(tree, command, out.summary).catch(() => {});
+  if (out.ok && tree && input.cache) await input.cache.put(tree, cacheKey, out.summary).catch(() => {});
   return out;
 }
 
@@ -145,13 +149,41 @@ async function runCommand(
   mkdirSync(input.logDir, { recursive: true });
   const logPath = join(input.logDir, `${name.replace(':', '-')}.log`);
   writeFileSync(logPath, `$ ${command}\n${log}\n[exit ${r.exitCode}]\n`);
-  const ok = r.exitCode === 0;
-  const summary = ok
-    ? `${command} passed`
-    : r.timedOut
-      ? `${command} timed out`
-      : `${command} failed (exit ${r.exitCode})`;
-  return { name, ok, summary, detail: { exit_code: r.exitCode ?? null, tail: tail(log) }, logPath, required };
+  const counts = [...log.matchAll(/^(?:#|ℹ) tests (\d+)\s*$/gm)];
+  const missing =
+    process.platform === 'win32' &&
+    (r.exitCode === 9009 ||
+      (r.exitCode === 1 &&
+        /(?:is not recognized as an internal or external command|不是内部或外部命令)/.test(
+          String(r.stderr),
+        )));
+  const exitCode = missing ? 127 : (r.exitCode ?? null);
+  const empty =
+    name === 'test' &&
+    r.exitCode === 0 &&
+    ((counts.length > 0 && counts.every((count) => Number(count[1]) === 0)) ||
+      /No test files found, exiting with code 0\b/i.test(log));
+  const ok = r.exitCode === 0 && !empty;
+  const summary = empty
+    ? `${command} ran zero tests`
+    : ok
+      ? `${command} passed`
+      : r.timedOut
+        ? `${command} timed out`
+        : `${command} failed (exit ${exitCode})`;
+  return {
+    name,
+    ok,
+    summary,
+    detail: {
+      exit_code: exitCode,
+      tail: tail(log),
+      ...(missing ? { process_exit_code: r.exitCode } : {}),
+      ...(empty ? { status: 'no_tests' } : {}),
+    },
+    logPath,
+    required,
+  };
 }
 
 /**

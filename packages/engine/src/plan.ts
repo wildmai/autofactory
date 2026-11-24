@@ -57,6 +57,28 @@ export function ancestors(tasks: Pick<PlanTask, 'key' | 'depends_on'>[], key: st
   return out;
 }
 
+/** The shared contract work that frontend and backend must finish before either starts. */
+export function contractTaskKeys(tasks: Pick<PlanTask, 'key' | 'role' | 'depends_on'>[]): Set<string> {
+  const implementations = tasks.filter((task) => ['frontend', 'backend'].includes(task.role));
+  if (
+    !implementations.some((task) => task.role === 'frontend') ||
+    !implementations.some((task) => task.role === 'backend')
+  )
+    return new Set();
+  const prerequisites = implementations.map((task) => ancestors(tasks, task.key));
+  return new Set(
+    tasks
+      .filter((task) => task.role === 'architect' && prerequisites.some((before) => before.has(task.key)))
+      .map((task) => task.key),
+  );
+}
+
+const inDocsPath = (path: string, dir: string): boolean =>
+  pathGlobs([path]).some((glob) => glob === `docs/${dir}` || glob.startsWith(`docs/${dir}/`));
+export const contractDocumentPath = (path: string): boolean =>
+  inDocsPath(path, 'contracts') || inDocsPath(path, 'adr');
+export const specDocumentPath = (path: string): boolean => inDocsPath(path, 'specs');
+
 /**
  * Docs/decisions/0044: the tasks that reproduce a bug. In a `bug` work item, a tester task that no developer task
  * comes before, and that a developer task builds on, writes a test that fails until the fix lands.
@@ -193,14 +215,50 @@ function playbookViolations(plan: Plan, pb: Playbook, readiness: number | null):
       const fe = hasRole(tasks, ['frontend']);
       const be = hasRole(tasks, ['backend']);
       if (fe.length && be.length) {
-        const contract = hasRole(tasks, ['architect']);
-        const ok =
-          contract.length > 0 &&
-          [...fe, ...be].every((t) => contract.some((c) => ancestors(tasks, t.key).has(c.key)));
-        if (!ok)
+        const keys = contractTaskKeys(tasks);
+        const contracts = tasks.filter((task) => keys.has(task.key));
+        if (!contracts.length || ![...fe, ...be].every((task) => dependsOnAll(task, contracts))) {
           errors.push(
-            'Frontend and backend tasks must both depend on an architect contract task (contract_before_parallel).',
+            'Frontend and backend tasks must both depend on the same architect contract tasks (contract_before_parallel).',
           );
+        }
+        for (const contract of contracts) {
+          if (
+            !contract.allowed_paths.some((path) => inDocsPath(path, 'contracts')) ||
+            contract.allowed_paths.some((path) => !contractDocumentPath(path))
+          ) {
+            errors.push(
+              `Contract task "${contract.key}" must write under docs/contracts/ (and optionally docs/adr/). Move scaffolding and implementation to a dependent developer task.`,
+            );
+          }
+          const before = ancestors(tasks, contract.key);
+          for (const task of tasks) {
+            if (task.key === contract.key) continue;
+            const writesSpec = task.role === 'analyst' && before.has(task.key);
+            if (writesSpec && (!task.allowed_paths.length || !task.allowed_paths.every(specDocumentPath))) {
+              errors.push(`Specification task "${task.key}" must write under docs/specs/ only.`);
+            }
+            if (before.has(task.key) && DEVELOPER_ROLES.has(task.role)) {
+              errors.push(
+                `Implementation task "${task.key}" must follow the contract alignment gate, not precede "${contract.key}".`,
+              );
+            }
+            if (
+              !keys.has(task.key) &&
+              task.allowed_paths.some((path) =>
+                pathGlobs([path]).some(
+                  (normalized) =>
+                    globsOverlap(normalized.toLowerCase(), 'docs/contracts/**') ||
+                    (!writesSpec && globsOverlap(normalized.toLowerCase(), 'docs/specs/**')),
+                ),
+              )
+            ) {
+              errors.push(
+                `Task "${task.key}" may not change the specification or contract owned by the prerequisites of "${contract.key}".`,
+              );
+            }
+          }
+        }
       }
     }
     if (

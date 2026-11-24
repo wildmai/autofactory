@@ -1070,3 +1070,14 @@ In the live GH #29 run on November 24, 2026, the final supervisor decision used 
 The work item reached done and the tracker delivered the GitHub answer on its first attempt.
 The ledger recorded $8.0693 across all attempts and $0.4736 after resuming on 0.11.5.
 The answer verified that the remote and local default branch matched at commit 67a802a001ad9a004df1c214b0d3202b1228eab2 and that the commit had no tracked files.
+
+## Contract alignment and PDCA convergence
+
+The feature playbook gates cross-layer implementation on a review of the committed contract against the specification and issue.
+The old fake tracker flow accepted a conflicting contract and let both developers start.
+The regression holds both developers until the architect fixes the cited requirement.
+Steps in the same task cycle serialize across workers, and successful investigations can be reused for the same commit and request.
+Act measures progress with acceptance evidence instead of changes to the Git tree alone.
+Check results distinguish missing execution from passing checks, and a test runner reporting zero tests cannot pass the test check.
+The 120 targeted unit tests and 11 focused fake end-to-end cases passed, including a duplicate Act delivery and a cached investigation replay.
+See [decision 0089](decisions/0089-contract-alignment-and-evidence.md).

@@ -58,6 +58,7 @@ import { RUN_PROFILES, runRole } from '../strategies/role-run';
 import { issueSection } from '../strategies/supervisor';
 import { TrackerSync } from '../sync';
 import { isUsageLimited } from '../usage-limit';
+import { contractReplanErrors } from './contract-alignment';
 import { roleQuotaUsd } from './work';
 
 /** Payload stored in inbound_events by the reconcile poll; webhooks store the provider's raw body. */
@@ -812,7 +813,7 @@ async function planErrors(
   ctx: AppContext,
   plan: Plan,
   config: ReturnType<typeof configOf>,
-  item: Pick<typeof workItems.$inferSelect, 'kind' | 'triage'>,
+  item: Pick<typeof workItems.$inferSelect, 'id' | 'kind' | 'triage' | 'state'>,
 ): Promise<string[]> {
   const schema = validate<Plan>('plan', plan);
   if (!schema.ok) return schema.errors;
@@ -842,14 +843,23 @@ async function planErrors(
   );
   const readiness = (item.triage as { readiness?: number } | null)?.readiness ?? null;
   const playbook = ctx.supervisor.followsPlaybooks ? playbookFor(ctx.registry, item) : null;
-  return validatePlan(plan, {
+  const small = smallIssue(playbook, item, config);
+  const errors = validatePlan(plan, {
     roles: roleMap,
     installedHarnesses: installed,
     playbook,
     readiness,
     budgetMinutes: config.budgets.per_work_item_minutes,
-    small: smallIssue(playbook, item, config),
+    small,
   });
+  if (
+    !errors.length &&
+    item.state === 'replanning' &&
+    !small &&
+    playbook?.order_rules.includes('contract_before_parallel')
+  )
+    return contractReplanErrors(ctx, item.id, plan);
+  return errors;
 }
 
 /**

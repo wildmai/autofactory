@@ -43,6 +43,8 @@ export async function runRole(
     project: ProjectRow;
     item: WorkItemRow | null;
     roleId: string;
+    /** Task whose stop command should cancel this control run. The run remains separate from task attempts. */
+    ownerTaskId?: string;
     kind: 'supervisor' | 'jev_fallback' | 'worker';
     schema: object;
     prompt: string;
@@ -111,7 +113,12 @@ export async function runRole(
     },
     'run started',
   );
-  const controller = ctx.runs.register(runId, itemId ?? `project:${a.project.id}`, null, role.harness);
+  const controller = ctx.runs.register(
+    runId,
+    itemId ?? `project:${a.project.id}`,
+    a.ownerTaskId ?? null,
+    role.harness,
+  );
   const publish = logAgentEvents(
     log,
     runId,
@@ -179,7 +186,7 @@ export type RunProfile = { tier?: ModelTier; effort?: Effort | null; maxMinutes?
  */
 export const RUN_PROFILES = {
   plan: {},
-  decide: { effort: 'medium' },
+  decide: { effort: 'medium', maxMinutes: 5 },
   decide_answer: { effort: 'low', maxMinutes: 3 },
   triage: { tier: 'standard', effort: 'low' },
   learn: { tier: 'light', effort: 'low' },

@@ -4,10 +4,12 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checks, decisions, eq } from '@factory/db';
+import { events, checks, decisions, eq, workItems } from '@factory/db';
 import { choice } from '@factory/fake-jev';
-import { releaseRetiredEscalations } from '@factory/orchestrator/testing';
+import { releaseRetiredEscalations, waitFor } from '@factory/orchestrator/testing';
 import { afterEach, describe, expect, it } from 'vitest';
+import { loadProject } from '../../apps/orchestrator/src/context';
+import { investigate } from '../../apps/orchestrator/src/investigate';
 import { greetFiles, report } from './helpers';
 import { KINDS, type Stack, brokenGreet, edgeTest, featurePlan, plan, startStack, turns } from './pdca';
 
@@ -91,12 +93,16 @@ describe('a team toward one objective (0066)', () => {
     expect(timing.totalMs).toBeGreaterThanOrEqual(timing.byPhase.Do);
   });
 
-  it('a round that changes nothing goes to the supervisor once, then to a person', async () => {
+  it('rounds that change files without fixing the failed criterion go to the supervisor once, then to a person', async () => {
     stack = await startStack(scratch, [], {
       turns: [
         turns.plan(featurePlan()),
-        // The developer hands in the same broken change every round.
-        { ...turns.task('be', brokenGreet), times: 5 },
+        ...[1, 2, 3].map((cycle) =>
+          turns.task('be', {
+            ...brokenGreet,
+            'src/greet.js': `${brokenGreet['src/greet.js']}// attempt ${cycle}\n`,
+          }),
+        ),
         {
           when: { prompt_includes: 'Mode: recover' },
           report: {
@@ -153,10 +159,11 @@ describe('a team toward one objective (0066)', () => {
         },
         {
           when: { prompt_includes: 'Mode: recover' },
+          sleep_ms: 3000,
           report: decision({
             action: 'escalate',
             reason: 'Need the test result.',
-            investigate: { role: null, request: "Run node --test 'tests/*.test.js' and report what fails." },
+            investigate: { role: null, request: 'Run node --test tests/*.test.js and report what fails.' },
           }),
         },
         {
@@ -165,7 +172,7 @@ describe('a team toward one objective (0066)', () => {
             summary: 'All 1 test passes.',
             files_changed: [],
             acceptance: [],
-            commands_run: [{ cmd: "node --test 'tests/*.test.js'", exit_code: 0 }],
+            commands_run: [{ cmd: 'node --test tests/*.test.js', exit_code: 0 }],
           }),
         },
         turns.task('be', greetFiles),
@@ -174,6 +181,22 @@ describe('a team toward one objective (0066)', () => {
       ],
     });
     const issue = await stack.openIssue();
+    const s = stack;
+    const backend = await waitFor(
+      async () => {
+        const detail = await s.detail(issue.externalKey);
+        const deciding = detail.tasks.find((t) => t.key === 'be' && t.state === 'deciding');
+        return deciding && detail.runs.some((r) => r.kind === 'supervisor' && r.status === 'running')
+          ? deciding
+          : false;
+      },
+      { what: 'first paid decision is running' },
+    );
+    await s.app.ctx.queue.send(
+      'act',
+      { taskId: backend.id, cycle: backend.cycle },
+      { singletonKey: 'duplicate-act-claim' },
+    );
     await stack.reach(issue.externalKey, 'awaiting_approval');
     const d = await stack.detail(issue.externalKey);
     const be = d.tasks.find((t) => t.key === 'be')!;
@@ -188,6 +211,33 @@ describe('a team toward one objective (0066)', () => {
         r.kind === 'worker' && r.roleId === 'tester' && (r as { taskId?: string | null }).taskId === null,
     );
     expect(investigation).toBeDefined();
+    const runEvents = await s.app.ctx.db.select().from(events).where(eq(events.workItemId, d.item.id));
+    expect(
+      runEvents.filter(
+        (event) => event.type === 'run.started' && (event.data as { label?: string }).label === 'decide',
+      ),
+    ).toHaveLength(2);
+    expect(
+      d.runs.filter(
+        (r) =>
+          r.kind === 'worker' && r.roleId === 'tester' && (r as { taskId?: string | null }).taskId === null,
+      ),
+    ).toHaveLength(1);
+    const probe = runEvents.find(
+      (event) => event.runId === investigation!.id && event.type === 'run.started',
+    )!.data as { request: string; commit: string };
+    const [item] = await s.app.ctx.db.select().from(workItems).where(eq(workItems.id, d.item.id));
+    const { project } = await loadProject(s.app.ctx.db, s.projectId);
+    const replay = await investigate(s.app.ctx, {
+      project,
+      item: item!,
+      role: null,
+      request: probe.request,
+      ref: probe.commit,
+      purpose: 'Resume the same decision',
+      decisionKey: `${backend.id}:${backend.cycle}`,
+    });
+    expect(replay).toMatchObject({ status: 'succeeded', runId: investigation!.id, costUsd: 0 });
     const supervisorArgv = d.runs
       .filter((r) => r.kind === 'supervisor')
       .flatMap((r) => r.argv)
@@ -236,7 +286,7 @@ describe('a team toward one objective (0066)', () => {
       scratch,
       [],
       { turns: [turns.plan(featurePlan()), turns.task('be', greetFiles)] },
-      { checks: { test: "node --test 'tests/*.test.js'", lint: 'no-such-linter --check .' } },
+      { checks: { test: 'node --test tests/*.test.js', lint: 'no-such-linter --check .' } },
     );
     const issue = await stack.openIssue();
     await stack.reach(issue.externalKey, 'escalated');
@@ -259,7 +309,7 @@ describe('a team toward one objective (0066)', () => {
           turns.review('rv'),
         ],
       },
-      { checks: { test: "node --test 'tests/*.test.js'", lint: 'no-such-linter --check .' } },
+      { checks: { test: 'node --test tests/*.test.js', lint: 'no-such-linter --check .' } },
     );
     const issue = await stack.openIssue();
     await stack.reach(issue.externalKey, 'escalated');
@@ -283,7 +333,7 @@ describe('a team toward one objective (0066)', () => {
     // The project no longer runs the missing linter either.
     await stack.app.request('PUT', `/api/projects/${stack.projectId}/settings`, {
       ...((await stack.app.request('GET', `/api/projects/${stack.projectId}/settings`)).json as object),
-      checks: { test: "node --test 'tests/*.test.js'" },
+      checks: { test: 'node --test tests/*.test.js' },
     });
 
     expect(await releaseRetiredEscalations(stack.app.ctx)).toEqual([d.item.id]);

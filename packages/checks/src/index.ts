@@ -14,6 +14,7 @@ export type CheckName =
   | 'role_rules'
   | 'contract_alignment'
   | 'execution_evidence'
+  | 'task_todos'
   | `custom:${string}`;
 export type CheckOutcome = {
   name: CheckName;

@@ -1,0 +1,54 @@
+import type { Plan } from '@factory/contracts';
+import { expect, it } from 'vitest';
+import { todoErrors } from '../src/jobs/task-todos';
+
+const task = {
+  roleId: 'backend',
+  allowedPaths: ['src/**', 'tests/**'],
+  acceptance: [{ id: 'AC1' }, { id: 'AC2' }],
+};
+const criterion = (id: string) => ({ id, text: `Prove ${id}`, verify: 'test' as const });
+const plan: Plan = {
+  summary: 'Two verified behaviors',
+  assumptions: [],
+  risks: [],
+  needs_human_approval: false,
+  no_change: null,
+  investigate: null,
+  tasks: ['parse', 'search'].map((key, index) => ({
+    key,
+    role: 'backend',
+    harness: null,
+    title: key,
+    goal: `Implement ${key} and execute its test.`,
+    depends_on: index ? ['parse'] : [],
+    allowed_paths: ['src/**', 'tests/**'],
+    acceptance: [criterion(`AC${index + 1}`)],
+    estimate_minutes: 10,
+  })),
+};
+
+it('requires complete coverage and an executable dependency order', () => {
+  expect(todoErrors(plan, task)).toEqual([]);
+  expect(todoErrors({ ...plan, tasks: [plan.tasks[0]!] }, task)).toContain(
+    'Missing acceptance coverage for AC2.',
+  );
+  expect(todoErrors({ ...plan, tasks: [plan.tasks[1]!, plan.tasks[0]!] }, task).join(' ')).toContain(
+    'not an earlier step',
+  );
+});
+
+it('rejects role changes, path widening, duplicate keys and unknown criteria', () => {
+  const changed = structuredClone(plan);
+  Object.assign(changed.tasks[1]!, {
+    key: 'parse',
+    role: 'architect',
+    allowed_paths: ['**'],
+    acceptance: [criterion('AC3')],
+  });
+  const errors = todoErrors(changed, task).join(' ');
+  expect(errors).toContain('Duplicate or empty step key');
+  expect(errors).toContain('parent role');
+  expect(errors).toContain("parent's allowed paths");
+  expect(errors).toContain('unknown acceptance ID AC3');
+});

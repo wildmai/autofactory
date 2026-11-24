@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Plan } from '@factory/contracts';
 import type { FakeScenario } from '@factory/fake-harness';
 import type { TestApp } from '@factory/orchestrator/testing';
 import { waitFor } from '@factory/orchestrator/testing';
@@ -43,7 +44,79 @@ export const greetFiles = {
 
 export function useScenario(dir: string, s: FakeScenario): string {
   const p = join(dir, `scenario-${Math.random().toString(36).slice(2)}.json`);
-  writeFileSync(p, JSON.stringify(s));
+  const parentPlans = s.turns
+    .map((turn) => turn.report)
+    .filter(
+      (report): report is Plan =>
+        !!report && typeof report === 'object' && Array.isArray((report as Plan).tasks),
+    );
+  // Scenarios using the fixed walking-skeleton supervisor have one known task and no scripted parent plan.
+  if (!parentPlans.length)
+    parentPlans.push({
+      summary: 'Implement the walking-skeleton task',
+      assumptions: [],
+      risks: [],
+      needs_human_approval: false,
+      no_change: null,
+      investigate: null,
+      tasks: [
+        {
+          key: 'impl',
+          role: 'backend',
+          harness: null,
+          title: 'Implement the issue',
+          goal: 'Implement the requested behavior with its test.',
+          depends_on: [],
+          allowed_paths: ['src/**', 'tests/**', 'docs/**'],
+          acceptance: [
+            { id: 'AC1', text: 'The requested behavior is implemented and verified.', verify: 'test' },
+          ],
+          estimate_minutes: 10,
+        },
+      ],
+    });
+  const taskPlans = parentPlans.flatMap((plan) =>
+    plan.tasks.map((task) => ({
+      when: { prompt_includes: `Mode: task TODO plan ${task.key}\n` },
+      times: 100,
+      report: {
+        ...plan,
+        no_change: null,
+        investigate: null,
+        tasks: [{ ...task, key: 'step1', harness: null, depends_on: [], estimate_minutes: 10 }],
+      },
+    })),
+  );
+  const explicit = s.turns.filter((turn) => turn.when?.prompt_includes?.startsWith('Mode: task TODO'));
+  const rest = s.turns.filter((turn) => !explicit.includes(turn));
+  writeFileSync(
+    p,
+    JSON.stringify({
+      turns: [
+        ...explicit,
+        ...taskPlans,
+        {
+          when: { prompt_includes: 'Mode: task TODO plan verification' },
+          times: 100,
+          report: {
+            verdict: 'approve',
+            summary: 'The steps cover the original behavior with verifiable outputs.',
+            findings: [],
+          },
+        },
+        {
+          when: { prompt_includes: 'Mode: task TODO verification' },
+          times: 100,
+          report: {
+            verdict: 'approve',
+            summary: 'Observed checks and candidate establish this step.',
+            findings: [],
+          },
+        },
+        ...rest,
+      ],
+    }),
+  );
   process.env.FAKE_SCENARIO = p;
   return p;
 }

@@ -174,6 +174,25 @@ export type WorkItemDetail = {
   item: WorkItem;
   plan: { id: string; version: number; body: { summary: string; risks: string[] }; createdAt: string } | null;
   tasks: Task[];
+  taskTodos?: Array<{
+    id: number;
+    taskId: string;
+    type: string;
+    data: {
+      key?: string;
+      commit?: string;
+      plan?: {
+        tasks: Array<{
+          key: string;
+          title: string;
+          goal: string;
+          acceptance: Array<{ id: string; text: string }>;
+        }>;
+      };
+      review?: { summary: string };
+      error?: string;
+    };
+  }>;
   runs: Run[];
   checks: Check[];
   judgments: Judgment[];

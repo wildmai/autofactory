@@ -59,6 +59,16 @@ describe('Act rules (section 6.3)', () => {
     ],
     ['R2 timeout', base({ run: { status: 'timeout', error: null } }), 'R2:retry'],
     [
+      'a rejected task TODO goes to the supervisor',
+      base({ run: { status: 'failed', error: 'task_todo_invalid: missing AC1' } }),
+      'need:supervisor',
+    ],
+    [
+      'a blocked task TODO goes to the supervisor',
+      base({ run: { status: 'failed', error: 'task_todo_blocked: missing proof' } }),
+      'need:supervisor',
+    ],
+    [
       'R2 still recovers a first process restart',
       base({ run: { status: 'failed', error: 'orchestrator_restart' } }),
       'R2:retry',

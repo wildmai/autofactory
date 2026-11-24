@@ -1094,3 +1094,16 @@ Claude Code writing tasks are told to use `Read` before writing an existing file
 The recovery decision distinguishes interrupted attempts with unrecorded usage from confirmed zero-spend failures.
 The 84 targeted unit tests and three fake end-to-end cases passed.
 See [decision 0090](decisions/0090-first-output-checkpoint.md).
+
+## Task execution TODOs
+
+Tasks now generate a complete TODO plan before implementation, validate coverage and scope, and independently review its behavioral coverage.
+The orchestrator executes bounded steps, checks the actual work, and records each verified report and Git checkpoint.
+Retries can resume the first unverified step within the same task cycle.
+Rework generates a fresh plan using the task feedback, and every task still passes its existing final acceptance checks.
+A required TODO check prevents acceptance while steps remain unverified.
+The console displays the execution TODO, evidence review and commit for the selected task.
+The targeted unit and fake end-to-end checks cover incomplete coverage, weakened plans, rejected evidence, checkpoint recovery, contract gates, Codex role rules and routed findings.
+The 74 targeted unit tests and 13 targeted fake end-to-end cases passed, including a real orchestrator restart within the fake stack.
+Backend and console type checks, the console production build and repository Biome checks passed.
+See [decision 0091](decisions/0091-task-execution-plans.md).

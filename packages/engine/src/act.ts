@@ -205,6 +205,10 @@ function decideRules(i: ActInput): ActOutcome {
       'The first-output checkpoint expired without a new change within the task paths. Choose the smallest verifiable change for this task before further investigation.';
     return stopStandstill(decide('rework', 'NP0', reason), i.noProgress ?? { repeated: false, what: reason });
   }
+  if (i.run.error?.startsWith('task_todo_invalid') || i.run.error?.startsWith('task_todo_blocked')) {
+    if (!i.supervisorDecision) return { kind: 'need', need: 'supervisor' };
+    return applySupervisorDecision(i.supervisorDecision, false);
+  }
 
   if (i.freeRound && ['orchestrator_restart', 'run_lost', 'cancelled'].includes(i.run.error ?? '')) {
     return decide(

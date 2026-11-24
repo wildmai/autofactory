@@ -4,7 +4,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { events, checks, decisions, eq, workItems } from '@factory/db';
+import { events, and, checks, decisions, eq, inArray, workItems } from '@factory/db';
 import { choice } from '@factory/fake-jev';
 import { releaseRetiredEscalations, waitFor } from '@factory/orchestrator/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -395,6 +395,23 @@ describe('a team toward one objective (0066)', () => {
     const workerRuns = d.runs.filter((r) => r.kind === 'worker').length;
     // Make it look like an escalation by the old diff_size check: its row as migration 0008 leaves it.
     const db = stack.app.ctx.db;
+    // This fixture represents a task accepted before execution TODOs existed.
+    await db
+      .delete(events)
+      .where(
+        and(
+          eq(events.taskId, be.id),
+          inArray(events.type, [
+            'task.todo.planned',
+            'task.todo.started',
+            'task.todo.invocation',
+            'task.todo.verified',
+            'task.todo.blocked',
+            'task.todo.rejected',
+          ]),
+        ),
+      );
+    await db.delete(checks).where(and(eq(checks.taskId, be.id), eq(checks.name, 'task_todos')));
     await db
       .update(checks)
       .set({

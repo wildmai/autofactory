@@ -126,6 +126,53 @@ const FINDING_STATUS: Record<Finding['status'], string> = {
   unrouted: 'no owner',
 };
 
+function TaskTodos({ task, detail }: { task: Task; detail: WorkItemDetail }) {
+  const history = (detail.taskTodos ?? []).filter((event) => event.taskId === task.id);
+  const planned = history.findLastIndex((event) => event.type === 'task.todo.planned');
+  const plan = history[planned]?.data.plan;
+  if (!plan) return null;
+  const updates = history.slice(planned + 1);
+  return (
+    <section className="card" aria-labelledby="todo-h" data-testid="task-todos">
+      <h2 id="todo-h">Execution TODO · {task.key}</h2>
+      <ol className="stack-16">
+        {plan.tasks.map((step) => {
+          const latest = updates.filter((event) => event.data.key === step.key).at(-1);
+          const status =
+            latest?.type === 'task.todo.verified'
+              ? 'Verified'
+              : latest?.type === 'task.todo.blocked'
+                ? 'Blocked'
+                : latest
+                  ? 'In progress'
+                  : 'Pending';
+          return (
+            <li key={step.key}>
+              <div className="spread">
+                <strong>{step.title}</strong>
+                <span className="tag">{status}</span>
+              </div>
+              <p className="s13 ink-2">{step.goal}</p>
+              <ul>
+                {step.acceptance.map((criterion) => (
+                  <li className="s13" key={criterion.id}>
+                    {criterion.id} · {criterion.text}
+                  </li>
+                ))}
+              </ul>
+              {latest?.data.review?.summary && <p className="s13 ink-2">{latest.data.review.summary}</p>}
+              {latest?.data.error && <p className="s13 fail">{latest.data.error}</p>}
+              {latest?.data.commit && (
+                <span className="mono small muted">{latest.data.commit.slice(0, 12)}</span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
 /** Findings this task reported, and findings other tasks sent back to it (docs/decisions/0028). */
 function TaskFindings({ task, detail }: { task: Task; detail: WorkItemDetail }) {
   const keyOf = (id: string | null) => detail.tasks.find((t) => t.id === id)?.key ?? '—';
@@ -497,6 +544,7 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
         {tab === 'overview' && (
           <div className="columns">
             <div className="wide stack-16">
+              {task && <TaskTodos task={task} detail={d} />}
               {task && (
                 <section aria-labelledby="pdca-h" className="card">
                   <div className="spread">

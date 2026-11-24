@@ -377,7 +377,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     // A recovered queue claim can overlap its original handler. Serialize each task cycle across workers,
     // then let the handler re-read the task state before it starts any paid work.
     const taskCycle =
-      (step: 'checks' | 'act', fn: (data: { taskId: string; cycle: number }) => Promise<void>) =>
+      (step: 'checks' | 'act' | 'harness', fn: (data: { taskId: string; cycle: number }) => Promise<void>) =>
       (data: { taskId: string; cycle: number }) =>
         lanes.run(`${step}:task:${data.taskId}:${data.cycle}`, 1, () => fn(data));
     await queue.work(
@@ -408,7 +408,10 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     await queue.work(
       'harness',
       { concurrency: claudeSlots * 2 },
-      wrap('harness', (d: { taskId: string; cycle: number }) => harnessJob(ctx, d)),
+      wrap(
+        'harness',
+        taskCycle('harness', (d) => harnessJob(ctx, d)),
+      ),
     );
     await queue.work(
       'checks',

@@ -43,8 +43,8 @@ import {
   decideAct,
   decideHumanApproval,
   isRetiredCriterion,
+  renderBriefing,
   reproduceTaskKeys,
-  resumeBriefing,
   runBudgetExhausted,
   sectionHashes,
   specDocumentPath,
@@ -105,6 +105,7 @@ import { checkerOn } from './checker';
 import { CONTRACT_ALIGNMENT, checkContractAlignment, contractGate } from './contract-alignment';
 import { findingsFor, markFixed, needsBranchSync, recheckFor, recordFindings, unrouteRun } from './findings';
 import { FIRST_OUTPUT_MS, firstOutputCheck } from './first-output';
+import { runTaskTodos, taskTodoCheck } from './task-todos';
 
 async function loadTask(db: Db, taskId: string): Promise<{ task: TaskRow; item: WorkItemRow }> {
   const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
@@ -166,6 +167,7 @@ async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow)
   const running = new Set<string>([
     'forbidden_paths',
     'role_rules',
+    'task_todos',
     CONTRACT_ALIGNMENT,
     ...commandChecks(config.checks).map((c) => c.name),
   ]);
@@ -407,19 +409,15 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       comments: await peopleComments(ctx.db, item.id, comments),
     },
   });
-  // Docs/decisions/0073: a resumed session already holds the briefing; it gets what is new or changed.
+  // TODO steps use fresh contexts with persisted evidence. Only a deferred tool call resumes a session.
   const held = task.sessionId ? await briefingOf(ctx.db, task.id, task.sessionId) : null;
-  const resumed = resumeBriefing(
-    briefing,
-    held,
-    `# Task ${task.key}: cycle ${task.cycle} of ${item.externalKey}`,
-  );
   // Docs/decisions/0080: after a person decided a held call, the session goes on from that call: no prompt, the
   // decisions for the approval hook, and the briefing the session already holds.
   const approvals = await continuationOf(ctx.db, task);
   // Docs/decisions/0083: after a wait, the run is told it is over, what it was for, and how many waits are left.
   const woke = approvals ? null : await wakeNote(ctx.db, task);
-  const prompt = approvals ? '' : woke ? `${woke}\n\n${resumed.text}` : resumed.text;
+  const fullBriefing = renderBriefing(briefing);
+  const prompt = approvals ? '' : woke ? `${woke}\n\n${fullBriefing}` : fullBriefing;
   const timeoutMs = Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000;
   const expectsFiles =
     item.kind !== 'question' && role.outputSchema === 'work_report' && task.allowedPaths.length > 0;
@@ -442,7 +440,6 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     );
   }
 
-  const adapter = ctx.harnesses[task.harness];
   const runId = newId();
   await ctx.db.insert(runs).values({
     id: runId,
@@ -474,7 +471,6 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         ? { briefing: held, continues: 'approval' }
         : {
             briefing: sectionHashes(briefing),
-            ...(resumed.resumed ? { resumed_with: resumed.sent } : {}),
             ...(woke ? { continues: 'timer' } : {}),
           }),
     },
@@ -510,9 +506,13 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       });
     }),
   );
-  let result: Awaited<ReturnType<typeof adapter.run>>;
+  let result: Awaited<ReturnType<typeof runTaskTodos>>;
   try {
-    result = await adapter.run(
+    result = await runTaskTodos(
+      ctx,
+      task,
+      item,
+      project,
       {
         runId,
         projectSlug: project.slug,
@@ -698,6 +698,8 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
     })
     .finally(() => ctx.runs.release(`checks:${task.id}`));
   if (controller.signal.aborted) return;
+  const todoCheck = await taskTodoCheck(ctx, task);
+  if (todoCheck) outcomes.push(todoCheck);
   const noCommands = !readOnly && !docsOnly && !commandChecks(config.checks).length;
   if (noCommands)
     outcomes.push({
@@ -882,7 +884,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     checkerVerifies: checkerOn(item, project),
   };
   // NP (docs/decisions/0066): where this round ended, against where the round before it ended.
-  const progress = runSucceeded
+  let progress = runSucceeded
     ? await progressMark(task, current, acceptance, thresholds.auto)
     : run?.error === FIRST_OUTPUT_MISSING
       ? {
@@ -890,6 +892,29 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
           signature: JSON.stringify({ failed: ['first output checkpoint'], unmet: [], proved: [] }),
         }
       : null;
+  if (run?.error?.startsWith('task_todo_')) {
+    const proved = await ctx.db.execute<{
+      data: { report?: { acceptance?: Array<{ id: string; met: boolean }> } };
+    }>(sql`
+      select data from events where task_id = ${task.id} and type = 'task.todo.verified'
+      and data->>'cycle' = ${String(task.cycle)}`);
+    const verifiedIds = new Set(
+      proved.rows.flatMap(
+        (row) => row.data.report?.acceptance?.filter((claim) => claim.met).map((claim) => claim.id) ?? [],
+      ),
+    );
+    progress = {
+      tree: null,
+      signature: JSON.stringify({
+        failed: ['task TODO verification'],
+        unmet: (task.acceptance as Array<{ id: string }>)
+          .map((criterion) => criterion.id)
+          .filter((id) => !verifiedIds.has(id))
+          .sort(),
+        proved: [...verifiedIds].sort(),
+      }),
+    };
+  }
   input.noProgress = progress ? await standstill(ctx.db, task.id, progress) : null;
 
   const approvedBy = await humanApproval(ctx.db, task, item);

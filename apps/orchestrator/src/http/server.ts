@@ -292,6 +292,24 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       item,
       plan: plan ?? null,
       tasks: taskRows,
+      taskTodos: taskIds.length
+        ? await ctx.db
+            .select()
+            .from(events)
+            .where(
+              and(
+                inArray(events.taskId, taskIds),
+                inArray(events.type, [
+                  'task.todo.planned',
+                  'task.todo.started',
+                  'task.todo.verified',
+                  'task.todo.blocked',
+                  'task.todo.rejected',
+                ]),
+              ),
+            )
+            .orderBy(asc(events.id))
+        : [],
       runs: await ctx.db
         .select()
         .from(runs)

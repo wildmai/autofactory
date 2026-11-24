@@ -1,0 +1,170 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { greetFiles } from './helpers';
+import { type Stack, edgeTest, featurePlan, startStack, turns } from './pdca';
+
+const scratch = mkdtempSync(join(tmpdir(), 'todo-e2e-'));
+let stack: Stack | null = null;
+afterEach(async () => {
+  await stack?.stop();
+  stack = null;
+});
+const parent = featurePlan();
+const step = (key: string, depends_on: string[] = []) => ({
+  ...parent.tasks[0]!,
+  key,
+  depends_on,
+  estimate_minutes: 10,
+});
+const execution = (key: string, files: Record<string, string>, extra: object = {}) => ({
+  ...turns.task('be', files, {}, extra),
+  when: { prompt_includes: `Execute only step ${key}.` },
+});
+const stop = {
+  when: { prompt_includes: 'Mode: decide' },
+  report: {
+    action: 'escalate',
+    reason: 'Review the failed TODO.',
+    rework_instructions: null,
+    question_for_human: 'Resolve the reported TODO error.',
+    investigate: null,
+  },
+};
+
+it('plans before work and resumes the first unverified TODO without repeating its verified predecessor', async () => {
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(parent),
+      {
+        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        report: { ...parent, tasks: [step('parse'), step('edge', ['parse'])] },
+      },
+      execution('parse', greetFiles),
+      execution('edge', {}, { exit_code: 1, is_error: true, report: null }),
+      execution('edge', edgeTest),
+      turns.task('qa', edgeTest),
+      turns.review('rv'),
+    ],
+  });
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'awaiting_approval');
+  const detail = (
+    await stack.app.request('GET', `/api/work-items/${(await stack.detail(issue.externalKey)).item.id}`)
+  ).json as {
+    taskTodos: Array<{ taskId: string; type: string; data: { key?: string; plan?: object } }>;
+  };
+  const backend = (await stack.detail(issue.externalKey)).tasks.find((t) => t.key === 'be')!;
+  const ledger = detail.taskTodos.filter((e) => e.taskId === backend.id);
+  expect(ledger.filter((e) => e.type === 'task.todo.planned')).toHaveLength(1);
+  expect(ledger.filter((e) => e.type === 'task.todo.verified').map((e) => e.data.key)).toEqual([
+    'parse',
+    'edge',
+  ]);
+  expect(ledger.filter((e) => e.type === 'task.todo.started').map((e) => e.data.key)).toEqual([
+    'parse',
+    'edge',
+    'edge',
+  ]);
+});
+
+it('rejects incomplete acceptance coverage before any implementation turn', async () => {
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(parent),
+      {
+        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        report: { ...parent, tasks: [{ ...step('parse'), acceptance: [] }] },
+      },
+      execution('parse', greetFiles),
+      stop,
+    ],
+  });
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'escalated');
+  const detail = await stack.detail(issue.externalKey);
+  expect(detail.decisions.at(-1)?.reason).toContain('Review the failed TODO');
+  const response = (await stack.app.request('GET', `/api/work-items/${detail.item.id}`)).json as {
+    taskTodos: Array<{ type: string }>;
+  };
+  expect(response.taskTodos.some((e) => e.type === 'task.todo.rejected')).toBe(true);
+  expect(response.taskTodos.some((e) => e.type === 'task.todo.started')).toBe(false);
+});
+
+it('rejects a structurally valid TODO whose independent plan review finds weakened requirements', async () => {
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(parent),
+      {
+        when: { prompt_includes: 'Mode: task TODO plan verification' },
+        report: {
+          verdict: 'request_changes',
+          summary: 'The plan replaces the requested behavior with reading.',
+          findings: [
+            {
+              severity: 'major',
+              file: 'src/greet.js',
+              line: null,
+              title: 'Weakened AC1',
+              detail: 'Plan an implementation and a test.',
+              criterion_id: 'AC1',
+            },
+          ],
+        },
+      },
+      execution('parse', greetFiles),
+      stop,
+    ],
+  });
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'escalated');
+  const detail = await stack.detail(issue.externalKey);
+  const response = (await stack.app.request('GET', `/api/work-items/${detail.item.id}`)).json as {
+    taskTodos: Array<{ type: string }>;
+  };
+  expect(response.taskTodos.some((e) => e.type === 'task.todo.rejected')).toBe(true);
+  expect(response.taskTodos.some((e) => e.type === 'task.todo.started')).toBe(false);
+});
+
+it('keeps a claimed-complete step blocked when independent verification rejects its evidence', async () => {
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(parent),
+      {
+        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        report: { ...parent, tasks: [step('parse'), step('edge', ['parse'])] },
+      },
+      {
+        when: { prompt_includes: 'Mode: task TODO verification' },
+        report: {
+          verdict: 'request_changes',
+          summary: 'Missing required evidence.',
+          findings: [
+            {
+              severity: 'major',
+              file: 'src/greet.js',
+              line: 1,
+              title: 'Missing evidence',
+              detail: 'Prove the required behavior.',
+              criterion_id: 'AC1',
+            },
+          ],
+        },
+      },
+      execution('parse', greetFiles),
+      execution('edge', edgeTest),
+      stop,
+    ],
+  });
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'escalated');
+  const detail = await stack.detail(issue.externalKey);
+  const response = (await stack.app.request('GET', `/api/work-items/${detail.item.id}`)).json as {
+    taskTodos: Array<{ type: string; data: { key?: string } }>;
+  };
+  expect(response.taskTodos.filter((e) => e.type === 'task.todo.started').map((e) => e.data.key)).toEqual([
+    'parse',
+  ]);
+  expect(response.taskTodos.some((e) => e.type === 'task.todo.verified')).toBe(false);
+});

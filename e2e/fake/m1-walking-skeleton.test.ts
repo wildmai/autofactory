@@ -119,6 +119,7 @@ describe('M1 walking skeleton', () => {
     expect(detail.checks.map((c) => [c.name, c.ok])).toEqual([
       ['forbidden_paths', true],
       ['test', true],
+      ['task_todos', true],
     ]);
     expect(detail.decisions).toMatchObject([{ action: 'accept', ruleId: 'R5' }]);
   });

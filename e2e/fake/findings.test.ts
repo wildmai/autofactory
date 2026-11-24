@@ -44,7 +44,7 @@ async function full(s: Stack, key: string): Promise<Full> {
 }
 
 describe('findings reopen the task that owns the work (0028)', () => {
-  it('a review sends its finding back to the backend agent, which fixes it in its own session', async () => {
+  it('a review sends its finding back to the backend agent, which fixes it using recorded evidence', async () => {
     stack = await startStack(scratch, [], {
       turns: [
         turns.plan(featurePlan()),
@@ -74,10 +74,10 @@ describe('findings reopen the task that owns the work (0028)', () => {
     expect(d.decisions.filter((x) => x.ruleId === 'F1').map((x) => [x.taskId, x.action])).toEqual([
       [task('rv').id, 'recheck'],
     ]);
-    // The backend agent resumed the session that wrote the code.
+    // TODO invocations receive the findings in a fresh context and retain their evidence in the ledger.
     const beRuns = d.runs.filter((r) => r.taskId === task('be').id).sort((a, b) => a.cycle - b.cycle);
     expect(beRuns.map((r) => r.cycle)).toEqual([1, 2]);
-    expect(beRuns[1]!.sessionId).toBe(beRuns[0]!.sessionId);
+    expect(beRuns.map((run) => run.sessionId)).toEqual([null, null]);
     expect(d.findings).toMatchObject([
       { taskId: task('rv').id, ownerTaskId: task('be').id, status: 'fixed', title: untrimmed.title },
     ]);

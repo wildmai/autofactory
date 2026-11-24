@@ -113,7 +113,7 @@ export function buildClaudeArgv(
   reportOnly = false,
 ): string[] {
   const control = req.role.group === 'control';
-  const mode = control || reportOnly ? 'plan' : req.role.permissions.claude.permission_mode;
+  const mode = reportOnly ? 'default' : control ? 'plan' : req.role.permissions.claude.permission_mode;
   const checks = req.checkCommands ?? [];
   // Docs/decisions/0062: no rules at all; the CLI allows every tool and asks for nothing.
   const open = isUnrestricted(req.role, 'claude_code');

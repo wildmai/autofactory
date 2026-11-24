@@ -23,3 +23,9 @@ The provider emitted no structured output in either turn, and the correction lac
 Put the response schema in the Claude prompt and in each bounded correction alongside the CLI schema flag.
 Use lower reasoning effort for XS, low-risk questions and plan one analyst task whose read-only report is the answer.
 Enforce read-only question runs and check their changes through the existing path check.
+
+The GH #29 analyst gathered enough evidence, returned text in Claude plan mode, and echoed the JSON Schema during correction.
+Use a tool-free report turn outside Claude plan mode for both deadline wrap-up and report repair.
+Put any previous text answer into the correction as evidence and distinguish the response object from the schema describing it.
+Keep the same remaining CLI budget limit for wrap-up and correction.
+For short questions, require only the evidence needed for the answer and prefer a single brokered GitHub read for remote facts.

@@ -1050,3 +1050,10 @@ The first live attempt on GH #29 stopped after one invalid plan repair and recor
 The Claude prompt and the bounded repair now include the exact response schema for providers that return text JSON.
 Small, low-risk questions use lower planning effort, and question workers run read-only and answer through the issue comment.
 Fifty-five targeted unit tests and the question-to-comment fake end-to-end case passed.
+
+## autofactory 0.11.4
+
+The GH #29 analyst collected the evidence but returned a text answer in plan mode, and its repair returned the schema itself.
+Deadline wrap-up and repair now use tool-free report turns in normal permission mode with the remaining budget.
+The repair prompt includes the previous text as evidence, and small question plans request only the evidence the issue needs.
+The focused unit suites and the fake issue-to-comment case passed, including recovery from an initial text answer.

@@ -12,6 +12,7 @@ import {
   type SecretResolver,
   cleanupRunScratch,
   cleanupRunSecrets,
+  responseContract,
   runPaths,
   writeBackLogins,
 } from './materialize';
@@ -166,6 +167,14 @@ export abstract class CliAdapter implements HarnessAdapter {
     let wrappedUp: string | null = null;
     let sessionId: string | null = req.resumeSessionId ?? null;
     let exitCode: number | null = null;
+    const reportRequest = () => {
+      const cap = req.role.budget.max_cost_usd;
+      if (cap === null) return req;
+      const remaining = Math.floor((cap - this.finishUsage(usage).costUsd) * 100) / 100;
+      return remaining >= 0.01
+        ? { ...req, role: { ...req.role, budget: { ...req.role.budget, max_cost_usd: remaining } } }
+        : null;
+    };
 
     const fail = (status: RunResult['status'], error: string | null): RunResult => ({
       status,
@@ -236,12 +245,15 @@ export abstract class CliAdapter implements HarnessAdapter {
           : null;
       if (cut && sessionId) {
         wrappedUp = cut;
-        writeFileSync(paths.promptPath, `${wrapUpPrompt(cut)}\n`);
+        const report = reportRequest();
+        if (!report) return fail('failed', 'run_budget_exceeded');
+        const schema = readFileSync(paths.schemaPath, 'utf8');
+        writeFileSync(paths.promptPath, `${wrapUpPrompt(cut)}\n\n${responseContract(schema)}`);
         try {
           onEvent({ ts: new Date().toISOString(), kind: 'error', text: `wrap-up turn: ${cut}` });
         } catch {}
         turn = await this.turn(
-          req,
+          report,
           paths,
           env,
           sessionId,
@@ -251,6 +263,8 @@ export abstract class CliAdapter implements HarnessAdapter {
           argvLog,
           denials,
           usage.sessionCostUsd ?? req.resumeSessionCostUsd ?? 0,
+          undefined,
+          true,
         );
         exitCode = turn.exitCode;
         sessionId = turn.state.sessionId ?? sessionId;
@@ -285,14 +299,17 @@ export abstract class CliAdapter implements HarnessAdapter {
       }
 
       let check = validateAgainst(req.outputSchema, output);
-      const cap = req.role.budget.max_cost_usd;
-      const remaining = cap === null ? null : Math.floor((cap - this.finishUsage(usage).costUsd) * 100) / 100;
-      if (!check.ok && sessionId && Date.now() < deadline && (remaining === null || remaining >= 0.01)) {
+      const correction = !check.ok ? reportRequest() : null;
+      if (!check.ok && sessionId && Date.now() < deadline && correction) {
         const errors = output === null ? ['/ no structured output was returned'] : check.errors;
         const schema = readFileSync(paths.schemaPath, 'utf8');
+        const previous = output === null ? turn.state.final?.text?.trim().slice(0, 8000) : null;
+        const evidence = previous
+          ? `\nPrevious answer text, supplied as evidence only:\n${JSON.stringify(previous)}\n`
+          : '';
         writeFileSync(
           paths.promptPath,
-          `${REPAIR_PROMPT_HEADER}\nUse the evidence, commands and files already recorded in this session. Do not run commands, change files, or claim results that were not observed. Preserve the original outcome and evidence references.\n\n${errors.map((e) => `- ${e}`).join('\n')}\n\nUse the exact field names in this schema:\n${schema}\n`,
+          `${REPAIR_PROMPT_HEADER}\nUse the evidence, commands and files already recorded in this session. Do not run commands, change files, or claim results that were not observed. Preserve the original outcome and evidence references.\n\n${errors.map((e) => `- ${e}`).join('\n')}\n${evidence}\n${responseContract(schema)}`,
         );
         try {
           onEvent({
@@ -302,9 +319,7 @@ export abstract class CliAdapter implements HarnessAdapter {
           });
         } catch {}
         turn = await this.turn(
-          remaining === null
-            ? req
-            : { ...req, role: { ...req.role, budget: { ...req.role.budget, max_cost_usd: remaining } } },
+          correction,
           paths,
           env,
           sessionId,

@@ -758,8 +758,13 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
           turns.task(
             'an',
             {},
-            { summary: 'greet() does not exist yet; src/math.js only exports add().', files_changed: [] },
+            {},
+            { report_raw: 'greet() does not exist yet; src/math.js only exports add().' },
           ),
+          {
+            when: { resume: true, prompt_includes: 'Previous answer text, supplied as evidence only' },
+            report: report({ summary: 'greet() does not exist yet; src/math.js only exports add().' }),
+          },
         ],
       },
     );
@@ -769,6 +774,7 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     const d = await detail(projectId, issue.externalKey);
     expect(d.item.kind).toBe('question');
     expect(d.runs.filter((r) => r.kind === 'supervisor').length).toBe(2);
+    expect(d.runs.filter((r) => r.kind === 'worker').map((r) => r.status)).toEqual(['succeeded']);
     await waitFor(
       async () =>
         app!.tracker.commentsOn(issue.externalId).some((c) => c.body.includes('only exports add()')),

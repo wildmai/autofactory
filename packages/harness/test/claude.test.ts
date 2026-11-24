@@ -385,6 +385,7 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     expect(r.argv).toContain('&&');
     const repair = r.argv.slice(r.argv.indexOf('&&'));
     expect(repair).toContain('--resume');
+    expect(repair[repair.indexOf('--permission-mode') + 1]).toBe('default');
     expect(repair[repair.indexOf('--tools') + 1]).toBe('');
     expect(repair[repair.indexOf('--mcp-config') + 1]).toBe('{"mcpServers":{}}');
     expect(r.usage.costUsd).toBeCloseTo(0.02);
@@ -419,6 +420,26 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     );
     expect(r.status).toBe('succeeded');
     expect(r.output).toEqual(validReport);
+  });
+
+  it('passes the previous text answer as evidence to the report-only turn', async () => {
+    const summary = 'The default branch has no tracked files.';
+    const sc = scenario({
+      turns: [
+        { when: { resume: false }, report_raw: summary },
+        {
+          when: { resume: true, prompt_includes: JSON.stringify(summary) },
+          report_raw: JSON.stringify({ ...validReport, summary }),
+        },
+      ],
+    });
+    const r = await adapter().run(
+      request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('succeeded');
+    expect(r.output).toEqual({ ...validReport, summary });
   });
 
   it('kills the process group on timeout', async () => {

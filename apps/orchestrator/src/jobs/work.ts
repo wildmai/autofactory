@@ -318,7 +318,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     ...(item.kind === 'question'
       ? {
           prompt:
-            'Investigate the issue without changing the repository. Answer the question with evidence in the work report summary. The summary will be posted on the issue.',
+            'Investigate the issue without changing the repository. Once you have the evidence needed to answer, return the completed work report as JSON. Put the answer in its summary for the issue comment. Do not create a plan file or a report file.',
           permissions: {
             claude: { permission_mode: 'plan' as const },
             codex: { sandbox: 'read-only' as const },

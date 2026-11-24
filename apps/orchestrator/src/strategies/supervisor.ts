@@ -259,7 +259,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
         ? [
             {
               name: 'answer',
-              full: '## Answer-only issue\n\nPlan one read-only analyst task with allowed_paths: []. Its report summary is posted as the answer. Put commands and evidence gathering in the task goal. Set investigate and no_change to null. No report file or PR is needed.',
+              full: '## Answer-only issue\n\nPlan one read-only analyst task with allowed_paths: []. Its report summary is posted as the answer. Set investigate and no_change to null. Use only the evidence necessary to answer the issue. For a GitHub ref, prefer the brokered GitHub query and use the matching local Git object if needed. Do not require a second network source, unrelated branches, a hygiene checklist, a report file, or a PR unless the issue asks for it.',
             },
           ]
         : []),

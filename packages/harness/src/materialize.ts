@@ -155,6 +155,10 @@ async function writeSkills(
 /** Where the operator's own config lives; overridable for tests. */
 export type OperatorConfig = { claudeDir?: string; claudeJson?: string; codexHome?: string };
 
+export function responseContract(schema: string): string {
+  return `## Response contract\nReturn one JSON object containing the answer and evidence. Use the field names in properties and values of the stated types. The JSON Schema below describes the object. Do not copy the schema or write a report file.\n${schema}\n`;
+}
+
 export async function materializeClaude(
   req: RunRequest,
   paths: RunPaths,
@@ -169,12 +173,7 @@ export async function materializeClaude(
   writeFile(paths.rolePromptPath, rolePrompt);
   if (agents) writeFile(paths.agentsPath, JSON.stringify(agents, null, 2));
   // Some Claude-compatible providers return text and do not enforce --json-schema.
-  writeFile(
-    paths.promptPath,
-    req.prompt
-      ? `${req.prompt}\n\n## Response contract\nReturn one JSON object matching this schema. Use its exact field names.\n${schema}\n`
-      : '',
-  );
+  writeFile(paths.promptPath, req.prompt ? `${req.prompt}\n\n${responseContract(schema)}` : '');
   const servers = await resolveServers(req.role.mcpServers, resolve);
   const mcpServers = Object.fromEntries(
     servers.map((s) => [s.name, { command: s.command, args: s.args, env: s.env }]),

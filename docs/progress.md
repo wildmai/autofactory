@@ -1095,7 +1095,7 @@ The recovery decision distinguishes interrupted attempts with unrecorded usage f
 The 84 targeted unit tests and three fake end-to-end cases passed.
 See [decision 0090](decisions/0090-first-output-checkpoint.md).
 
-## Task execution TODOs
+## autofactory 0.11.7
 
 Tasks now generate a complete TODO plan before implementation, validate coverage and scope, and independently review its behavioral coverage.
 The orchestrator executes bounded steps, checks the actual work, and records each verified report and Git checkpoint.
@@ -1107,3 +1107,7 @@ The targeted unit and fake end-to-end checks cover incomplete coverage, weakened
 The 74 targeted unit tests and 13 targeted fake end-to-end cases passed, including a real orchestrator restart within the fake stack.
 Backend and console type checks, the console production build and repository Biome checks passed.
 See [decision 0091](decisions/0091-task-execution-plans.md).
+
+On November 24, 2026, the local 0.11.7 package was installed globally and matched the running health endpoint and bundled CLI.
+GH #35 was retried on the existing workspace, and its new backend attempt began with `Mode: task TODO plan t3`.
+The project's existing npm test, typecheck and build scripts were enabled as Factory checks before the retry.

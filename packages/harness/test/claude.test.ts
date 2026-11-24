@@ -442,6 +442,18 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     expect(r.output).toEqual({ ...validReport, summary });
   });
 
+  it('starts a briefing-only run with tools disabled and no plan mode', async () => {
+    const sc = scenario({ turns: [{ report: validReport }] });
+    const r = await adapter().run(
+      request(gitRepo(), { briefingOnly: true, env: { FAKE_SCENARIO: sc } }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('succeeded');
+    expect(r.argv[r.argv.indexOf('--tools') + 1]).toBe('');
+    expect(r.argv[r.argv.indexOf('--permission-mode') + 1]).toBe('default');
+  });
+
   it('kills the process group on timeout', async () => {
     const sc = scenario({ turns: [{ sleep_ms: 10_000, report: validReport }] });
     const started = Date.now();

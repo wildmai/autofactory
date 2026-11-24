@@ -400,7 +400,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       const prompt = capBriefing([
         {
           name: 'header',
-          full: `# Supervisor briefing\n\nMode: ${mode}\nWork item: ${item.externalKey}\nTask: ${task.key} (${task.roleId})${item.kind === 'question' ? '\n\nThis is an answer-only task. Judge the evidence against its stated criteria. An empty diff is expected. Matching full Git commit IDs identify the same tree. Require another source only if a criterion requires it or the sources disagree.' : ''}`,
+          full: `# Supervisor briefing\n\nMode: ${mode}\nWork item: ${item.externalKey}\nTask: ${task.key} (${task.roleId})${item.kind === 'question' ? '\n\nThis is an answer-only task. Decide from the ledger evidence against the stated criteria and set investigate to null. An empty diff is expected. Matching full Git commit IDs identify the same tree. Require another source only if a criterion requires it or the sources disagree.' : ''}`,
         },
         { name: 'facts', full: `## Facts from the ledger\n\n${briefing}` },
         ...(done.length
@@ -417,8 +417,8 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
         schema: getSchema('decision'),
         prompt,
         label: 'decide',
-        scope: 'judge',
-        profile: RUN_PROFILES.decide,
+        scope: item.kind === 'question' ? 'briefing' : 'judge',
+        profile: item.kind === 'question' ? RUN_PROFILES.decide_answer : RUN_PROFILES.decide,
       });
       if (!r.ok || !r.output)
         return escalate(
@@ -429,6 +429,11 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
             : null,
         );
       const out = r.output as Decision;
+      if (item.kind === 'question' && out.investigate)
+        return escalate(
+          'The answer-only decision requested an investigation outside the supplied evidence.',
+          r.runId,
+        );
       const ask = nextInvestigation(out.investigate, done);
       if (ask === 'none') return { decision: out, runId: r.runId };
       if (ask === 'refused')

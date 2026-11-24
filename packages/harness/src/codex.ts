@@ -20,20 +20,18 @@ export function buildCodexArgv(
   reportOnly = false,
 ): string[] {
   const common = ['--json', '--output-schema', paths.schemaPath, '-o', paths.lastMessagePath];
-  if (reportOnly)
-    common.push(
-      '--sandbox',
-      'read-only',
-      '--disable',
-      'shell_tool',
-      '--disable',
-      'unified_exec',
-      '-c',
-      'mcp_servers={}',
-    );
-  if (resumeSessionId) return ['exec', ...common, 'resume', resumeSessionId, '-'];
+  if (reportOnly) common.push('--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'mcp_servers={}');
+  if (resumeSessionId)
+    return [
+      'exec',
+      ...common,
+      ...(reportOnly ? ['--sandbox', 'read-only'] : []),
+      'resume',
+      resumeSessionId,
+      '-',
+    ];
   const sandbox =
-    req.role.group === 'control' || req.role.outputSchema === 'review'
+    reportOnly || req.role.group === 'control' || req.role.outputSchema === 'review'
       ? 'read-only'
       : req.role.permissions.codex.sandbox;
   const argv = ['exec', ...common, '--sandbox', sandbox, '-C', req.cwd];

@@ -227,6 +227,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         denials,
         req.resumeSessionCostUsd,
         monitor,
+        req.briefingOnly,
       );
       exitCode = turn.exitCode;
       sessionId = turn.state.sessionId ?? sessionId;

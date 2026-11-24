@@ -45,6 +45,8 @@ export type RunRequest = {
   role: ResolvedRole;
   prompt: string;
   outputSchema: object;
+  /** A control task whose briefing contains all the evidence it may use. */
+  briefingOnly?: boolean;
   resumeSessionId?: string;
   /** What the resumed session had cost before this run (its last run's usage.sessionCostUsd), docs/decisions/0030. */
   resumeSessionCostUsd?: number;

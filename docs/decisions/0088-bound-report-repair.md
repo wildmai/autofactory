@@ -33,3 +33,6 @@ For short questions, require only the evidence needed for the answer and prefer 
 The live acceptance judgment rejected an answer with a matching full remote and local commit ID because the check rubric expected a patch.
 Flag question acceptance and consistency checks as answer-only and judge their evidence against the criterion with an empty diff.
 The supervisor applies the same rule if the answer goes to it for a decision.
+That decision uses only the ledger briefing and stops after at most three minutes.
+The judgment receives the answer as well as its criterion evidence, and the ledger briefing preserves more of both for question decisions.
+The task job rechecks its state after a supervisor call so pausing a work item cannot start another recovery.

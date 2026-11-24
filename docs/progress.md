@@ -1062,4 +1062,6 @@ The focused unit suites and the fake issue-to-comment case passed, including rec
 
 Question acceptance and consistency judgments now identify the deliverable as a read-only answer and evaluate its evidence against the stated criterion.
 Supervisors use the same evidence standard when reviewing a question.
+Question decisions use the ledger briefing without tools and have a three-minute limit.
+Pause prevents a cancelled decision from starting another paid recovery.
 The fake issue-to-comment case verified that both acceptance and consistency requests carry the answer-only flag.

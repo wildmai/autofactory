@@ -200,6 +200,7 @@ export function createJevJudgments(
           claim,
           checks: i.checks,
           answerOnly,
+          ...(answerOnly && report?.summary ? { answer: report.summary } : {}),
           diffStat: i.diffStat,
           testTail: testTail ?? '',
           ...(i.patch ? { patch: i.patch } : {}),

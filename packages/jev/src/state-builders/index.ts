@@ -57,6 +57,7 @@ export function acceptanceState(i: {
   claim: { met: boolean; evidence: string } | null;
   checks: CheckSummary[];
   answerOnly?: boolean;
+  answer?: string;
   diffStat: string;
   testTail: string;
   /** Docs/decisions/0078: the change itself, so a claim can be checked against it. */
@@ -70,7 +71,7 @@ export function acceptanceState(i: {
     checks: i.checks.map((c) => ({ name: c.name, ok: c.ok, summary: c.summary })),
     diff_stat: i.diffStat,
     untrusted: untrusted(
-      `Report claim for ${i.criterion.id}: ${i.claim ? `${i.claim.met ? 'met' : 'not met'} — ${i.claim.evidence}` : 'no claim'}\n\nTest output (tail):\n${i.testTail}${i.patch ? `\n\nThe change (patch):\n${i.patch}` : ''}`,
+      `Report claim for ${i.criterion.id}: ${i.claim ? `${i.claim.met ? 'met' : 'not met'} — ${i.claim.evidence}` : 'no claim'}${i.answer ? `\n\nAnswer:\n${i.answer}` : ''}\n\nTest output (tail):\n${i.testTail}${i.patch ? `\n\nThe change (patch):\n${i.patch}` : ''}`,
     ),
   });
 }

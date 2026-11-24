@@ -50,9 +50,9 @@ export async function runRole(
     /**
      * Docs/decisions/0066: what a control run may do beyond its briefing. `judge` (a decision, a triage, a judgment
      * the supervisor answers for Jev) reads files only; `plan` reads and searches files but runs no commands and
-     * starts no subagents. The agents investigate and execute; the supervisor coordinates.
+     * starts no subagents. `briefing` uses only the supplied evidence and gives the run no tools.
      */
-    scope?: 'judge' | 'plan';
+    scope?: 'judge' | 'plan' | 'briefing';
     /** Docs/decisions/0071: this run's tier and effort, when lighter than the role's (see RUN_PROFILES). */
     profile?: RunProfile;
   },
@@ -74,7 +74,7 @@ export async function runRole(
     ...role,
     group: 'control' as const,
     permissions: { claude: { permission_mode: 'plan' as const }, codex: { sandbox: 'read-only' as const } },
-    tools: a.scope ? scopedTools(role.tools, a.scope) : role.tools,
+    tools: a.scope && a.scope !== 'briefing' ? scopedTools(role.tools, a.scope) : role.tools,
   };
   const itemId = a.item?.id ?? null;
   // Docs/decisions/0030, 0064: no more than the role's quota on this work item, the work item and the day have left.
@@ -87,7 +87,10 @@ export async function runRole(
     timeZone: config.project.timezone,
     dailyUsd: config.budgets.daily_usd,
   });
-  readOnly.budget = { ...role.budget, max_cost_usd: cost.capUsd };
+  readOnly.budget = {
+    max_minutes: Math.min(role.budget.max_minutes, a.profile?.maxMinutes ?? Number.POSITIVE_INFINITY),
+    max_cost_usd: cost.capUsd,
+  };
   // Docs/decisions/0076: no run starts while the harness's account is out of usage; the job waits for the reset.
   assertNotLimited(ctx, role.harness);
   const runId = newId();
@@ -103,7 +106,7 @@ export async function runRole(
       harness: role.harness,
       model: role.model ?? null,
       label: a.label,
-      max_minutes: role.budget.max_minutes,
+      max_minutes: readOnly.budget.max_minutes,
       ...costCapFields(cost),
     },
     'run started',
@@ -126,7 +129,8 @@ export async function runRole(
         role: readOnly,
         prompt: a.prompt,
         outputSchema: a.schema,
-        timeoutMs: role.budget.max_minutes * 60_000,
+        timeoutMs: readOnly.budget.max_minutes * 60_000,
+        briefingOnly: a.scope === 'briefing',
         env: agentEnv(ctx, config),
       },
       publish,
@@ -166,7 +170,7 @@ export async function runRole(
   }
 }
 
-export type RunProfile = { tier?: ModelTier; effort?: Effort | null };
+export type RunProfile = { tier?: ModelTier; effort?: Effort | null; maxMinutes?: number };
 
 /**
  * Docs/decisions/0071: what each kind of role run needs. Planning keeps the role's own tier and effort (the supervisor
@@ -176,6 +180,7 @@ export type RunProfile = { tier?: ModelTier; effort?: Effort | null };
 export const RUN_PROFILES = {
   plan: {},
   decide: { effort: 'medium' },
+  decide_answer: { effort: 'low', maxMinutes: 3 },
   triage: { tier: 'standard', effort: 'low' },
   learn: { tier: 'light', effort: 'low' },
   jev_fallback: { tier: 'standard', effort: 'low' },

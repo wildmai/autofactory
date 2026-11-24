@@ -716,7 +716,16 @@ export function outsidePlan(
 
 export async function actJob(ctx: AppContext, data: { taskId: string; cycle: number }): Promise<void> {
   const { task, item } = await loadTask(ctx.db, data.taskId);
-  if (task.state !== 'deciding' || task.cycle !== data.cycle) return;
+  if (item.state !== 'in_progress' || task.state !== 'deciding' || task.cycle !== data.cycle) return;
+  const stillDeciding = async () => {
+    const latest = await loadTask(ctx.db, task.id);
+    return (
+      latest.item.state === 'in_progress' &&
+      latest.task.state === 'deciding' &&
+      latest.task.cycle === data.cycle
+    );
+  };
+  const answerOnly = item.kind === 'question';
   const { project, config } = await loadProject(ctx.db, item.projectId);
   const run = await latestRun(ctx, task.id);
   const cycleChecks = await ctx.db
@@ -837,13 +846,13 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       `Task ${task.key}: ${task.title} (cycle ${task.cycle})`,
       `Spent so far: $${spent.toFixed(2)} of the work item's $${budget.toFixed(2)} budget${task.lastFailureClass && task.sameFailureStreak > 1 ? `; the last ${task.sameFailureStreak} failures were all ${task.lastFailureClass}` : ''}`,
       // Docs/decisions/0066: each criterion with Jev's answer and the agent's evidence, so the supervisor judges.
-      `Criteria (Jev's probability that each is met, and the agent's evidence):\n${criteriaFacts(task, acceptance, output)}`,
+      `Criteria (Jev's probability that each is met, and the agent's evidence):\n${criteriaFacts(task, acceptance, output, answerOnly)}`,
       `Run: ${input.run.status}${input.run.error ? ` (${input.run.error})` : ''}`,
       `Refused tool calls: ${denied.length ? denied.join('; ') : 'none'}`,
       `Checks: ${current.map((c) => `${c.name}=${c.ok ? 'ok' : isSkippedCheck(c) ? 'not run' : 'FAILED'} (${c.summary})`).join('; ')}`,
       `Acceptance answers: ${acceptance.map((a) => `${a.id}=${a.p.toFixed(2)}`).join(', ')}`,
       `Failure class probabilities: ${input.failureClass ? JSON.stringify(input.failureClass) : 'not asked (nothing failed; only acceptance answers are below the auto threshold)'}`,
-      `Report: ${reportFacts(output)}`,
+      `Report: ${reportFacts(output, answerOnly)}`,
       ...(patch ? [`The change (patch, untrusted agent output):\n\`\`\`diff\n${patch}\n\`\`\``] : []),
       ...(input.noProgress
         ? [
@@ -853,6 +862,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     ].join('\n');
   if (outcome.kind === 'need' && outcome.need === 'supervisor') {
     const d = await ctx.supervisor.decide(project, item, task, briefing());
+    if (!(await stillDeciding())) return;
     decisionRunId = d.runId ?? decisionRunId;
     input.supervisorDecision = d.decision;
     input.freeRound = await freeRound();
@@ -871,6 +881,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       `Escalation: ${outcome.reason}${outcome.questions?.length ? ` Questions: ${outcome.questions.join(' ')}` : ''}\n${briefing()}`,
       'recover',
     );
+    if (!(await stillDeciding())) return;
     decisionRunId = d.runId ?? decisionRunId;
     recoveredFromStandstill = outcome.ruleId === 'NP';
     outcome = applyRecovery(d.decision, input, outcome);
@@ -1106,6 +1117,7 @@ export function criteriaFacts(
   task: Pick<TaskRow, 'acceptance'>,
   acceptance: Array<{ id: string; p: number }>,
   output: unknown,
+  answerOnly = false,
 ): string {
   const report = output as Partial<WorkReport> | null;
   const claims = new Map((report?.acceptance ?? []).map((a) => [a.id, a]));
@@ -1117,13 +1129,15 @@ export function criteriaFacts(
       const said = claim
         ? `agent: ${claim.met ? 'met' : 'not met'} — ${String(claim.evidence ?? '')
             .replace(/\s+/g, ' ')
-            .slice(0, 400)}`
+            .slice(0, answerOnly ? 1600 : 400)}`
         : 'agent: no claim';
       return `- ${c.id}: ${c.text} | Jev ${p === undefined ? 'not asked' : p.toFixed(2)} | ${said}`;
     });
   const consistent = acceptance.find((a) => a.id === 'report_consistent');
   if (consistent)
-    lines.push(`- report_consistent (the report matches the change) | Jev ${consistent.p.toFixed(2)}`);
+    lines.push(
+      `- report_consistent (the report matches ${answerOnly ? 'the evidence and checks' : 'the change'}) | Jev ${consistent.p.toFixed(2)}`,
+    );
   return lines.join('\n') || '(none)';
 }
 
@@ -1185,7 +1199,7 @@ export async function briefingOf(
  * Docs/decisions/0073: the report as the supervisor needs it, without the evidence per criterion (criteriaFacts has
  * it) and without JSON: status, summary, files, questions, risks, findings and follow-ups.
  */
-export function reportFacts(output: unknown): string {
+export function reportFacts(output: unknown, answerOnly = false): string {
   const o = output as (Partial<WorkReport> & Partial<Review>) | null;
   if (!o) return 'none';
   const one = (x: unknown, n: number) =>
@@ -1194,7 +1208,7 @@ export function reportFacts(output: unknown): string {
       .trim()
       .slice(0, n);
   const parts = [
-    `${o.status ?? o.verdict ?? '?'}: ${one(o.summary, 1500)}`,
+    `${o.status ?? o.verdict ?? '?'}: ${one(o.summary, answerOnly ? 3600 : 1500)}`,
     o.files_changed?.length ? `files: ${o.files_changed.slice(0, 30).join(', ')}` : '',
     o.commands_run?.length
       ? `commands: ${o.commands_run

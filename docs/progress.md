@@ -1065,3 +1065,8 @@ Supervisors use the same evidence standard when reviewing a question.
 Question decisions use the ledger briefing without tools and have a three-minute limit.
 Pause prevents a cancelled decision from starting another paid recovery.
 The fake issue-to-comment case verified that both acceptance and consistency requests carry the answer-only flag.
+
+In the live GH #29 run on November 24, 2026, the final supervisor decision used the three-minute limit and completed in about 15 seconds.
+The work item reached done and the tracker delivered the GitHub answer on its first attempt.
+The ledger recorded $8.0693 across all attempts and $0.4736 after resuming on 0.11.5.
+The answer verified that the remote and local default branch matched at commit 67a802a001ad9a004df1c214b0d3202b1228eab2 and that the commit had no tracked files.

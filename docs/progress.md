@@ -1084,3 +1084,13 @@ See [decision 0089](decisions/0089-contract-alignment-and-evidence.md).
 
 On November 24, 2026, the local 0.11.6 package was installed globally and verified against the packaged CLI and the running health endpoint.
 GH #35 resumed its existing plan after the restart, and the scheduler launched a new backend run for its paused content-engine task.
+
+## First output checkpoint
+
+GH #35's resumed backend attempt ended without a content engine change or a usage receipt after prolonged investigation.
+Factory came back on the same workspace after the host reboot and escalated the interrupted task.
+Writing tasks now get a Git-backed first output checkpoint and a bounded report turn, even when the project has no execution checks configured.
+Claude Code writing tasks are told to use `Read` before writing an existing file.
+The recovery decision distinguishes interrupted attempts with unrecorded usage from confirmed zero-spend failures.
+The 84 targeted unit tests and three fake end-to-end cases passed.
+See [decision 0090](decisions/0090-first-output-checkpoint.md).

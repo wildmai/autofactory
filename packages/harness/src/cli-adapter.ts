@@ -87,6 +87,7 @@ export type CliAdapterOptions = {
 export const REPAIR_PROMPT_HEADER =
   'Your last answer did not match the required JSON schema. Fix these errors and answer again with only the corrected object:';
 const REPORT_REPAIR_MS = 120_000;
+const FIRST_OUTPUT_REPORT_MS = 180_000;
 
 /** Shared run loop for CLI harnesses: materialize, spawn, stream, validate, one repair turn, clean up. */
 export abstract class CliAdapter implements HarnessAdapter {
@@ -158,13 +159,14 @@ export abstract class CliAdapter implements HarnessAdapter {
     const argvLog: string[] = [];
     const denials: ToolRefusal[] = [];
     const usage = emptyUsage(this.costSource);
-    const deadline = Date.now() + req.timeoutMs;
+    let deadline = Date.now() + req.timeoutMs;
     // Docs/decisions/0066: the work turn ends before the deadline, or when the work is done but the agent keeps
     // going, and a wrap-up turn in the same session asks for the report. A timeout no longer throws the work away.
     const policy = req.wrapUp ?? defaultWrapUp(req.timeoutMs);
     const workDeadline = deadline - policy.reserveMs;
     const monitor = new ProgressMonitor(req.checkCommands ?? [], policy.quietCallsAfterGreen);
     let wrappedUp: string | null = null;
+    let firstOutputMissing = false;
     let sessionId: string | null = req.resumeSessionId ?? null;
     let exitCode: number | null = null;
     const reportRequest = () => {
@@ -189,6 +191,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       permissionDenials: denials.map(refusalText),
       toolRefusals: denials,
       wrapUp: wrappedUp,
+      firstOutputMissing,
     });
     // Docs/decisions/0080: a call waits for a person. Not a failure, and no repair or wrap-up turn follows.
     const deferred = (call: DeferredCall): RunResult => ({ ...fail('deferred', null), deferred: call });
@@ -244,6 +247,11 @@ export abstract class CliAdapter implements HarnessAdapter {
               ? `its time for work is up (${Math.round((req.timeoutMs - policy.reserveMs) / 60_000)} of ${Math.round(req.timeoutMs / 60_000)} minutes; the rest is for this report)`
               : null))
           : null;
+      if (turn.firstOutputMissing) {
+        firstOutputMissing = true;
+        wrappedUp = turn.stalled;
+        deadline = Math.min(deadline, Date.now() + FIRST_OUTPUT_REPORT_MS);
+      }
       if (cut && sessionId) {
         wrappedUp = cut;
         const report = reportRequest();
@@ -367,6 +375,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         permissionDenials: denials.map(refusalText),
         toolRefusals: denials,
         wrapUp: wrappedUp,
+        firstOutputMissing,
       };
     } catch (err) {
       if (req.container && (err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -432,6 +441,30 @@ export abstract class CliAdapter implements HarnessAdapter {
     if (signal.aborted) local.abort();
     else signal.addEventListener('abort', forward, { once: true });
     let stalled: string | null = null;
+    let firstOutputMissing = false;
+    const firstOutput = monitor && !reportOnly ? req.firstOutput : undefined;
+    const active = () => !local.signal.aborted && !state.final && !state.deferred && !state.usageLimit;
+    let ended = false;
+    const firstOutputTimer =
+      firstOutput && firstOutput.afterMs < deadline - Date.now()
+        ? setTimeout(async () => {
+            if (!active() || ended) return;
+            const hasChanged = await firstOutput.hasChanged().catch(() => {
+              try {
+                onEvent({
+                  ts: new Date().toISOString(),
+                  kind: 'error',
+                  text: 'Could not verify the first output in the worktree.',
+                });
+              } catch {}
+              return true;
+            });
+            if (hasChanged || !active() || ended) return;
+            firstOutputMissing = true;
+            stalled = 'the first output checkpoint expired without a new change in the task paths';
+            local.abort();
+          }, firstOutput.afterMs)
+        : undefined;
     const res = await spawnStreaming(bin, argv, {
       cwd: req.cwd,
       env,
@@ -472,8 +505,11 @@ export abstract class CliAdapter implements HarnessAdapter {
           if (stalled) local.abort();
         }
       },
+    }).finally(() => {
+      ended = true;
+      clearTimeout(firstOutputTimer);
+      signal.removeEventListener('abort', forward);
     });
-    signal.removeEventListener('abort', forward);
     // Docs/decisions/0030: a resumed session that could not split its cost reported the whole session's.
     const before = resumeSessionId ? sessionBefore : 0;
     if (state.sessionCost && !state.sessionCost.known && before !== undefined)
@@ -483,6 +519,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       ...res,
       aborted: res.aborted && signal.aborted,
       stalled: stalled && !signal.aborted ? stalled : null,
+      firstOutputMissing: firstOutputMissing && !signal.aborted,
       state,
     };
   }

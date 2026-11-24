@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { events, checks, decisions, eq, workItems } from '@factory/db';
 import { choice } from '@factory/fake-jev';
 import { releaseRetiredEscalations, waitFor } from '@factory/orchestrator/testing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadProject } from '../../apps/orchestrator/src/context';
 import { investigate } from '../../apps/orchestrator/src/investigate';
 import { greetFiles, report } from './helpers';
@@ -39,6 +39,83 @@ type Timing = {
 };
 
 describe('a team toward one objective (0066)', () => {
+  it('asks for evidence and changes approach when a worker spends its first-output window reading', async () => {
+    stack = await startStack(
+      scratch,
+      [],
+      {
+        turns: [
+          turns.plan(featurePlan()),
+          turns.task(
+            'be',
+            {},
+            {},
+            {
+              events: [{ type: 'tool', name: 'Bash', input: { command: 'git status --short' } }],
+              sleep_ms: 8000,
+            },
+          ),
+          {
+            when: { resume: true, prompt_includes: 'Stop working now' },
+            report: report({
+              status: 'partial',
+              summary: 'No implementation exists. The first change is the greet function and its test.',
+              files_changed: [],
+              acceptance: [{ id: 'AC1', met: false, evidence: 'No changed files.' }],
+            }),
+          },
+          {
+            when: { prompt_includes: 'Mode: recover' },
+            report: {
+              action: 'rework',
+              reason: 'Establish the smallest feature first.',
+              rework_instructions: 'Write greet() and its test before investigating anything else.',
+              question_for_human: null,
+              investigate: null,
+            },
+          },
+          turns.task('be', greetFiles, {}, { sleep_ms: 2700 }),
+          turns.task('qa', edgeTest),
+          turns.review('rv'),
+        ],
+      },
+      { checks: {} },
+    );
+    const s = stack;
+    const adapter = s.app.ctx.harnesses.claude_code;
+    const run = adapter.run.bind(adapter);
+    vi.spyOn(adapter, 'run').mockImplementation((req, onEvent, signal) => {
+      const proof = req.firstOutput;
+      return run(proof ? { ...req, firstOutput: { ...proof, afterMs: 1800 } } : req, onEvent, signal);
+    });
+    const issue = await s.openIssue();
+    await s.reach(issue.externalKey, 'awaiting_approval');
+    const d = await s.detail(issue.externalKey);
+    const backend = d.tasks.find((task) => task.key === 'be')!;
+    expect(backend).toMatchObject({ state: 'accepted', cycle: 2 });
+    const observed = await s.app.ctx.db.select().from(events).where(eq(events.workItemId, d.item.id));
+    expect(
+      observed
+        .filter((event) => event.taskId === backend.id && event.type === 'run.finished')
+        .map((event) => event.data),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          error: 'first_output_missing',
+          wrap_up: expect.stringContaining('first output'),
+        }),
+      ]),
+    );
+    expect(
+      d.decisions
+        .filter((decision) => decision.taskId === backend.id)
+        .map((decision) => [decision.ruleId, decision.action]),
+    ).toEqual([
+      ['R14', 'rework'],
+      ['R5', 'accept'],
+    ]);
+  });
+
   it('plans a small issue as one task, and the checker builds on the checks that already passed', async () => {
     const one = plan([
       {

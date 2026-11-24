@@ -58,6 +58,8 @@ export type RunRequest = {
   container?: ContainerOptions;
   /** When the work turn ends and a wrap-up turn asks for the report; absent: defaultWrapUp (docs/decisions/0066). */
   wrapUp?: WrapUpPolicy;
+  /** Writing tasks supply a worktree check for the first observable output of this attempt. */
+  firstOutput?: { afterMs: number; hasChanged: () => Promise<boolean> };
   /**
    * Docs/decisions/0080: people's decisions on calls this session deferred. With them the run resumes the session
    * with no prompt, and the approval hook answers the pending call from them.
@@ -99,6 +101,7 @@ export type RunResult = {
   toolRefusals?: ToolRefusal[];
   /** Docs/decisions/0066: why the work turn was ended and a wrap-up turn asked for the report; null when it was not. */
   wrapUp?: string | null;
+  firstOutputMissing?: boolean;
   /** Docs/decisions/0080: the call that waits for a person, when the status is `deferred`. */
   deferred?: DeferredCall;
 };

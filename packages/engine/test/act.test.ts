@@ -59,6 +59,29 @@ describe('Act rules (section 6.3)', () => {
     ],
     ['R2 timeout', base({ run: { status: 'timeout', error: null } }), 'R2:retry'],
     [
+      'R2 still recovers a first process restart',
+      base({ run: { status: 'failed', error: 'orchestrator_restart' } }),
+      'R2:retry',
+    ],
+    [
+      'R2I distinguishes an interrupted attempt from confirmed zero spend',
+      base({ run: { status: 'failed', error: 'orchestrator_restart' }, freeRound: true }),
+      'R2I:escalate',
+    ],
+    [
+      'NP0 asks a supervisor for a new approach after missing first output',
+      base({ run: { status: 'failed', error: 'first_output_missing' } }),
+      'NP:escalate',
+    ],
+    [
+      'NP2 holds after the new approach also produced no output',
+      base({
+        run: { status: 'failed', error: 'first_output_missing' },
+        noProgress: { repeated: true, what: 'no change' },
+      }),
+      'NP2:escalate',
+    ],
+    [
       'R2L usage limit, after an R2 retry',
       base({
         run: {
@@ -325,6 +348,7 @@ describe('recovering from an escalation (docs/decisions/0022)', () => {
   it('only the budget, a free round and a supervisor question for the author wait for a person', () => {
     expect(waitsForPerson(escalation('R1'))).toBe(true);
     expect(waitsForPerson(escalation('R15'))).toBe(true);
+    expect(waitsForPerson(escalation('R2I'))).toBe(true);
     expect(waitsForPerson(escalation('R8', ['Which locale?']))).toBe(true);
     expect(waitsForPerson(escalation('R8'))).toBe(false);
     expect(waitsForPerson(escalation('R4', ['q']))).toBe(false);

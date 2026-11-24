@@ -162,6 +162,8 @@ export function decideAct(i: ActInput): ActOutcome {
 export const runBudgetExhausted = (error: string | null): boolean =>
   error === 'run_budget_exceeded' || !!error?.endsWith(': error_max_budget_usd');
 
+export const FIRST_OUTPUT_MISSING = 'first_output_missing';
+
 function decideRules(i: ActInput): ActOutcome {
   const { auto, supervisor } = i.thresholds;
 
@@ -195,6 +197,20 @@ function decideRules(i: ActInput): ActOutcome {
       'escalate',
       'R2B',
       'The CLI stopped at its run budget. Review the saved work and available budget before retrying.',
+    );
+  }
+
+  if (i.run.error === FIRST_OUTPUT_MISSING) {
+    const reason =
+      'The first-output checkpoint expired without a new change within the task paths. Choose the smallest verifiable change for this task before further investigation.';
+    return stopStandstill(decide('rework', 'NP0', reason), i.noProgress ?? { repeated: false, what: reason });
+  }
+
+  if (i.freeRound && ['orchestrator_restart', 'run_lost', 'cancelled'].includes(i.run.error ?? '')) {
+    return decide(
+      'escalate',
+      'R2I',
+      'The last attempt was interrupted and its usage was not recorded. Review the saved work and usage before retrying.',
     );
   }
 
@@ -414,6 +430,7 @@ export function waitsForPerson(o: ActDecision): boolean {
   return (
     o.ruleId === 'R1' ||
     o.ruleId === 'R2B' ||
+    o.ruleId === 'R2I' ||
     o.ruleId === 'R3' ||
     o.ruleId === 'R15' ||
     // Docs/decisions/0066: the host or settings (ENV), and a standstill the supervisor could not end (NP2).

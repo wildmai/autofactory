@@ -32,6 +32,7 @@ import {
 } from '@factory/db';
 import {
   type ActInput,
+  FIRST_OUTPUT_MISSING,
   type Handoff,
   ROUND_ACTIONS,
   type SectionHashes,
@@ -44,6 +45,7 @@ import {
   isRetiredCriterion,
   reproduceTaskKeys,
   resumeBriefing,
+  runBudgetExhausted,
   sectionHashes,
   specDocumentPath,
   waitsForPerson,
@@ -102,6 +104,7 @@ import { markResumed, waitOf, waitOnTimer, wakeNote } from '../timers';
 import { checkerOn } from './checker';
 import { CONTRACT_ALIGNMENT, checkContractAlignment, contractGate } from './contract-alignment';
 import { findingsFor, markFixed, needsBranchSync, recheckFor, recordFindings, unrouteRun } from './findings';
+import { FIRST_OUTPUT_MS, firstOutputCheck } from './first-output';
 
 async function loadTask(db: Db, taskId: string): Promise<{ task: TaskRow; item: WorkItemRow }> {
   const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
@@ -417,6 +420,27 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   // Docs/decisions/0083: after a wait, the run is told it is over, what it was for, and how many waits are left.
   const woke = approvals ? null : await wakeNote(ctx.db, task);
   const prompt = approvals ? '' : woke ? `${woke}\n\n${resumed.text}` : resumed.text;
+  const timeoutMs = Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000;
+  const expectsFiles =
+    item.kind !== 'question' && role.outputSchema === 'work_report' && task.allowedPaths.length > 0;
+  const firstOutput =
+    expectsFiles && timeoutMs > FIRST_OUTPUT_MS
+      ? await firstOutputCheck(path, task.allowedPaths, config.policies.forbidden_paths).catch((err) => {
+          log.warn({ err }, 'could not snapshot the worktree for the first output checkpoint');
+          return undefined;
+        })
+      : undefined;
+  const guidance: string[] = [];
+  if (firstOutput) {
+    guidance.push(
+      `Start with the smallest change within your task paths that advances an acceptance criterion. The first output checkpoint is at ${FIRST_OUTPUT_MS / 60_000} minutes. Record a blocker in the structured report if you cannot make a change. Preserve the existing work and verify each required behavior.`,
+    );
+  }
+  if (expectsFiles && task.harness === 'claude_code') {
+    guidance.push(
+      'Use the Read tool on an existing file before you use Write or Edit on it. Keep temporary probes in $TMPDIR.',
+    );
+  }
 
   const adapter = ctx.harnesses[task.harness];
   const runId = newId();
@@ -500,11 +524,12 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
               tools: { ...role.tools, ask: [...new Set([...(role.tools.ask ?? []), ...approvals.rules])] },
             }
           : role,
-        prompt,
+        prompt: prompt && guidance.length ? `${prompt}\n\n${guidance.join('\n')}` : prompt,
         outputSchema: getSchema(role.outputSchema),
         resumeSessionId: task.sessionId ?? undefined,
         resumeSessionCostUsd: await sessionCostBefore(ctx.db, task.sessionId),
-        timeoutMs: Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000,
+        timeoutMs,
+        firstOutput,
         env: agentEnv(ctx, config),
         checkCommands: projectChecks.map((c) => c.command),
         container: sandboxFor(ctx.env, config, role),
@@ -523,6 +548,10 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   noteUsageLimit(ctx, task.harness as HarnessKind, result);
 
   const cancelled = result.error === 'cancelled';
+  const outputValid = result.status === 'succeeded';
+  if (result.firstOutputMissing && !cancelled && !result.usageLimit && !runBudgetExhausted(result.error)) {
+    result = { ...result, status: 'failed', error: FIRST_OUTPUT_MISSING };
+  }
   await ctx.db
     .update(runs)
     .set({
@@ -542,7 +571,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       transcriptPath: result.transcriptPath,
       argv: result.argv,
       output: result.output as object | null,
-      outputValid: result.status === 'succeeded',
+      outputValid,
       error: result.error ?? (result.validationErrors.length ? result.validationErrors.join('; ') : null),
     })
     .where(eq(runs.id, runId));
@@ -853,7 +882,14 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     checkerVerifies: checkerOn(item, project),
   };
   // NP (docs/decisions/0066): where this round ended, against where the round before it ended.
-  const progress = runSucceeded ? await progressMark(task, current, acceptance, thresholds.auto) : null;
+  const progress = runSucceeded
+    ? await progressMark(task, current, acceptance, thresholds.auto)
+    : run?.error === FIRST_OUTPUT_MISSING
+      ? {
+          tree: null,
+          signature: JSON.stringify({ failed: ['first output checkpoint'], unmet: [], proved: [] }),
+        }
+      : null;
   input.noProgress = progress ? await standstill(ctx.db, task.id, progress) : null;
 
   const approvedBy = await humanApproval(ctx.db, task, item);

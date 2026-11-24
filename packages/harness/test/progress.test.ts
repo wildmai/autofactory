@@ -115,7 +115,7 @@ describe('wrap-up turn', () => {
       (e) => events.push(e),
       new AbortController().signal,
     );
-    expect(r.status).toBe('succeeded');
+    expect(r.status, r.error ?? undefined).toBe('succeeded');
     expect(r.output).toEqual(validReport);
     expect(r.wrapUp).toMatch(/checks passed on your latest change/);
     expect(Date.now() - started).toBeLessThan(15_000);
@@ -140,7 +140,7 @@ describe('wrap-up turn', () => {
       () => {},
       new AbortController().signal,
     );
-    expect(r.status).toBe('succeeded');
+    expect(r.status, r.error ?? undefined).toBe('succeeded');
     expect(r.wrapUp).toMatch(/time for work is up/);
   });
 
@@ -156,7 +156,7 @@ describe('wrap-up turn', () => {
       () => {},
       new AbortController().signal,
     );
-    expect(r.status).toBe('timeout');
+    expect(r.status, r.error ?? undefined).toBe('timeout');
     expect(r.wrapUp).toMatch(/time for work is up/);
     expect(Date.now() - started).toBeLessThan(8_000);
   });
@@ -190,7 +190,7 @@ describe('wrap-up turn', () => {
       () => {},
       new AbortController().signal,
     );
-    expect(r.status).toBe('succeeded');
+    expect(r.status, r.error ?? undefined).toBe('succeeded');
     expect(r.wrapUp).toMatch(/time for work is up/);
     expect(readFileSync(r.transcriptPath, 'utf8')).toContain('thread.started');
   });

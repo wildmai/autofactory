@@ -45,6 +45,9 @@ it('does not count one piece of evidence three times for a step refining the sam
   expect(stepReportErrors(report, criteria)).toHaveLength(1);
   report.acceptance.push(claim('both dependencies resolved'), claim('contract clauses recorded'));
   expect(stepReportErrors(report, criteria)).toEqual([]);
+  report.acceptance = [{ id: 'AC1-1', met: true, evidence: 'signatures match' }];
+  expect(stepReportErrors(report, criteria)[0]).toContain('Allowed IDs: ["AC1"]');
+  expect(stepReportErrors(report, criteria)[0]).toContain('Unknown IDs: ["AC1-1"]');
 });
 
 it('requires actionable review feedback before passing it to another agent', () => {

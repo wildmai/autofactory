@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { validateAgainst } from '@factory/contracts';
 import { afterEach, expect, it } from 'vitest';
 import { greetFiles, report } from './helpers';
 import { type Stack, edgeTest, featurePlan, startStack, turns } from './pdca';
@@ -84,6 +85,12 @@ it('recovers a malformed completed probe from its own observed command and still
     if (req.prompt.includes('Mode: recover current TODO report')) {
       recoveries++;
       expect(req.briefingOnly).toBe(true);
+      expect(
+        validateAgainst(req.outputSchema, {
+          ...probeReport,
+          acceptance: [{ id: 'AC1-1', met: true, evidence: 'Renamed original criterion' }],
+        }).ok,
+      ).toBe(false);
       expect(req.prompt).toContain('"output":"ok"');
     }
     if (

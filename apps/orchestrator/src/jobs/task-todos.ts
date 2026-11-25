@@ -62,19 +62,27 @@ function scopedTodoPath(path: string, parent: string[]): boolean {
 export function stepReportErrors(report: WorkReport, criteria: Array<{ id: string }>): string[] {
   // A step may refine one parent ID into several distinct criteria. Each one needs a claim.
   const evidenced = report.acceptance.filter((claim) => claim.met && claim.evidence.trim());
-  const complete = criteria.every(({ id }) => {
+  const missing = criteria.filter(({ id }) => {
     const index = evidenced.findIndex((claim) => claim.id === id);
-    if (index < 0) return false;
+    if (index < 0) return true;
     evidenced.splice(index, 1);
-    return true;
+    return false;
   });
+  const complete = !missing.length;
+  const unknown = report.acceptance.filter(
+    (claim) => !criteria.some((criterion) => criterion.id === claim.id),
+  );
+  if (unknown.length)
+    return [
+      `Keep the original criterion IDs exactly. Allowed IDs: ${JSON.stringify([...new Set(criteria.map((c) => c.id))])}. Unknown IDs: ${JSON.stringify(unknown.map((c) => c.id))}. When criteria share an ID, repeat that original ID in separate claims, one per criterion.`,
+    ];
   if (complete && (report.status !== 'done' || report.wait !== null))
     return [
       'All current-step criteria have evidence. Report this step as done with wait null; later TODOs are not an external wait.',
     ];
   if (report.status === 'done' && !complete)
     return [
-      'A done report needs evidence for every current-step criterion. Report the actual missing evidence without inventing results.',
+      `A done report needs evidence for every current-step criterion. Missing evidenced claims in criterion order: ${JSON.stringify(missing.map((c) => c.id))}. Repeat shared IDs in separate claims. Report the actual missing evidence without inventing results.`,
     ];
   return [];
 }
@@ -271,12 +279,24 @@ export async function runTaskTodos(
             evidenceCommands,
           }
         : undefined;
+    const outputSchema = structuredClone(schema) as Record<string, unknown>;
+    if (step && outputSchema.title === 'WorkReport') {
+      const properties = outputSchema.properties as Record<string, unknown>;
+      const acceptance = properties.acceptance as Record<string, unknown>;
+      const entries = acceptance.items as Record<string, unknown>;
+      entries.properties = {
+        ...(entries.properties as Record<string, unknown>),
+        id: { type: 'string', enum: [...new Set(step.acceptance.map((c) => c.id))] },
+      };
+      acceptance.description =
+        'Use the original criterion IDs exactly. For repeated IDs, provide one separate claim for each criterion, in criterion order. For an unmet criterion use met false with the missing evidence.';
+    }
     const result = await adapter.run(
       {
         ...req,
         runId: newId(),
         prompt,
-        outputSchema: schema,
+        outputSchema,
         validateOutput,
         reportScope: step
           ? [

@@ -1191,3 +1191,13 @@ See [decision 0098](decisions/0098-observed-step-commands.md).
 At the exact issue budget, a stopped child plan previously reached Act as a reviewer report and exhausted the Act job's retries.
 The failure path now passes only an explicit report, and Act validates stored output from interrupted older runs.
 The budget regression reached R1 after four finding reopens and left no failed Act jobs.
+
+## autofactory 0.11.14
+
+A live recovery report renamed the original AC1 criterion to AC1-1, AC1-2 and AC1-3 and exceeded its deadline during repair.
+The step's WorkReport schema now enumerates the original criterion IDs before generation.
+Semantic repair feedback names missing claims and unknown IDs, including repeated parent IDs.
+Windows scratch guidance supplies a native path that file tools can use directly and explains shell conversion and project dependency resolution.
+The five TODO unit tests, 41 harness tests and the report recovery end-to-end regression passed.
+Type checking, lint and npm packaging passed.
+See [decision 0099](decisions/0099-current-step-report-ids.md).

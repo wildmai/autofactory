@@ -108,7 +108,14 @@ export type ClaudeFeatures = { agents: boolean; effort?: boolean };
 /** The note a writing run gets about its scratch folder. */
 export const scratchNote = (req: RunRequest, paths: RunPaths): string =>
   writes(req)
-    ? `\n\nFor scratch files outside the repository use ${paths.scratchDir} (also $TMPDIR), not /tmp.`
+    ? [
+        `\n\nFor scratch files outside the repository use ${paths.scratchDir} (also $TMPDIR), not /tmp.`,
+        ...(process.platform === 'win32'
+          ? [
+              `On Windows, use this exact native path for Write/Edit and Node: ${paths.scratchDir.replaceAll('\\', '/')}. In Bash, use "$TMPDIR" or convert it with cygpath -m for a native runtime. Native file tools do not interpret /c/ or /e/ as drive letters. Use the supplied directory literally. A script in scratch resolves dependencies from its own location; resolve project dependencies from the candidate working directory.`,
+            ]
+          : []),
+      ].join('\n')
     : '';
 
 export function buildClaudeArgv(

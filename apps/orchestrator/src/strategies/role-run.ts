@@ -138,9 +138,27 @@ export async function runRole(
         projectSlug: a.project.slug,
         cwd: a.cwd ?? ws.repoDir,
         role: readOnly,
-        prompt: memory
-          ? `${a.prompt}\n\n${fenceUntrusted({ key: a.item!.externalKey, title: 'Shared plan and execution memory', body: memory.briefing, comments: [] }, newNonce())}`
-          : a.prompt,
+        prompt: [
+          `Candidate working directory ${a.cwd ?? ws.repoDir}. Resolve repository-relative paths from this directory.`,
+          `Invocation time limit ${readOnly.budget.max_minutes * 60} seconds, including the final report.`,
+          a.prompt,
+          ...(memory
+            ? [
+                fenceUntrusted(
+                  {
+                    key: a.item!.externalKey,
+                    title: 'Shared plan and execution memory',
+                    body: [
+                      memory.briefing,
+                      ...(a.ownerTaskId && memory.checkpoint ? [memory.checkpoint] : []),
+                    ].join('\n\n'),
+                    comments: [],
+                  },
+                  newNonce(),
+                ),
+              ]
+            : []),
+        ].join('\n\n'),
         memoryDir: memory?.directory,
         outputSchema: a.schema,
         timeoutMs: readOnly.budget.max_minutes * 60_000,

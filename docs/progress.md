@@ -1222,3 +1222,14 @@ The 34 focused unit tests passed.
 See [decision 0101](decisions/0101-shared-plan-and-agent-memory.md).
 The 28 related end-to-end scenarios passed across the isolated runs, including authorization resume and cancellation.
 Three fixture-specific approval waits now use the suite's standard state wait after observed 33-second runs exceeded their old 30-second cap.
+
+## autofactory 0.11.16
+
+Invocation entry now names the candidate working directory, time allowance and first-output checkpoint.
+The entry briefing directs implementation steps with test criteria to start from the smallest relevant behavior test.
+A retry receives the current TODO's previous observations, missing evidence and questions without requiring another file search.
+The full shared plan and per-agent JSON remain available for detailed reads.
+The missing entry-context regression was reproduced before the fix, and the three execution-context scenarios passed.
+The five TODO unit tests, type checking, lint and npm packaging passed.
+The deferred authorization resume regression also passed.
+See [decision 0102](decisions/0102-invocation-entry-context.md).

@@ -29,7 +29,13 @@ type MemoryRow = {
   allowed_paths: string[];
   todo: Plan | null;
   verified: Array<{ eventId: string; key: string; commit: string; report: WorkReport | Review }>;
-  blocked: { key?: string; error?: string; report?: { summary?: string } } | null;
+  blocked: {
+    key?: string;
+    error?: string;
+    sourceEvent?: string;
+    recordedAt?: string;
+    report?: { summary?: string; acceptance?: WorkReport['acceptance']; open_questions?: string[] };
+  } | null;
 };
 
 function writeJson(file: string, value: unknown) {
@@ -161,6 +167,25 @@ export async function taskMemory(
       tasks,
     });
     const own = tasks.find((task) => task.id === scope.taskId);
+    const previous = own?.blocked ? rows.find((row) => row.task_id === scope.taskId)?.blocked : null;
+    const checkpoint = previous
+      ? [
+          'Last attempt for your current TODO',
+          JSON.stringify({
+            task: own!.key,
+            step: own!.progress?.current,
+            sourceEvent: previous.sourceEvent,
+            recordedAt: previous.recordedAt,
+            error: previous.error,
+            summary: previous.report?.summary?.slice(0, 1600),
+            missing: previous.report?.acceptance
+              ?.filter((claim) => !claim.met)
+              .map((claim) => ({ id: claim.id, evidence: claim.evidence.slice(0, 400) })),
+            questions: previous.report?.open_questions?.slice(0, 4).map((question) => question.slice(0, 400)),
+          }),
+          'These are historical observations and unverified claims. Collect current evidence for every remaining criterion.',
+        ].join('\n')
+      : null;
     const team: TeamView = {
       summary: first.summary,
       assumptions: first.assumptions ?? [],
@@ -170,6 +195,7 @@ export async function taskMemory(
       directory,
       shared,
       own: own?.memory ?? null,
+      checkpoint,
       briefing: [
         teamSection(team),
         `Shared task JSON memory: ${shared}`,

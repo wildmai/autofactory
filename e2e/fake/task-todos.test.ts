@@ -199,8 +199,10 @@ it('plans before work and resumes the first unverified TODO without repeating it
   const run = adapter.run.bind(adapter);
   let edgeSnapshots = 0;
   let sharedFile = '';
+  const contexts: Array<{ prompt: string; cwd: string }> = [];
   adapter.run = async (req, publish, signal) => {
     if (req.prompt.includes('Execute only step edge.')) {
+      contexts.push({ prompt: req.prompt, cwd: req.cwd });
       sharedFile = join(req.memoryDir!, 'plan.json');
       const shared = JSON.parse(readFileSync(sharedFile, 'utf8'));
       const backend = shared.tasks.find((t: { key: string }) => t.key === 'be');
@@ -241,6 +243,9 @@ it('plans before work and resumes the first unverified TODO without repeating it
     'edge',
   ]);
   expect(edgeSnapshots).toBe(2);
+  expect(contexts[0]!.prompt).toContain(`Candidate working directory ${contexts[0]!.cwd}`);
+  expect(contexts[0]!.prompt).toContain('First output checkpoint');
+  expect(contexts[1]!.prompt).toContain('Last attempt for your current TODO');
   await expect
     .poll(() => JSON.parse(readFileSync(sharedFile, 'utf8')).workItem.state, { timeout: 10_000 })
     .toBe('awaiting_approval');

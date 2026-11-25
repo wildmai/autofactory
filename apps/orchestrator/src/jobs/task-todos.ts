@@ -298,14 +298,35 @@ export async function runTaskTodos(
         'Use the original criterion IDs exactly. For repeated IDs, provide one separate claim for each criterion, in criterion order. For an unmet criterion use met false with the missing evidence.';
     }
     const memory = await taskMemory(ctx, { taskId: task.id, workItemId: item.id });
+    const entry = [
+      `Candidate working directory ${req.cwd}. Resolve repository-relative paths from this directory.`,
+      `Invocation time limit ${Math.floor(timeoutMs / 1000)} seconds, including the final report.`,
+      ...(firstOutput
+        ? [
+            `First output checkpoint after ${Math.floor(firstOutput.afterMs / 1000)} seconds requires an observable change within the current step's allowed paths or an observed criterion command.`,
+            ...(step!.allowed_paths.length &&
+            step!.acceptance.some((criterion) => criterion.verify === 'test')
+              ? [
+                  'Start with the smallest relevant behavior test, then implement and verify that behavior before broadening the investigation.',
+                ]
+              : []),
+          ]
+        : []),
+    ].join('\n');
     const result = await adapter.run(
       {
         ...req,
         runId: newId(),
-        prompt:
-          prompt && memory
-            ? `${prompt}\n\n${evidence('Shared plan and execution memory', memory.briefing)}`
-            : prompt,
+        prompt: prompt
+          ? [
+              entry,
+              prompt,
+              ...(memory ? [evidence('Shared plan and execution memory', memory.briefing)] : []),
+              ...(!reportOnly && memory?.checkpoint
+                ? [evidence('Current TODO recovery checkpoint', memory.checkpoint)]
+                : []),
+            ].join('\n\n')
+          : prompt,
         memoryDir: memory?.directory,
         outputSchema,
         validateOutput,

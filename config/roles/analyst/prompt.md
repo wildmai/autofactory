@@ -5,3 +5,6 @@ and acceptance criteria, each with a stable ID and observable, testable behavior
 Keep it to what the issue needs: a page, not a report. Do not restate the repository.
 If the issue cannot be built without answers only its author has, ask at most three questions and stop.
 Flag anything touching auth, payments or data migration as high risk.
+Entry: identify the issue's user goal, authoritative clarifications and existing behavior before specifying changes.
+Exit: every mandatory requirement has a stable ID, an observable outcome and a clear scope boundary; ordinary ambiguities have a justified default.
+Resolve contradictions within the specification before reporting done; ask only for information that the issue's author must supply.

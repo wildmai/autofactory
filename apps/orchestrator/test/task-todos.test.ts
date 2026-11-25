@@ -1,4 +1,4 @@
-import type { Plan } from '@factory/contracts';
+import { type Plan, reviewOutputErrors } from '@factory/contracts';
 import { expect, it } from 'vitest';
 import { todoErrors } from '../src/jobs/task-todos';
 
@@ -36,6 +36,31 @@ it('requires complete coverage and an executable dependency order', () => {
   expect(todoErrors({ ...plan, tasks: [plan.tasks[1]!, plan.tasks[0]!] }, task).join(' ')).toContain(
     'not an earlier step',
   );
+});
+
+it('requires actionable review feedback before passing it to another agent', () => {
+  expect(reviewOutputErrors({ verdict: 'request_changes', summary: 'placeholder2', findings: [] })).toEqual([
+    expect.stringContaining('actionable findings'),
+  ]);
+  expect(
+    reviewOutputErrors({ verdict: 'approve', summary: 'All original behaviors are covered.', findings: [] }),
+  ).toEqual([]);
+  expect(
+    reviewOutputErrors({
+      verdict: 'approve',
+      summary: 'Approved.',
+      findings: [
+        {
+          severity: 'major',
+          file: 'src/lib/parse.ts',
+          line: null,
+          title: 'Missing AC1',
+          detail: 'Add its behavior test.',
+          criterion_id: 'AC1',
+        },
+      ],
+    }),
+  ).toContain('An approving verdict cannot contain an unresolved major or blocker finding.');
 });
 
 it('rejects role changes, path widening, duplicate keys and unknown criteria', () => {

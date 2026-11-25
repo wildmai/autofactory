@@ -9,6 +9,10 @@ import type { ResolvedRole } from './types';
 /** The agent name of a role, in --agents and in ~/.claude/agents. */
 export const agentName = (roleId: string): string => `factory-${roleId}`;
 
+/** Assigning an MCP server to a role grants that server's tools; explicit deny rules still take priority. */
+export const mcpToolRules = (role: Pick<ResolvedRole, 'mcpServers'>): string[] =>
+  role.mcpServers.map((server) => `mcp__${server.name}__*`);
+
 /**
  * How every factory agent works, whatever its role. Project conventions are not here: they live in the repository
  * (its CLAUDE.md, README and code) and in the project preferences of each briefing.
@@ -54,7 +58,9 @@ export function agentTools(role: ResolvedRole): { tools?: string[]; disallowedTo
   const deniedWhole = new Set(
     [...role.tools.deny, ...(control ? WRITE_TOOLS : [])].filter((r) => !r.includes('(')).map(ruleTool),
   );
-  const tools = [...new Set(role.tools.allow.map(ruleTool))].filter((t) => !deniedWhole.has(t));
+  const tools = [...new Set([...role.tools.allow.map(ruleTool), ...mcpToolRules(role)])].filter(
+    (t) => !deniedWhole.has(t),
+  );
   return { tools, ...(deniedWhole.size ? { disallowedTools: [...deniedWhole] } : {}) };
 }
 

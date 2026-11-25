@@ -15,7 +15,7 @@ permissions:
 tools:
   # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
   allow: ["Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
-  deny:  ["Edit(src/**)", "Bash(git push:*)"]
+  deny:  ["Bash(git push:*)"]
 skills: ["api-contracts", "adr-writing", "module-boundaries"]
 # Suggested in the console design: docs-search, postgres-readonly. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []

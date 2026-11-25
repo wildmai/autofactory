@@ -66,7 +66,7 @@ describe('agent definitions (docs/decisions/0072)', () => {
       permissionMode: 'acceptEdits',
       mcpServers: ['linear'],
       skills: ['factory-api-contracts'],
-      tools: ['Read', 'Edit', 'Bash'],
+      tools: ['Read', 'Edit', 'Bash', 'mcp__linear__*'],
     });
     expect(md).not.toContain('secret-value');
     expect(md).toContain('# Your role');

@@ -1,5 +1,12 @@
 import { harnessSchema } from '@factory/contracts';
-import { AGENTS_FILE_SINCE, agentName, agentPrompt, runAgentDefinition, versionAtLeast } from './agents';
+import {
+  AGENTS_FILE_SINCE,
+  agentName,
+  agentPrompt,
+  mcpToolRules,
+  runAgentDefinition,
+  versionAtLeast,
+} from './agents';
 import { CliAdapter, type LineInfo, jsonFromText } from './cli-adapter';
 import { type RunPaths, type SecretResolver, materializeClaude } from './materialize';
 import { WRITE_TOOLS, isUnrestricted, ruleTool, suggestRule } from './tool-rules';
@@ -121,10 +128,11 @@ export function buildClaudeArgv(
   const allow = open
     ? []
     : control
-      ? controlRules(req.role.tools).allow
+      ? controlRules({ ...req.role.tools, allow: [...req.role.tools.allow, ...mcpToolRules(req.role)] }).allow
       : [
           ...new Set([
             ...req.role.tools.allow,
+            ...mcpToolRules(req.role),
             ...checkCommandRules(checks),
             ...(writes(req) ? [...runtimeRules(checks), ...WORKER_UTILITIES] : []),
           ]),

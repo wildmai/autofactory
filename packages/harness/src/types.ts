@@ -45,6 +45,8 @@ export type RunRequest = {
   role: ResolvedRole;
   prompt: string;
   outputSchema: object;
+  /** Additional role-specific exit rules, evaluated after the structured output matches its schema. */
+  validateOutput?: (output: unknown) => string[];
   /** A control task whose briefing contains all the evidence it may use. */
   briefingOnly?: boolean;
   resumeSessionId?: string;

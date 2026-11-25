@@ -28,6 +28,21 @@ const STEP_MS = 12 * 60_000;
 export const TODO_INVALID = 'task_todo_invalid';
 export const TODO_BLOCKED = 'task_todo_blocked';
 
+export function stepReportErrors(report: WorkReport, criteria: Array<{ id: string }>): string[] {
+  const complete = criteria.every((criterion) =>
+    report.acceptance.some((claim) => claim.id === criterion.id && claim.met && claim.evidence.trim()),
+  );
+  if (complete && (report.status !== 'done' || report.wait !== null))
+    return [
+      'All current-step criteria have evidence. Report this step as done with wait null; later TODOs are not an external wait.',
+    ];
+  if (report.status === 'done' && !complete)
+    return [
+      'A done report needs evidence for every current-step criterion. Report the actual missing evidence without inventing results.',
+    ];
+  return [];
+}
+
 export async function taskTodoCheck(ctx: AppContext, task: TaskRow): Promise<CheckOutcome | null> {
   const ledger = await ctx.db
     .select()
@@ -192,6 +207,7 @@ export async function runTaskTodos(
     reportOnly: boolean,
     minutes: number,
     resume = false,
+    validateOutput?: RunRequest['validateOutput'],
   ) => {
     if (!(await stillRunning())) return failure(signal.aborted ? 'cancelled' : 'run_budget_exceeded');
     const remaining =
@@ -207,6 +223,7 @@ export async function runTaskTodos(
         runId: newId(),
         prompt,
         outputSchema: schema,
+        validateOutput,
         resumeSessionId: resume ? req.resumeSessionId : undefined,
         resumeSessionCostUsd: resume ? req.resumeSessionCostUsd : undefined,
         approvals: resume ? req.approvals : undefined,
@@ -297,6 +314,7 @@ export async function runTaskTodos(
           [
             'Mode: task TODO plan verification',
             'Entry gate: the proposed plan has passed structural validation. Review it using the Review schema. Exit gate: its steps collectively satisfy every original acceptance criterion without weakening it. Independent behaviors need independently verifiable outputs, ordered dependencies, and feasible scope. Investigation steps must name a blocking question and an exit condition. Repeated generic reading, placeholders, and mapping IDs without covering their actual requirements must receive request_changes with actionable findings. A small task can have one step.',
+            'Apply the original requirements as a sufficient completion standard. Block only a concrete requirement gap, contradiction or unexecutable dependency, and put its source, counterexample and correction in findings. Do not invent requirements or claim an unseen contract clause. A bounded probe may establish a missing fact before implementation; the plan need not contain the implementation itself. Optional improvements are minor findings. Preserve previously resolved decisions unless new evidence contradicts them.',
             evidence('Parent assignment', req.prompt),
             evidence('Proposed execution plan', JSON.stringify(result.output)),
           ].join('\n\n'),
@@ -359,6 +377,7 @@ export async function runTaskTodos(
               'Mode: task TODO execution',
               'Entry gate: a validated plan and verified earlier steps authorize only the current step within the supplied scope and budget. Exit gate: every current criterion has concrete evidence, required Factory checks pass, and independent evidence review approves. Fix gaps in your own scope and verify them before claiming done. Report scope, permission or environment blockers honestly; do not weaken criteria or change the contract to pass.',
               `Execute only step ${step.key}. Return the task's report schema with evidence for this step's acceptance IDs. Preserve verified work. Report partial or blocked with the concrete missing evidence when you cannot finish.`,
+              'Report status for the current step, not the parent task. When its criteria are met, return done with wait null even if later TODOs remain. Use wait only for a genuine external, time-dependent prerequisite of an unmet current criterion; never wait merely to continue the next TODO.',
               evidence(
                 'Execution plan and verified steps',
                 JSON.stringify({
@@ -384,6 +403,9 @@ export async function runTaskTodos(
         false,
         Math.min(12, step.estimate_minutes),
         !!req.approvals && attempt === 0,
+        req.role.outputSchema === 'work_report'
+          ? (output) => stepReportErrors(output as WorkReport, step.acceptance)
+          : undefined,
       );
       if (result.status !== 'succeeded' || result.firstOutputMissing) {
         await log('task.todo.blocked', { key: step.key, error: result.error ?? result.status });
@@ -401,6 +423,9 @@ export async function runTaskTodos(
               ),
             );
       const candidate = await ws.commitAll(req.cwd, `factory: ${task.key} TODO ${step.key}`);
+      const requiresTestEvidence =
+        step.acceptance.some((criterion) => criterion.verify === 'test') ||
+        plan.tasks.at(-1)?.key === step.key;
       const outcomes = await runChecks({
         cwd: req.cwd,
         baseRef: base,
@@ -408,13 +433,14 @@ export async function runTaskTodos(
         allowedPaths: step.allowed_paths.length ? step.allowed_paths : ['__read_only__'],
         forbiddenPaths: config.policies.forbidden_paths,
         cache: checkCacheFor(ctx.db, project.id),
-        ...(reproduces ? { optional: ['test'] } : {}),
+        ...(reproduces || !requiresTestEvidence ? { optional: ['test'] } : {}),
         signal,
         env: req.env,
         timeoutMs: Math.max(1, Math.min(STEP_MS, deadline - Date.now())),
         logDir: projectPath(ctx, project, 'runs', req.runId, `todo-${plan.tasks.indexOf(step)}`),
       });
-      for (const outcome of outcomes) if (outcome.detail?.status === 'no_tests') outcome.required = true;
+      for (const outcome of outcomes)
+        if (outcome.detail?.status === 'no_tests' && requiresTestEvidence) outcome.required = true;
       const gaps = [
         ...(!claimsOk ? ['The step report does not establish every current criterion with evidence.'] : []),
         ...outcomes.filter((c) => !c.ok && c.required).map((c) => c.summary),

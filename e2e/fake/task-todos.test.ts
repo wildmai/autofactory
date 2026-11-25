@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { greetFiles } from './helpers';
+import { greetFiles, report } from './helpers';
 import { type Stack, edgeTest, featurePlan, startStack, turns } from './pdca';
 
 const scratch = mkdtempSync(join(tmpdir(), 'todo-e2e-'));
@@ -208,6 +208,126 @@ it('feeds semantic findings back to the planner and rechecks the corrected plan'
     1,
   );
   expect(response.taskTodos.some((e) => e.type === 'task.todo.planned')).toBe(true);
+});
+
+it('repairs an empty rejection in the reviewing agent before asking the planner to change work', async () => {
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(parent),
+      {
+        when: { prompt_includes: 'Mode: task TODO plan verification' },
+        report: { verdict: 'request_changes', summary: 'placeholder2', findings: [] },
+      },
+      {
+        when: { prompt_includes: 'failed the required exit gate' },
+        report: {
+          verdict: 'approve',
+          summary: 'The steps cover the original behavior with observable tests.',
+          findings: [],
+        },
+      },
+      turns.task('be', greetFiles),
+      turns.task('qa', edgeTest),
+      turns.review('rv'),
+    ],
+  });
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'awaiting_approval', 40_000);
+  const detail = await stack.detail(issue.externalKey);
+  const response = (await stack.app.request('GET', `/api/work-items/${detail.item.id}`)).json as {
+    taskTodos: Array<{ type: string }>;
+  };
+  expect(response.taskTodos.some((event) => event.type === 'task.todo.rejected')).toBe(false);
+  expect(detail.runs.filter((run) => run.roleId === 'backend')).toHaveLength(1);
+});
+
+it('corrects a completed step reported as a parent-level partial wait inside its agent session', async () => {
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(parent),
+      turns.task('be', greetFiles, {
+        status: 'partial',
+        wait: { minutes: 5, reason: 'Continue the next TODO.' },
+      }),
+      {
+        when: { prompt_includes: 'failed the required exit gate' },
+        report: report(),
+      },
+      turns.task('qa', edgeTest),
+      turns.review('rv'),
+    ],
+  });
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'awaiting_approval', 40_000);
+  const detail = await stack.detail(issue.externalKey);
+  expect(detail.runs.filter((run) => run.roleId === 'backend')).toHaveLength(1);
+  expect(detail.tasks.find((task) => task.key === 'be')?.cycle).toBe(1);
+});
+
+it('keeps zero tests informational for a command-only probe and requires real tests for the following implementation', async () => {
+  stack = await startStack(
+    scratch,
+    [],
+    {
+      turns: [
+        turns.plan(parent),
+        {
+          when: { prompt_includes: 'Mode: task TODO plan be\n' },
+          report: {
+            ...parent,
+            tasks: [
+              {
+                ...step('probe'),
+                acceptance: [{ id: 'AC1', text: 'Inspect the existing math signature.', verify: 'command' }],
+              },
+              step('implement', ['probe']),
+            ],
+          },
+        },
+        execution(
+          'probe',
+          {},
+          {
+            report: report({
+              files_changed: [],
+              acceptance: [{ id: 'AC1', met: true, evidence: 'src/math.js exports add(a, b).' }],
+            }),
+          },
+        ),
+        execution('implement', greetFiles),
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    },
+    {
+      checks: {
+        test: "node -e \"require('fs').existsSync('tests/greet.test.js') ? require('child_process').execFileSync(process.execPath, ['--test', 'tests/greet.test.js'], {stdio:'inherit'}) : console.log('No test files found, exiting with code 0')\"",
+      },
+    },
+  );
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'awaiting_approval', 40_000);
+  const detail = await stack.detail(issue.externalKey);
+  const backend = detail.tasks.find((task) => task.key === 'be')!;
+  const response = (await stack.app.request('GET', `/api/work-items/${detail.item.id}`)).json as {
+    taskTodos: Array<{
+      taskId: string;
+      type: string;
+      data: { checks?: Array<{ name: string; ok: boolean; required: boolean }> };
+    }>;
+  };
+  const verified = response.taskTodos.filter(
+    (event) => event.taskId === backend.id && event.type === 'task.todo.verified',
+  );
+  expect(verified).toHaveLength(2);
+  expect(verified[0]!.data.checks?.find((check) => check.name === 'test')).toMatchObject({
+    ok: false,
+    required: false,
+  });
+  expect(verified[1]!.data.checks?.find((check) => check.name === 'test')).toMatchObject({
+    ok: true,
+    required: true,
+  });
 });
 
 it('repairs failing execution evidence internally before advancing the TODO', async () => {

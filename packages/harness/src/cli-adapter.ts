@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { validateAgainst } from '@factory/contracts';
+import { type Review, reviewOutputErrors, validateAgainst } from '@factory/contracts';
 import { versionAtLeast } from './agents';
 import { DEFER_SINCE, type DeferredCall } from './approvals';
 import { type ContainerOptions, containerCommand } from './container';
@@ -313,7 +313,20 @@ export abstract class CliAdapter implements HarnessAdapter {
         return fail('failed', `exit ${turn.exitCode}: ${why}`);
       }
 
-      let check = validateAgainst(req.outputSchema, output);
+      const exitGate =
+        (req.outputSchema as { title?: string }).title === 'Review'
+          ? (value: unknown) => [
+              ...reviewOutputErrors(value as Review),
+              ...(req.validateOutput?.(value) ?? []),
+            ]
+          : req.validateOutput;
+      const checkOutput = (value: unknown) => {
+        const schema = validateAgainst(req.outputSchema, value);
+        if (!schema.ok) return schema;
+        const errors = exitGate?.(value) ?? [];
+        return { ok: !errors.length, errors };
+      };
+      let check = checkOutput(output);
       const correction = !check.ok ? reportRequest() : null;
       if (!check.ok && sessionId && Date.now() < deadline && correction) {
         const errors = output === null ? ['/ no structured output was returned'] : check.errors;
@@ -324,7 +337,7 @@ export abstract class CliAdapter implements HarnessAdapter {
           : '';
         writeFileSync(
           paths.promptPath,
-          `${REPAIR_PROMPT_HEADER}\nUse the evidence, commands and files already recorded in this session. Do not run commands, change files, or claim results that were not observed. Preserve the original outcome and evidence references.\n\n${errors.map((e) => `- ${e}`).join('\n')}\n${evidence}\n${responseContract(schema)}`,
+          `${exitGate ? 'Your last answer failed the required exit gate. Correct the cited violations using the evidence already in this session; do not weaken criteria or invent evidence.' : REPAIR_PROMPT_HEADER}\nUse the evidence, commands and files already recorded in this session. Do not run commands, change files, or claim results that were not observed.${exitGate ? '' : ' Preserve the original outcome and evidence references.'}\n\n${errors.map((e) => `- ${e}`).join('\n')}\n${evidence}\n${responseContract(schema)}`,
         );
         try {
           onEvent({
@@ -358,12 +371,17 @@ export abstract class CliAdapter implements HarnessAdapter {
         }
         if (!turn.timedOut && !turn.state.final?.isError) {
           output = stripNul(this.readOutput(paths, turn.state)) ?? output;
-          check = validateAgainst(req.outputSchema, output);
+          check = checkOutput(output);
         }
       }
       if (!check.ok) {
         return {
-          ...fail('invalid_output', 'output did not match the schema after one repair turn'),
+          ...fail(
+            'invalid_output',
+            exitGate
+              ? 'output did not pass its exit gate after one repair turn'
+              : 'output did not match the schema after one repair turn',
+          ),
           output,
           validationErrors: output === null ? ['no structured output'] : check.errors,
           ...(turn.state.usageLimit ? { usageLimit: turn.state.usageLimit } : {}),

@@ -168,6 +168,21 @@ describe('buildClaudeArgv', () => {
     expect(argv[argv.indexOf('--model') + 1]).toBe('opus');
     expect(argv[argv.indexOf('--resume') + 1]).toBe('sess-1');
   });
+
+  it('enables a role-assigned MCP server while retaining explicit denials and tool-free scope', () => {
+    const req = request('/w', {
+      role: role({
+        mcpServers: [{ name: 'browser-preview', command: 'browser', args: [], env: {} }],
+        tools: { allow: ['Read'], deny: ['mcp__browser-preview__browser_install'] },
+      }),
+    });
+    const argv = buildClaudeArgv(req, paths, null);
+    expect(argv[argv.indexOf('--allowedTools') + 1]).toContain('mcp__browser-preview__*');
+    expect(argv[argv.indexOf('--disallowedTools') + 1]).toContain('mcp__browser-preview__browser_install');
+    const report = buildClaudeArgv(req, paths, null, { agents: false }, true);
+    expect(report[report.indexOf('--tools') + 1]).toBe('');
+    expect(report[report.indexOf('--mcp-config') + 1]).toBe('{"mcpServers":{}}');
+  });
 });
 
 describe('parseClaudeLine against a real 2.1.309 stream', () => {
@@ -475,6 +490,27 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     );
     expect(r.status).toBe('failed');
     expect(r.exitCode).toBe(1);
+  });
+
+  it('repairs a schema-valid report that fails its caller-defined exit gate in the same session', async () => {
+    const sc = scenario({
+      turns: [
+        { when: { resume: false }, report: { ...validReport, summary: '' } },
+        { when: { prompt_includes: 'failed the required exit gate' }, report: validReport },
+      ],
+    });
+    const r = await adapter().run(
+      request(gitRepo(), {
+        env: { FAKE_SCENARIO: sc },
+        validateOutput: (output) =>
+          (output as { summary: string }).summary.trim() ? [] : ['Provide the observed result.'],
+      }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('succeeded');
+    expect(r.argv).toContain('--resume');
+    expect(r.output).toMatchObject({ summary: validReport.summary });
   });
 
   it('fails provider admission after three initial retries without starting report repair', async () => {

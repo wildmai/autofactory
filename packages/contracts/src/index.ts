@@ -4,6 +4,7 @@ export * from './generated/types';
 export { SCHEMA_NAMES, type SchemaName } from './names';
 export { pathGlobs } from './paths';
 export { getSchema, schemas, type JsonSchema } from './schemas';
+export { reviewOutputErrors } from './review';
 export { dereference, harnessSchema, strictModeViolations } from './strict';
 export { formatErrors, validate, validateAgainst, type ValidationResult } from './validate';
 

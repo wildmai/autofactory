@@ -1139,3 +1139,16 @@ Supervisor briefings no longer describe an unrequested failure classification as
 The 111 harness and Act unit tests and the provider admission end-to-end regression passed.
 Backend type checking and the packaged console build passed.
 See [decision 0093](decisions/0093-harness-provider-admission.md).
+
+## autofactory 0.11.10
+
+The live plan reviewer returned an empty placeholder rejection, and a completed signature-probe step reported a parent-level partial wait.
+Review deliverables now pass a semantic exit gate in the common CLI harness and correct invalid feedback within the reviewing session.
+Caller-defined exit rules also correct completed-step status and wait contradictions within the worker's session.
+Command-only intermediate TODOs retain global test results as informational; test-proving steps, final TODOs and final acceptance still require real tests.
+The ten role templates now define their inputs, completion evidence and scope-specific correction rules.
+Assigned MCP servers enable their tool namespace automatically while explicit denials and tool-free phases remain effective.
+Architect seed permissions permit edits authorized by the assigned task.
+The 83 targeted unit tests and all eleven TODO end-to-end regressions passed.
+Backend type checking, repository lint and the packaged console build passed.
+See [decision 0094](decisions/0094-role-output-exit-gates.md), [decision 0095](decisions/0095-role-and-step-prompt-contracts.md) and the [effective role audit](reviews/2026-11-25-agent-prompts.md).

@@ -456,6 +456,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         runDir: paths.runDir,
         env,
         mounts: this.extraMounts(paths),
+        readOnlyMounts: req.memoryDir ? [req.memoryDir] : [],
       });
       bin = wrapped.bin;
       argv = wrapped.argv;

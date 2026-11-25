@@ -19,6 +19,7 @@ import { checkCacheFor } from '../check-cache';
 import { type AppContext, type ProjectRow, loadProject } from '../context';
 import { projectPath } from '../project-dir';
 import { overBudget, refreshSpent } from '../spend';
+import { taskMemory } from '../task-memory';
 import { type CommandObservation, commandEvidence } from './command-evidence';
 import { FIRST_OUTPUT_MS, firstOutputCheck } from './first-output';
 
@@ -178,8 +179,8 @@ export async function runTaskTodos(
   const signature = createHash('sha256')
     .update(JSON.stringify([task.planId, task.roleId, task.roleVersion, task.acceptance, task.allowedPaths]))
     .digest('hex');
-  const log = (type: string, data: object) =>
-    appendEvent(ctx.db, {
+  const log = async (type: string, data: object) => {
+    const event = await appendEvent(ctx.db, {
       projectId: project.id,
       workItemId: item.id,
       taskId: task.id,
@@ -187,6 +188,10 @@ export async function runTaskTodos(
       type,
       data: { cycle: task.cycle, ...data },
     });
+    if (['task.todo.planned', 'task.todo.started', 'task.todo.verified', 'task.todo.blocked'].includes(type))
+      await taskMemory(ctx, { taskId: task.id, workItemId: item.id });
+    return event;
+  };
   const rows = await ctx.db
     .select()
     .from(events)
@@ -292,11 +297,16 @@ export async function runTaskTodos(
       acceptance.description =
         'Use the original criterion IDs exactly. For repeated IDs, provide one separate claim for each criterion, in criterion order. For an unmet criterion use met false with the missing evidence.';
     }
+    const memory = await taskMemory(ctx, { taskId: task.id, workItemId: item.id });
     const result = await adapter.run(
       {
         ...req,
         runId: newId(),
-        prompt,
+        prompt:
+          prompt && memory
+            ? `${prompt}\n\n${evidence('Shared plan and execution memory', memory.briefing)}`
+            : prompt,
+        memoryDir: memory?.directory,
         outputSchema,
         validateOutput,
         reportScope: step
@@ -670,8 +680,10 @@ export async function runTaskTodos(
         !result.permissionDenials?.length &&
         !blockingFindings.length &&
         !('wait' in report && report.wait)
-      )
+      ) {
+        await log('task.todo.blocked', { key: step.key, error: 'first_output_missing', report });
         return { ...result, usage, argv, transcriptPath };
+      }
       const candidate = await ws.commitAll(req.cwd, `factory: ${task.key} TODO ${step.key}`);
       const requiresTestEvidence =
         step.acceptance.some((criterion) => criterion.verify === 'test') ||

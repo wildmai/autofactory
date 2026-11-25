@@ -33,5 +33,11 @@ for (; i < args.length; i++) {
 const [, bin, ...rest] = args.slice(i);
 const env = { PATH: process.env.PATH };
 for (const n of names) if (process.env[n] !== undefined) env[n] = process.env[n];
-const child = spawn(join(process.env.FAKE_DOCKER_BIN_DIR, bin), rest, { cwd, env, stdio: 'inherit' });
+const executable = join(process.env.FAKE_DOCKER_BIN_DIR, bin);
+const script = process.platform === 'win32' && executable.endsWith('.mjs');
+const child = spawn(script ? process.execPath : executable, script ? [executable, ...rest] : rest, {
+  cwd,
+  env,
+  stdio: 'inherit',
+});
 child.on('exit', (code) => process.exit(code ?? 1));

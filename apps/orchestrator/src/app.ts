@@ -79,6 +79,7 @@ import { schedulesJob, syncSchedules } from './schedules';
 import { createJevJudgments, jevClientFor } from './strategies/jev';
 import { roleTestJob } from './strategies/role-test';
 import { createAgentSupervisor } from './strategies/supervisor';
+import { taskMemory } from './task-memory';
 import { fireDueTimers } from './timers';
 import { isUsageLimited, loadLimits } from './usage-limit';
 import { Watchdog, databaseProbe } from './watchdog';
@@ -374,6 +375,13 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
           await (project ? lanes.run(`${lane}:${project}`, LANED[lane].perProject, () => fn(d)) : fn(d));
         })(data);
     const claudeSlots = 4;
+    await queue.work(
+      'memory',
+      { concurrency: 4 },
+      wrap('memory', async (d: { workItemId: string }) => {
+        await taskMemory(ctx, { workItemId: d.workItemId });
+      }),
+    );
     // A recovered queue claim can overlap its original handler. Serialize each task cycle across workers,
     // then let the handler re-read the task state before it starts any paid work.
     const taskCycle =

@@ -1,5 +1,5 @@
 import { appendEvent, eq, newId, runs } from '@factory/db';
-import type { WorkItemRow } from '@factory/engine';
+import { type WorkItemRow, fenceUntrusted, newNonce } from '@factory/engine';
 import { type RunResult, throttleEvents } from '@factory/harness';
 import {
   type Effort,
@@ -20,6 +20,7 @@ import {
 import { agentEnv } from '../jobs/work';
 import { projectPath } from '../project-dir';
 import { costCapFields, refreshSpent, runCostCap } from '../spend';
+import { taskMemory } from '../task-memory';
 import { assertNotLimited, throwIfLimited } from '../usage-limit';
 
 export type RoleRunResult = {
@@ -130,13 +131,17 @@ export async function runRole(
     }),
   );
   try {
+    const memory = itemId ? await taskMemory(ctx, { workItemId: itemId, taskId: a.ownerTaskId }) : null;
     const r = await ctx.harnesses[role.harness].run(
       {
         runId,
         projectSlug: a.project.slug,
         cwd: a.cwd ?? ws.repoDir,
         role: readOnly,
-        prompt: a.prompt,
+        prompt: memory
+          ? `${a.prompt}\n\n${fenceUntrusted({ key: a.item!.externalKey, title: 'Shared plan and execution memory', body: memory.briefing, comments: [] }, newNonce())}`
+          : a.prompt,
+        memoryDir: memory?.directory,
         outputSchema: a.schema,
         timeoutMs: readOnly.budget.max_minutes * 60_000,
         briefingOnly: a.scope === 'briefing',

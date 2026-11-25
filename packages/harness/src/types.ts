@@ -60,6 +60,8 @@ export type RunRequest = {
   checkCommands?: string[];
   /** Run inside this container (the project's Docker sandbox); absent means the local worktree. */
   container?: ContainerOptions;
+  /** Factory-owned shared and per-task JSON memory, mounted read-only in a container. */
+  memoryDir?: string;
   /** When the work turn ends and a wrap-up turn asks for the report; absent: defaultWrapUp (docs/decisions/0066). */
   wrapUp?: WrapUpPolicy;
   /** Writing tasks supply a worktree check for the first observable output of this attempt. */

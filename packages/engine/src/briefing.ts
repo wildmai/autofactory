@@ -87,7 +87,16 @@ export type Handoff = {
 export type TeamView = {
   summary: string;
   assumptions: string[];
-  tasks: Array<{ key: string; role: string; title: string; state: string; mine: boolean }>;
+  tasks: Array<{
+    key: string;
+    role: string;
+    title: string;
+    state: string;
+    mine: boolean;
+    dependsOn?: string[];
+    progress?: { verified: number; total: number; current: string | null } | null;
+    blocked?: string | null;
+  }>;
 };
 
 const clip = (s: string, n: number) => {
@@ -134,9 +143,17 @@ export function teamSection(t: TeamView): string {
       ? [`Decided for this plan:\n${list(t.assumptions.map((a) => clip(a, 300)))}`]
       : []),
     `Tasks (yours is marked; the others own their own paths, so report problems in their work as findings):\n${list(
-      t.tasks.map(
-        (x) =>
-          `${x.mine ? '**' : ''}${x.key}${x.mine ? '** (you)' : ''}: ${x.role}, ${x.state} — ${clip(x.title, 120)}`,
+      t.tasks.map((x) =>
+        [
+          `${x.mine ? '**' : ''}${x.key}${x.mine ? '** (you)' : ''}: ${x.role}, ${x.state} - ${clip(x.title, 120)}`,
+          ...(x.dependsOn?.length ? [`depends on ${x.dependsOn.join(', ')}`] : []),
+          ...(x.progress
+            ? [
+                `TODO ${x.progress.verified}/${x.progress.total} verified${x.progress.current ? `, current ${x.progress.current}` : ''}`,
+              ]
+            : []),
+          ...(x.blocked ? [`last blocker ${clip(x.blocked, 180)}`] : []),
+        ].join('; '),
       ),
     )}`,
   ].join('\n\n');

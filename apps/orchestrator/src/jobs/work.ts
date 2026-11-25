@@ -361,18 +361,6 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     }>(sql`select body from plans where id = ${task.planId}`)
   ).rows[0];
   // Docs/decisions/0066: the shared objective and who owns what.
-  const siblings = await ctx.db
-    .select({ key: tasks.key, role: tasks.roleId, title: tasks.title, state: tasks.state })
-    .from(tasks)
-    .where(eq(tasks.planId, task.planId))
-    .orderBy(asc(tasks.createdAt));
-  const team = plan?.body.summary
-    ? {
-        summary: plan.body.summary,
-        assumptions: plan.body.assumptions ?? [],
-        tasks: siblings.map((x) => ({ ...x, mine: x.key === task.key })),
-      }
-    : null;
   const goal = plan?.body.tasks.find((t) => t.key === task.key)?.goal ?? task.title;
   const reproducers = await reproduceKeys(ctx, task, item);
   const tracker = await ctx.trackers.forProject(project.id, item.provider as 'github' | 'linear');
@@ -397,7 +385,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     forbiddenPaths: config.policies.forbidden_paths,
     checks: projectChecks,
     dependencies,
-    team,
+    team: null,
     project: projectMap(path),
     bug: reproducers.size
       ? { reproduce: reproducers.has(task.key), fixes: task.dependsOn.filter((k) => reproducers.has(k)) }

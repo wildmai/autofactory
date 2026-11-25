@@ -25,6 +25,7 @@ export const QUEUES = [
   'interact',
   'pr-refresh',
   'tidy',
+  'memory',
 ] as const;
 export type QueueName = (typeof QUEUES)[number];
 

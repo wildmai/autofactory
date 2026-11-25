@@ -2,7 +2,7 @@
 // worktree, the run directory and the repository's git directory are mounted at the same paths, so the CLI argv
 // is unchanged; the root filesystem is read-only and egress goes through the allowlist proxy's network.
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, normalize } from 'node:path';
 
 export type ContainerOptions = {
   /** Image with the pinned CLIs, e.g. factory-runner:2.1.309 (docker/factory-runner/Dockerfile). */
@@ -22,8 +22,8 @@ export function worktreeGitDir(cwd: string): string | null {
   const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'));
   if (!m) return null;
   const gitdir = m[1]!.trim();
-  const i = gitdir.lastIndexOf('/worktrees/');
-  return i >= 0 ? gitdir.slice(0, i) : gitdir;
+  const i = gitdir.replaceAll('\\', '/').lastIndexOf('/worktrees/');
+  return normalize(i >= 0 ? gitdir.slice(0, i) : gitdir);
 }
 
 /**
@@ -39,6 +39,7 @@ export function containerCommand(
     runDir: string;
     env: Record<string, string>;
     mounts?: string[];
+    readOnlyMounts?: string[];
   },
 ): { bin: string; argv: string[]; env: Record<string, string> } {
   const mounts = [a.cwd, a.runDir, worktreeGitDir(a.cwd), ...(a.mounts ?? [])].filter(
@@ -67,6 +68,7 @@ export function containerCommand(
       // The worktree belongs to the orchestrator's user; the agent writes as that user, never as root.
       ...(process.getuid && process.getgid ? ['--user', `${process.getuid()}:${process.getgid()}`] : []),
       ...[...new Set(mounts)].flatMap((m) => ['-v', `${m}:${m}`]),
+      ...[...new Set(a.readOnlyMounts ?? [])].flatMap((m) => ['-v', `${m}:${m}:ro`]),
       '-w',
       a.cwd,
       ...names.flatMap((k) => ['-e', k]),

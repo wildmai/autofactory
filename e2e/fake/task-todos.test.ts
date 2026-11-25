@@ -1,9 +1,10 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateAgainst } from '@factory/contracts';
 import { sql } from '@factory/db';
 import { afterEach, expect, it } from 'vitest';
+import { taskMemory } from '../../apps/orchestrator/src/task-memory';
 import { greetFiles, report } from './helpers';
 import { type Stack, edgeTest, featurePlan, startStack, turns } from './pdca';
 
@@ -169,7 +170,7 @@ it('compares step checkpoints on timeout and recovers an older report across an 
   const d = await stack.detail(issue.externalKey);
   expect(prompts).toHaveLength(3);
   expect(prompts[2]).toContain('candidate-probe-101');
-  expect(prompts[2]).not.toContain('## The team');
+  expect(prompts[2]).toContain('## The team');
   expect(prompts[2]).not.toContain('## Rework:');
   const backend = d.tasks.find((t) => t.key === 'be')!;
   expect(d.decisions.filter((x) => x.taskId === backend.id).map((x) => x.ruleId)).toEqual([
@@ -194,6 +195,32 @@ it('plans before work and resumes the first unverified TODO without repeating it
       turns.review('rv'),
     ],
   });
+  const adapter = stack.app.ctx.harnesses.claude_code;
+  const run = adapter.run.bind(adapter);
+  let edgeSnapshots = 0;
+  let sharedFile = '';
+  adapter.run = async (req, publish, signal) => {
+    if (req.prompt.includes('Execute only step edge.')) {
+      sharedFile = join(req.memoryDir!, 'plan.json');
+      const shared = JSON.parse(readFileSync(sharedFile, 'utf8'));
+      const backend = shared.tasks.find((t: { key: string }) => t.key === 'be');
+      const own = JSON.parse(readFileSync(backend.memory, 'utf8'));
+      expect(backend.progress).toEqual({ verified: 1, total: 2, current: 'edge' });
+      expect(shared.tasks.find((t: { key: string }) => t.key === 'qa').dependsOn).toEqual(['be']);
+      expect(own.steps.map((s: { key: string; state: string }) => [s.key, s.state])).toEqual([
+        ['parse', 'verified'],
+        ['edge', 'current'],
+      ]);
+      expect(own.planId).toBe(shared.planId);
+      expect(own.executionPlan.tasks.map((s: { key: string }) => s.key)).toEqual(['parse', 'edge']);
+      expect(own.revision).toBe(shared.revision);
+      expect(own.verifiedEvidence[0]).toMatchObject({ key: 'parse', acceptance: [{ id: 'AC1', met: true }] });
+      expect(sharedFile.startsWith(req.cwd)).toBe(false);
+      expect(req.prompt.match(/## The team/g)).toHaveLength(1);
+      edgeSnapshots++;
+    }
+    return run(req, publish, signal);
+  };
   const issue = await stack.openIssue();
   await stack.reach(issue.externalKey, 'awaiting_approval');
   const detail = (
@@ -213,6 +240,18 @@ it('plans before work and resumes the first unverified TODO without repeating it
     'edge',
     'edge',
   ]);
+  expect(edgeSnapshots).toBe(2);
+  await expect
+    .poll(() => JSON.parse(readFileSync(sharedFile, 'utf8')).workItem.state, { timeout: 10_000 })
+    .toBe('awaiting_approval');
+  const final = JSON.parse(readFileSync(sharedFile, 'utf8'));
+  expect(final.tasks.map((t: { state: string }) => t.state)).toEqual(['accepted', 'accepted', 'accepted']);
+  await Promise.all(final.tasks.map((t: { id: string }) => taskMemory(stack!.app.ctx, { taskId: t.id })));
+  rmSync(sharedFile);
+  await taskMemory(stack.app.ctx, { workItemId: final.workItem.id });
+  expect(
+    JSON.parse(readFileSync(sharedFile, 'utf8')).tasks.find((t: { key: string }) => t.key === 'be').progress,
+  ).toEqual({ verified: 2, total: 2, current: null });
 });
 
 it('retries interrupted independent verification on the unchanged candidate without redoing implementation', async () => {
@@ -382,7 +421,7 @@ it('feeds semantic findings back to the planner and rechecks the corrected plan'
     ],
   });
   const issue = await stack.openIssue();
-  await stack.reach(issue.externalKey, 'awaiting_approval', 30_000);
+  await stack.reach(issue.externalKey, 'awaiting_approval');
   const detail = await stack.detail(issue.externalKey);
   const response = (await stack.app.request('GET', `/api/work-items/${detail.item.id}`)).json as {
     taskTodos: Array<{ type: string; data: { review?: { findings: unknown[] } } }>;
@@ -532,7 +571,7 @@ it('repairs failing execution evidence internally before advancing the TODO', as
     ],
   });
   const issue = await stack.openIssue();
-  await stack.reach(issue.externalKey, 'awaiting_approval', 30_000);
+  await stack.reach(issue.externalKey, 'awaiting_approval');
   const detail = await stack.detail(issue.externalKey);
   const backend = detail.tasks.find((t) => t.key === 'be')!;
   const response = (await stack.app.request('GET', `/api/work-items/${detail.item.id}`)).json as {
@@ -577,7 +616,7 @@ it('repairs a rejected evidence review internally and reruns independent verific
     ],
   });
   const issue = await stack.openIssue();
-  await stack.reach(issue.externalKey, 'awaiting_approval', 30_000);
+  await stack.reach(issue.externalKey, 'awaiting_approval');
   const detail = await stack.detail(issue.externalKey);
   expect(detail.runs.filter((r) => r.roleId === 'backend')).toHaveLength(1);
 });

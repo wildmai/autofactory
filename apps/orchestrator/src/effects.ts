@@ -96,6 +96,7 @@ export class FactorySink implements EffectSink {
   ): Promise<void> {
     const { item } = a;
     const stamp = item.updatedAt.getTime();
+    await this.send(tx, 'memory', { workItemId: item.id }, `memory:item:${item.id}:${stamp}:${item.state}`);
     for (const e of a.effects) {
       switch (e.type) {
         case 'judge':
@@ -208,6 +209,12 @@ export class FactorySink implements EffectSink {
     a: { task: TaskRow; item: WorkItemRow; effects: Array<{ type: string } & Record<string, unknown>> },
   ): Promise<void> {
     const { task, item } = a;
+    await this.send(
+      tx,
+      'memory',
+      { workItemId: item.id },
+      `memory:task:${task.id}:${task.updatedAt.getTime()}:${task.state}`,
+    );
     const [{ n }] = (
       await tx.db.execute<{ n: number }>(sql`select count(*)::int as n from runs where task_id = ${task.id}`)
     ).rows as [{ n: number }];

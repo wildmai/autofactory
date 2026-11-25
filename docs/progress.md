@@ -1207,3 +1207,18 @@ The legacy-report regression and five targeted execution and routing regressions
 The complete 0.11.13 TODO, findings and team suite passed all 24 scenarios.
 The live run verified s1 at 21:34 and automatically escalated at 21:45 after s2's no-output checkpoint and an interrupted supervisor decision.
 See [decision 0100](decisions/0100-first-output-and-step-decisions.md).
+
+## autofactory 0.11.15
+
+Every assigned agent receives the shared issue plan and its own execution TODO memory as JSON.
+The shared document records the objective, ownership, dependencies, current task states and verified TODO counts.
+Each task document retains its complete execution plan, step states, verified evidence and latest blocking report.
+A compact shared view and both document paths accompany every invocation.
+State transitions publish memory through a transactional queue, and TODO events refresh it before the next step.
+Advisory locks serialize publishers, revision-specific documents preserve consistent references, and atomic replacement protects readers from partial JSON.
+The container receives the memory directory through a read-only mount.
+The recovery regression verifies current state, private evidence, concurrent publication and rebuilding missing memory from the ledger.
+The 34 focused unit tests passed.
+See [decision 0101](decisions/0101-shared-plan-and-agent-memory.md).
+The 28 related end-to-end scenarios passed across the isolated runs, including authorization resume and cancellation.
+Three fixture-specific approval waits now use the suite's standard state wait after observed 33-second runs exceeded their old 30-second cap.

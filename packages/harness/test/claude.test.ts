@@ -477,6 +477,46 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     expect(r.exitCode).toBe(1);
   });
 
+  it('fails provider admission after three initial retries without starting report repair', async () => {
+    const sc = scenario({
+      turns: [
+        {
+          events: [1, 2, 3].map((attempt) => ({ type: 'api_retry', attempt, retry_delay_ms: 1000 })),
+          sleep_ms: 2000,
+          report: validReport,
+        },
+      ],
+    });
+    const seen: HarnessEvent[] = [];
+    const r = await adapter().run(
+      request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
+      (e) => seen.push(e),
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('failed');
+    expect(r.error).toContain('harness_api_unavailable');
+    expect(r.argv).not.toContain('&&');
+    expect(seen.filter((e) => e.kind === 'error' && e.text.includes('API retry'))).toHaveLength(3);
+  });
+
+  it('admits a recovered transient request and preserves retries after model output', async () => {
+    for (const events of [
+      [1, 2].map((attempt) => ({ type: 'api_retry' as const, attempt })),
+      [
+        { type: 'text' as const, text: 'Examining the assigned behavior.' },
+        ...[1, 2, 3].map((attempt) => ({ type: 'api_retry' as const, attempt })),
+      ],
+    ]) {
+      const sc = scenario({ turns: [{ events, report: validReport }] });
+      const r = await adapter().run(
+        request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
+        () => {},
+        new AbortController().signal,
+      );
+      expect(r.status).toBe('succeeded');
+    }
+  });
+
   it('stops when aborted', async () => {
     const sc = scenario({ turns: [{ sleep_ms: 10_000, report: validReport }] });
     const ac = new AbortController();

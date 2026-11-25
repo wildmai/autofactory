@@ -262,9 +262,23 @@ export function parseClaudeLine(line: string): LineInfo {
     case 'system':
       if (e.subtype === 'init')
         info.events.push({ ts, kind: 'message', text: `session started (${String(e.model)})` });
+      if (e.subtype === 'api_retry') {
+        const numeric = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+        info.apiRetry = {
+          attempt: numeric(e.attempt),
+          status: typeof e.status_code === 'number' ? e.status_code : null,
+          delayMs: numeric(e.retry_delay_ms),
+        };
+        info.events.push({
+          ts,
+          kind: 'error',
+          text: `API retry ${info.apiRetry.attempt}: status ${info.apiRetry.status ?? 'unknown'}, next attempt in ${Math.round(info.apiRetry.delayMs)} ms`,
+        });
+      }
       break;
     case 'assistant': {
       const content = ((e.message as { content?: ContentBlock[] })?.content ?? []) as ContentBlock[];
+      info.modelOutput = content.length > 0 && !e.error && !e.api_error;
       for (const b of content) {
         if (b.type === 'text' && b.text)
           info.events.push({ ts, kind: 'message', text: b.text.slice(0, 2000) });

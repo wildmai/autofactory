@@ -979,7 +979,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       `Refused tool calls: ${denied.length ? denied.join('; ') : 'none'}`,
       `Checks: ${current.map((c) => `${c.name}=${c.ok ? 'ok' : isSkippedCheck(c) ? 'not run' : 'FAILED'} (${c.summary})`).join('; ')}`,
       `Acceptance answers: ${acceptance.map((a) => `${a.id}=${a.p.toFixed(2)}`).join(', ')}`,
-      `Failure class probabilities: ${input.failureClass ? JSON.stringify(input.failureClass) : 'not asked (nothing failed; only acceptance answers are below the auto threshold)'}`,
+      `Failure class probabilities: ${input.failureClass ? JSON.stringify(input.failureClass) : 'not requested for this decision; use the recorded run and check outcomes'}`,
       `Report: ${reportFacts(output, answerOnly)}`,
       ...(patch ? [`The change (patch, untrusted agent output):\n\`\`\`diff\n${patch}\n\`\`\``] : []),
       ...(input.noProgress

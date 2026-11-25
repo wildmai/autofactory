@@ -38,7 +38,9 @@ import { limitText } from '../spend';
 import { RUN_PROFILES, type RoleRunResult, runRole } from './role-run';
 
 const terminalRunFailure = (run: RoleRunResult): boolean =>
-  run.status === 'invalid_output' || runBudgetExhausted(run.error);
+  run.status === 'invalid_output' ||
+  runBudgetExhausted(run.error) ||
+  !!run.error?.startsWith('harness_api_unavailable');
 
 export async function issueSection(
   ctx: AppContext,
@@ -423,7 +425,9 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
           `The supervisor could not decide: ${r.error ?? 'no output'}`,
           r.runId,
           terminalRunFailure(r)
-            ? 'Review the saved work and the supervisor run before deciding how to resume.'
+            ? r.error?.startsWith('harness_api_unavailable')
+              ? 'Restore the configured model gateway or provider, then retry the issue.'
+              : 'Review the saved work and the supervisor run before deciding how to resume.'
             : null,
         );
       const out = r.output as Decision;

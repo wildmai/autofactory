@@ -176,6 +176,12 @@ function decideRules(i: ActInput): ActOutcome {
   }
   // R2L usage limit (decision 0019): nothing crashed, so it does not use R2's retry. The task is ready again
   // and the scheduler starts it once the harness's limit resets.
+  if (i.run.status === 'failed' && i.run.error?.startsWith('harness_api_unavailable'))
+    return decide(
+      'escalate',
+      'ENV',
+      'The model gateway or provider is unavailable. Restore its connectivity before retrying this task.',
+    );
   if (i.run.status === 'failed' && i.run.error?.startsWith('usage_limit')) {
     const at = i.run.error.match(/resets at (\S+)$/)?.[1];
     return decide(

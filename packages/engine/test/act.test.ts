@@ -59,6 +59,11 @@ describe('Act rules (section 6.3)', () => {
     ],
     ['R2 timeout', base({ run: { status: 'timeout', error: null } }), 'R2:retry'],
     [
+      'an unavailable model provider is an environment blocker before crash retry',
+      base({ run: { status: 'failed', error: 'harness_api_unavailable: initial requests failed' } }),
+      'ENV:escalate',
+    ],
+    [
       'a rejected task TODO goes to the supervisor',
       base({ run: { status: 'failed', error: 'task_todo_invalid: missing AC1' } }),
       'need:supervisor',

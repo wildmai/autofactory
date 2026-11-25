@@ -38,6 +38,8 @@ import {
 
 /** What one stream line contributed. */
 export type LineInfo = {
+  apiRetry?: { attempt: number; status: number | null; delayMs: number };
+  modelOutput?: boolean;
   sessionId?: string;
   events: HarnessEvent[];
   usage?: Partial<Usage>;
@@ -88,6 +90,8 @@ export const REPAIR_PROMPT_HEADER =
   'Your last answer did not match the required JSON schema. Fix these errors and answer again with only the corrected object:';
 const REPORT_REPAIR_MS = 120_000;
 const FIRST_OUTPUT_REPORT_MS = 180_000;
+const API_UNAVAILABLE =
+  'harness_api_unavailable: initial provider requests failed before any model output; restore the configured model gateway or provider before retrying';
 
 /** Shared run loop for CLI harnesses: materialize, spawn, stream, validate, one repair turn, clean up. */
 export abstract class CliAdapter implements HarnessAdapter {
@@ -237,6 +241,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       addUsage(usage, turn.state.usage);
       usage.sessionCostUsd = turn.state.sessionCost?.usd;
       if (turn.aborted) return fail('failed', 'cancelled');
+      if (turn.apiUnavailable) return fail('failed', API_UNAVAILABLE);
       if (turn.state.deferred) return deferred(turn.state.deferred);
       // A turn the factory stopped may still print an error result; only a successful one is finished work.
       const finished = !!turn.state.final && !turn.state.final.isError;
@@ -280,6 +285,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         addUsage(usage, turn.state.usage);
         usage.sessionCostUsd = turn.state.sessionCost?.usd ?? usage.sessionCostUsd;
         if (turn.aborted) return fail('failed', 'cancelled');
+        if (turn.apiUnavailable) return fail('failed', API_UNAVAILABLE);
         if (turn.state.deferred) return deferred(turn.state.deferred);
       }
       if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
@@ -345,6 +351,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         addUsage(usage, turn.state.usage);
         usage.sessionCostUsd = turn.state.sessionCost?.usd ?? usage.sessionCostUsd;
         if (turn.aborted) return fail('failed', 'cancelled');
+        if (turn.apiUnavailable) return fail('failed', API_UNAVAILABLE);
         if (turn.state.deferred) return deferred(turn.state.deferred);
         if (turn.state.final?.reason === 'error_max_budget_usd') {
           return { ...fail('failed', 'run_budget_exceeded'), output };
@@ -442,6 +449,9 @@ export abstract class CliAdapter implements HarnessAdapter {
     else signal.addEventListener('abort', forward, { once: true });
     let stalled: string | null = null;
     let firstOutputMissing = false;
+    let initialRetries = 0;
+    let modelOutput = false;
+    let apiUnavailable = false;
     const firstOutput = monitor && !reportOnly ? req.firstOutput : undefined;
     const active = () => !local.signal.aborted && !state.final && !state.deferred && !state.usageLimit;
     let ended = false;
@@ -499,6 +509,11 @@ export abstract class CliAdapter implements HarnessAdapter {
             // The factory's log or database failed to take an event: the agent keeps working.
           }
         }
+        modelOutput ||= info.modelOutput === true;
+        if (info.apiRetry && !modelOutput && active() && ++initialRetries >= 3) {
+          apiUnavailable = true;
+          local.abort();
+        }
         if (monitor && info.activity && !stalled && !state.final) {
           for (const a of info.activity) monitor.observe(a);
           stalled = monitor.stalled();
@@ -520,6 +535,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       aborted: res.aborted && signal.aborted,
       stalled: stalled && !signal.aborted ? stalled : null,
       firstOutputMissing: firstOutputMissing && !signal.aborted,
+      apiUnavailable: apiUnavailable && !signal.aborted,
       state,
     };
   }

@@ -1127,3 +1127,15 @@ Four additional end-to-end regressions passed for approvals, routed findings, Co
 The contract regression caught and verified a correction to estimate validation at an exact task allocation boundary.
 Backend and console type checks, the console production build and repository Biome checks passed.
 See [decision 0092](decisions/0092-agent-entry-exit-gates.md).
+
+## autofactory 0.11.9
+
+The restored GH #35 supervisor made no model response while its configured localhost gateway was offline.
+Claude Code emitted repeated API retry events that the monitor did not display.
+The harness now publishes these retries and fails provider admission after three initial request failures without model output.
+It skips report and schema repair turns against the unavailable provider, and ENV routing prevents another supervisor call against the same outage.
+Transient recovery and retries after productive output retain normal execution.
+Supervisor briefings no longer describe an unrequested failure classification as proof that nothing failed.
+The 111 harness and Act unit tests and the provider admission end-to-end regression passed.
+Backend type checking and the packaged console build passed.
+See [decision 0093](decisions/0093-harness-provider-admission.md).

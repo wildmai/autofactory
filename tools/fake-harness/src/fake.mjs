@@ -264,6 +264,10 @@ async function runClaude() {
   }
   const events = turn.events ?? [];
   for (const [i, e] of events.entries()) {
+    if (e.type === 'api_retry') {
+      out({ ...e, type: 'system', subtype: 'api_retry', session_id: sessionId });
+      continue;
+    }
     const block =
       e.type === 'tool' || e.type === 'tool_error'
         ? { type: 'tool_use', id: randomUUID(), name: e.name, input: e.input ?? {} }

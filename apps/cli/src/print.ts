@@ -47,7 +47,6 @@ export function printer(write: (s: string) => void = (s) => process.stderr.write
       const rows: Array<[string, string]> = f.publicUrl
         ? [
             ['Console', f.publicUrl],
-            ['Sign in', `${f.publicUrl}/${token}`],
             ['Local', f.url],
             [
               'HTTPS',
@@ -57,10 +56,9 @@ export function printer(write: (s: string) => void = (s) => process.stderr.write
             ],
             ['Webhooks', `${f.publicUrl}/webhooks/github  ${dim('(or /webhooks/linear)')}`],
           ]
-        : [
-            ['Console', f.url],
-            ['Sign in', f.signInUrl],
-          ];
+        : [['Console', f.url]];
+      if (f.app.ctx.env.FACTORY_ADMIN_TOKEN)
+        rows.splice(1, 0, ['Sign in', f.publicUrl ? `${f.publicUrl}/${token}` : f.signInUrl]);
       rows.push(
         [
           'Database',
@@ -88,7 +86,7 @@ export function printer(write: (s: string) => void = (s) => process.stderr.write
         `  ${dim('Next'.padEnd(9))} ${
           f.projects.length
             ? `when the binding shows Verified in Settings, label an issue ${labels.map((l) => `"${l}"`).join(' or ')} to start work${pickup(f.app.ctx.env)}`
-            : 'open the sign-in link and finish setup in the browser'
+            : 'open the console link and finish setup in the browser'
         }`,
       );
       write(dim('  Press Ctrl+C to stop.'));

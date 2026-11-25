@@ -1233,3 +1233,13 @@ The missing entry-context regression was reproduced before the fix, and the thre
 The five TODO unit tests, type checking, lint and npm packaging passed.
 The deferred authorization resume regression also passed.
 See [decision 0102](decisions/0102-invocation-entry-context.md).
+
+## Optional console login
+
+Console and API login are disabled when `FACTORY_ADMIN_TOKEN` is unset or empty.
+A configured token preserves the existing bearer and session cookie authentication.
+CLI initialization no longer generates an admin token, and startup prints sign-in links only when login is enabled.
+Existing tokens and explicit empty settings survive initialization and restart.
+The 46 focused environment, HTTP and CLI tests and both browser login regressions passed.
+Type checking and lint passed.
+See [decision 0103](decisions/0103-optional-console-login.md).

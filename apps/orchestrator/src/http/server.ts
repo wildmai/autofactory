@@ -72,8 +72,9 @@ function readCookie(req: FastifyRequest, name: string): string | null {
   return null;
 }
 
-/** Section 13.3: the console signs in with FACTORY_ADMIN_TOKEN; API clients may send it as a bearer token. */
+/** Docs/decisions/0103: authentication is enabled only when FACTORY_ADMIN_TOKEN is nonempty. */
 export function isAuthorized(req: FastifyRequest, adminToken: string): boolean {
+  if (!adminToken) return true;
   const bearer = req.headers.authorization?.replace(/^Bearer\s+/i, '');
   if (bearer && safeEqual(bearer, adminToken)) return true;
   const cookie = readCookie(req, SESSION_COOKIE);
@@ -160,6 +161,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   app.post('/api/session', async (req, reply) => {
+    if (!ctx.env.FACTORY_ADMIN_TOKEN) return { ok: true };
     const token = (req.body as { token?: string } | null)?.token ?? '';
     if (!safeEqual(token, ctx.env.FACTORY_ADMIN_TOKEN)) return bad(reply, 'wrong token', 401);
     const secure = ctx.env.FACTORY_PUBLIC_URL?.startsWith('https://') ? '; Secure' : '';

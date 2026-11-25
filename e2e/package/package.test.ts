@@ -1,6 +1,6 @@
 // `pnpm e2e:package` (docs/decisions/0016): pack the npm package, install the tarball with npm into a temporary
 // prefix, and run the installed `factory` the way a user would: doctor, start on the embedded Postgres with a project
-// file, sign in, read the console, the system checks and the logs, then stop with SIGINT. Needs the npm registry.
+// file, read the console without login, the system checks and the logs, then stop with SIGINT. Needs the npm registry.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
@@ -82,19 +82,16 @@ describe('npm package', () => {
     expect(stderr).toContain('embedded Postgres 16');
     expect(stderr).toContain('pkg (created)');
 
-    const token = run(['token', '--home', home]).split('\n')[0]!;
+    expect(run(['token', '--home', home])).toContain('Console login is disabled');
     const page = await fetch(`${base}/runs`);
     expect(page.headers.get('content-type')).toContain('text/html');
     expect(await page.text()).toContain('<div id="root">');
 
-    const login = await fetch(`${base}/api/session`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token }),
-    });
-    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
-    const api = async <T>(path: string) =>
-      (await (await fetch(`${base}${path}`, { headers: { cookie } })).json()) as T;
+    const api = async <T>(path: string): Promise<T> => {
+      const response = await fetch(`${base}${path}`);
+      expect(response.status).toBe(200);
+      return (await response.json()) as T;
+    };
     const system = await api<{ configDir: string; checks: Array<{ id: string }> }>('/api/system');
     expect(system.configDir).toContain(join(prefix, 'lib', 'node_modules', 'autofactory', 'assets'));
     expect(system.checks.map((c) => c.id)).toContain('git');

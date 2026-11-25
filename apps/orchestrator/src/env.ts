@@ -5,7 +5,7 @@ import { z } from 'zod';
 const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1),
   FACTORY_SECRET_KEY: z.string().min(1),
-  FACTORY_ADMIN_TOKEN: z.string().min(1),
+  FACTORY_ADMIN_TOKEN: z.string().default(''),
   FACTORY_HOME: z.string().default(join(homedir(), '.factory')),
   FACTORY_PUBLIC_URL: z.string().url().optional(),
   /** docs/decisions/0017: seconds between reconcile polls per binding; the only pickup path without webhooks. */

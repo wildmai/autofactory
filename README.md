@@ -32,7 +32,7 @@ commands, logs and settings.
 ```sh
 pnpm install
 docker compose up -d          # Postgres on 5432 (or a local Postgres 16, docs/decisions/0002)
-cp .env.example .env          # fill FACTORY_SECRET_KEY and FACTORY_ADMIN_TOKEN
+cp .env.example .env          # fill FACTORY_SECRET_KEY; optionally set FACTORY_ADMIN_TOKEN for login
 pnpm dev                      # orchestrator :7300, console :7310 (Vite)
 pnpm factory                  # or: the CLI from source, with its own ~/.factory and embedded Postgres
 ```

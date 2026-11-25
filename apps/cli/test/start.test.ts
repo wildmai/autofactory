@@ -125,8 +125,11 @@ describe('startFactory', () => {
     ]);
     expect(lines.join('\n')).toContain('its project.slug is "other", but the folder is "wrong"');
 
-    const token = readEnvFile(join(home, 'factory.env')).FACTORY_ADMIN_TOKEN!;
-    expect(f.signInUrl).toContain(`#token=${encodeURIComponent(token)}`);
+    expect(readEnvFile(join(home, 'factory.env')).FACTORY_ADMIN_TOKEN).toBeUndefined();
+    expect(f.signInUrl).toBe(f.url);
+    printer((s) => lines.push(s)).banner(f, { envFile: join(home, 'factory.env') });
+    expect(lines.join('\n')).not.toContain('Sign in');
+    expect((await f.app.server!.inject({ method: 'GET', url: '/api/projects' })).statusCode).toBe(200);
     const server = f.app.server!;
     expect((await server.inject({ method: 'GET', url: '/health' })).json()).toMatchObject({ ok: true });
     const page = await server.inject({ method: 'GET', url: '/settings' });
@@ -137,9 +140,34 @@ describe('startFactory', () => {
     const logs = await server.inject({
       method: 'GET',
       url: '/api/logs',
-      headers: { authorization: `Bearer ${token}` },
     });
     expect(logs.json().map((r: { msg: string }) => r.msg)).toContain('harness versions');
     expect(readFileSync(f.logFile!, 'utf8')).toContain('"msg":"harness versions"');
   }, 60_000);
+
+  it('requires login and prints sign-in links when an admin token is configured', async () => {
+    await f?.stop();
+    const home = tmp('factory-start-auth-');
+    const token = 'configured-admin-token';
+    f = await startFactory({
+      home,
+      port: 0,
+      out: printer(() => {}),
+      env: {
+        FACTORY_DATABASE_URL: TEST_DATABASE_URL,
+        FACTORY_ADMIN_TOKEN: token,
+        FACTORY_FAKE_HARNESS: FAKE_HARNESS_DIR,
+        FACTORY_CLAUDE_AGENT_FILES: '0',
+        LOG_LEVEL: 'silent',
+      },
+    });
+    expect(f.signInUrl).toBe(`${f.url}/#token=${encodeURIComponent(token)}`);
+    expect((await f.app.server!.inject({ method: 'GET', url: '/api/projects' })).statusCode).toBe(401);
+    const lines: string[] = [];
+    const out = printer((line) => lines.push(line));
+    out.banner(f, { envFile: join(home, 'factory.env') });
+    expect(lines.join('\n')).toContain(`Sign in   ${f.signInUrl}`);
+    out.banner({ ...f, publicUrl: 'https://factory.example.com' }, { envFile: join(home, 'factory.env') });
+    expect(lines.join('\n')).toContain(`https://factory.example.com/#token=${token}`);
+  });
 });

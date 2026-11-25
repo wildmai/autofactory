@@ -49,7 +49,9 @@ function quote(v: string): string {
 
 const HEADER = `# Software Factory settings, written by \`factory init\` / \`factory start\`.
 # FACTORY_SECRET_KEY encrypts the tracker tokens stored in the database: back this file up and never change it.
-# FACTORY_ADMIN_TOKEN signs in to the console. Other settings: \`factory help\`.
+# Console login is disabled by default. Set FACTORY_ADMIN_TOKEN to a nonempty token to enable it.
+# FACTORY_ADMIN_TOKEN=
+# Other settings: \`factory help\`.
 # FACTORY_DATABASE_URL=postgres://user:pass@host:5432/factory   (unset = embedded Postgres in this folder)
 # JEV_API_KEY=
 # FACTORY_POLL_SECONDS=300   (how often GitHub/Linear are checked for labelled issues without webhooks; min 30)
@@ -61,7 +63,6 @@ export function ensureEnvFile(home: string): { file: string; created: boolean } 
   const existing = readEnvFile(file);
   const missing: Record<string, string> = {};
   if (!existing.FACTORY_SECRET_KEY) missing.FACTORY_SECRET_KEY = randomBytes(32).toString('base64');
-  if (!existing.FACTORY_ADMIN_TOKEN) missing.FACTORY_ADMIN_TOKEN = randomBytes(24).toString('base64url');
   if (!existing.FACTORY_PG_PASSWORD) missing.FACTORY_PG_PASSWORD = randomBytes(18).toString('base64url');
   const created = !existsSync(file);
   if (created) {

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadEnv } from '../src/env';
+import { buildServer } from '../src/http/server';
 import { parseMode } from '../src/main';
 import { ADMIN_TOKEN, type TestApp, createTestApp, skeleton } from '../src/testing';
 
@@ -50,6 +51,28 @@ describe('http server', () => {
     ).toBe(400);
   });
 
+  it('allows API reads and writes without a session when login is disabled', async () => {
+    const server = await buildServer({
+      ctx: { ...app.ctx, env: { ...app.ctx.env, FACTORY_ADMIN_TOKEN: '' } },
+      version: 'test',
+      listeners: new Set(),
+    });
+    try {
+      expect((await server.inject({ method: 'GET', url: '/api/projects' })).statusCode).toBe(200);
+      const created = await server.inject({
+        method: 'POST',
+        url: '/api/projects',
+        payload: { config: { project: { slug: 'no-login', name: 'No login' } } },
+      });
+      expect(created.statusCode).toBe(201);
+      const session = await server.inject({ method: 'POST', url: '/api/session' });
+      expect(session.json()).toEqual({ ok: true });
+      expect(session.headers['set-cookie']).toBeUndefined();
+    } finally {
+      await server.close();
+    }
+  });
+
   it('rejects webhooks with a bad signature', async () => {
     const res = await app.server!.inject({
       method: 'POST',
@@ -76,6 +99,11 @@ describe('env and flags', () => {
   });
   it('names missing variables', () => {
     expect(() => loadEnv({})).toThrow(/DATABASE_URL/);
+  });
+  it('disables login for an unset or empty admin token and preserves configured tokens', () => {
+    expect(loadEnv({ ...base, FACTORY_ADMIN_TOKEN: undefined }).FACTORY_ADMIN_TOKEN).toBe('');
+    expect(loadEnv({ ...base, FACTORY_ADMIN_TOKEN: '' }).FACTORY_ADMIN_TOKEN).toBe('');
+    expect(loadEnv(base).FACTORY_ADMIN_TOKEN).toBe('t');
   });
   it('parses --mode', () => {
     expect(parseMode([])).toBe('all');

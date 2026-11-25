@@ -210,7 +210,9 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
     });
   }
 
-  const signInUrl = `${base}/#token=${encodeURIComponent(appEnv.FACTORY_ADMIN_TOKEN)}`;
+  const signInUrl = appEnv.FACTORY_ADMIN_TOKEN
+    ? `${base}/#token=${encodeURIComponent(appEnv.FACTORY_ADMIN_TOKEN)}`
+    : base;
   // Docs/decisions/0060: the embedded database is this factory's alone, so it keeps a nightly backup of it.
   const stopBackups = pgOptions ? scheduleBackups(app.ctx.database.pool, home, app.ctx.logger) : () => {};
   let stopped = false;

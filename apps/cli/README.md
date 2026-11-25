@@ -16,7 +16,7 @@ On its first run, `factory`:
 1. creates `~/.factory/factory.env` with new secrets,
 2. starts a built-in PostgreSQL 16 in `~/.factory/postgres`,
 3. starts the orchestrator and web console on http://127.0.0.1:7300,
-4. opens a sign-in link in your browser. The setup wizard checks your machine, connects a repository and its
+4. opens the console in your browser. The setup wizard checks your machine, connects a repository and its
    tracker, and verifies access.
 
 Then add the `factory` label to an issue. The console's Monitor shows the work, and the factory comments on the
@@ -111,6 +111,7 @@ current folder or a `DATABASE_URL` meant for another app.
 | `FACTORY_CADDY_BIN` | `caddy` on the PATH |
 | `FACTORY_POLL_SECONDS` | `300`: how often each GitHub or Linear binding is checked for labelled issues and new comments; at least `30` |
 | `JEV_API_KEY` | unset: the supervisor agent makes the triage and acceptance judgments |
+| `FACTORY_ADMIN_TOKEN` | unset or empty: no login required; set a nonempty token to enable console and API authentication |
 | `LOG_LEVEL`, `FACTORY_LOG_FORMAT`, `FACTORY_LOG_FILE` | `info`, by terminal, `~/.factory/logs/factory.log` |
 | `FACTORY_NOTIFY_WEBHOOK`, `FACTORY_SMTP_URL`, `FACTORY_NOTIFY_EMAIL` | notifications on escalation and approval |
 | `FACTORY_FEISHU_CLI` | unset. A bot-only `lark-cli` wrapper: questions, escalations and approvals go to a Feishu group, and replies there answer them (docs/decisions/0054) |

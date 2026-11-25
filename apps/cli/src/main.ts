@@ -259,8 +259,12 @@ export async function main(argv: string[]): Promise<number> {
     case 'token': {
       const settings = readEnvFile(join(home, ENV_FILE));
       const token = process.env.FACTORY_ADMIN_TOKEN ?? settings.FACTORY_ADMIN_TOKEN;
-      if (!token)
-        throw new Error(`No admin token yet; run \`factory start\` or \`factory init\` (home ${home}).`);
+      if (!token) {
+        process.stdout.write(
+          `Console login is disabled. Set FACTORY_ADMIN_TOKEN in ${join(home, ENV_FILE)} to enable it.\n`,
+        );
+        return 0;
+      }
       const bind = v.port ? `127.0.0.1:${v.port}` : (settings.FACTORY_BIND ?? `127.0.0.1:${DEFAULT_PORT}`);
       const gateway = gatewayFrom({ ...settings, ...process.env });
       const publicUrl =

@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import { type Server, createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, parse, resolve } from 'node:path';
 import { parseFactoryConfig } from '@factory/registry';
 import { describe, expect, it } from 'vitest';
 import {
@@ -212,7 +212,7 @@ describe('factory uninstall (0041)', () => {
   });
 
   it('refuses a folder that holds the home folder or is not a factory home', async () => {
-    expect(() => assertRemovableHome('/')).toThrow(/holds your home folder/);
+    expect(() => assertRemovableHome(parse(homedir()).root)).toThrow(/holds your home folder/);
     expect(() => assertRemovableHome(homedir())).toThrow(/holds your home folder/);
     const other = tmp('not-factory-');
     writeFileSync(join(other, 'precious.txt'), 'x');
@@ -239,10 +239,17 @@ describe('factory.env', () => {
     expect(first.created).toBe(true);
     const env = readEnvFile(first.file);
     expect(Buffer.from(env.FACTORY_SECRET_KEY!, 'base64')).toHaveLength(32);
-    expect(env.FACTORY_ADMIN_TOKEN!.length).toBeGreaterThan(20);
-    expect(statSync(first.file).mode & 0o777).toBe(0o600);
+    expect(env.FACTORY_ADMIN_TOKEN).toBeUndefined();
+    expect(statSync(first.file).mode & 0o777).toBe(process.platform === 'win32' ? 0o666 : 0o600);
     expect(ensureEnvFile(home).created).toBe(false);
     expect(readEnvFile(first.file)).toEqual(env);
+  });
+
+  it.each(['', 'configured-token'])('preserves an explicit admin token setting (%j)', (token) => {
+    const home = tmp('factory-home-');
+    writeEnvValues(join(home, 'factory.env'), { FACTORY_ADMIN_TOKEN: token });
+    ensureEnvFile(home);
+    expect(readEnvFile(join(home, 'factory.env')).FACTORY_ADMIN_TOKEN).toBe(token);
   });
 
   it('updates and removes keys, keeping comments and quoting values', () => {
@@ -270,8 +277,8 @@ describe('factory.env', () => {
   });
 
   it('resolves the home folder from the flag, FACTORY_HOME or ~/.factory', () => {
-    expect(resolveHome('/x/y', {})).toBe('/x/y');
-    expect(resolveHome(undefined, { FACTORY_HOME: '/srv/f' })).toBe('/srv/f');
+    expect(resolveHome('/x/y', {})).toBe(resolve('/x/y'));
+    expect(resolveHome(undefined, { FACTORY_HOME: '/srv/f' })).toBe(resolve('/srv/f'));
     expect(resolveHome(undefined, {})).toMatch(/\.factory$/);
   });
 });
@@ -432,8 +439,8 @@ describe('assets and platforms', () => {
   it('finds the seed config, migrations and console in the repository', () => {
     const a = findAssets(join(import.meta.dirname, '../src'));
     expect(a.packaged).toBe(false);
-    expect(a.configDir).toMatch(/\/config$/);
-    expect(a.migrationsDir).toMatch(/packages\/db\/drizzle$/);
+    expect(a.configDir).toBe(join(import.meta.dirname, '../../../config'));
+    expect(a.migrationsDir).toBe(join(import.meta.dirname, '../../../packages/db/drizzle'));
     expect(a.version).toMatch(/^\d+\.\d+\.\d+/);
   });
 

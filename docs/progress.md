@@ -1201,3 +1201,9 @@ Windows scratch guidance supplies a native path that file tools can use directly
 The five TODO unit tests, 41 harness tests and the report recovery end-to-end regression passed.
 Type checking, lint and npm packaging passed.
 See [decision 0099](decisions/0099-current-step-report-ids.md).
+Minor findings preserve the first-output checkpoint and the supervisor receives the current approved TODO from the event ledger.
+Retry lookup also retains incomplete legacy reports whose parent run was stored as succeeded.
+The legacy-report regression and five targeted execution and routing regressions passed.
+The complete 0.11.13 TODO, findings and team suite passed all 24 scenarios.
+The live run verified s1 at 21:34 and automatically escalated at 21:45 after s2's no-output checkpoint and an interrupted supervisor decision.
+See [decision 0100](decisions/0100-first-output-and-step-decisions.md).

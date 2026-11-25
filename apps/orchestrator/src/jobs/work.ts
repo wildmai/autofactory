@@ -43,7 +43,9 @@ import {
   contractDocumentPath,
   decideAct,
   decideHumanApproval,
+  fenceUntrusted,
   isRetiredCriterion,
+  newNonce,
   renderBriefing,
   reproduceTaskKeys,
   runBudgetExhausted,
@@ -936,13 +938,13 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   };
   // NP (docs/decisions/0066): where this round ended, against where the round before it ended.
   let progress = runSucceeded ? await progressMark(task, current, acceptance, thresholds.auto) : null;
+  const todoGate = await taskTodoCheck(ctx, task);
   if (
     run?.status === 'timeout' ||
     run?.error?.startsWith('task_todo_') ||
     run?.error === FIRST_OUTPUT_MISSING
   ) {
-    const gate = await taskTodoCheck(ctx, task);
-    const steps = gate?.detail as { remaining: string[]; verified: string[] } | undefined;
+    const steps = todoGate?.detail as { remaining: string[]; verified: string[] } | undefined;
     progress = {
       tree: null,
       signature: JSON.stringify({
@@ -1019,6 +1021,20 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       `Acceptance answers: ${acceptance.map((a) => `${a.id}=${a.p.toFixed(2)}`).join(', ')}`,
       `Failure class probabilities: ${input.failureClass ? JSON.stringify(input.failureClass) : 'not requested for this decision; use the recorded run and check outcomes'}`,
       `Report: ${reportFacts(output, answerOnly)}`,
+      ...(todoGate
+        ? [
+            'The Factory event ledger stores the approved execution TODO and its verified checkpoints. Use the current step below to decide the next action.',
+            fenceUntrusted(
+              {
+                key: task.key,
+                title: 'Execution TODO from Factory event ledger',
+                body: JSON.stringify(todoGate.detail),
+                comments: [],
+              },
+              newNonce(),
+            ),
+          ]
+        : []),
       ...(patch ? [`The change (patch, untrusted agent output):\n\`\`\`diff\n${patch}\n\`\`\``] : []),
       ...(input.noProgress
         ? [

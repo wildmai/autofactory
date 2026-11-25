@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateAgainst } from '@factory/contracts';
+import { sql } from '@factory/db';
 import { afterEach, expect, it } from 'vitest';
 import { greetFiles, report } from './helpers';
 import { type Stack, edgeTest, featurePlan, startStack, turns } from './pdca';
@@ -145,13 +146,21 @@ it('compares step checkpoints on timeout and recovers an older report across an 
     if (!req.prompt.includes('Execute only step implement.')) return result;
     prompts.push(req.prompt);
     if (prompts.length > 2) return result;
+    if (prompts.length === 2) {
+      // Old executors stored an incomplete report as succeeded when a minor finding bypassed the checkpoint.
+      await stack!.app.ctx.db.execute(sql`update runs set status='succeeded' where status='timeout'
+        and output->'acceptance'->0->>'evidence'='candidate-probe-101'`);
+    }
     return {
       ...result,
       status: 'timeout',
       error: 'timed out before report',
       output:
         prompts.length === 1
-          ? report({ acceptance: [{ id: 'AC1', met: true, evidence: 'candidate-probe-101' }] })
+          ? report({
+              status: 'partial',
+              acceptance: [{ id: 'AC1', met: false, evidence: 'candidate-probe-101' }],
+            })
           : null,
     };
   };

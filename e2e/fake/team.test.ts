@@ -62,6 +62,17 @@ describe('a team toward one objective (0066)', () => {
               summary: 'No implementation exists. The first change is the greet function and its test.',
               files_changed: [],
               acceptance: [{ id: 'AC1', met: false, evidence: 'No changed files.' }],
+              findings: [
+                {
+                  severity: 'minor',
+                  file: 'README.md',
+                  line: null,
+                  title: 'Clarify future path ownership',
+                  detail:
+                    'This wording can be clarified independently and does not block the current implementation.',
+                  criterion_id: null,
+                },
+              ],
             }),
           },
           {
@@ -85,6 +96,10 @@ describe('a team toward one objective (0066)', () => {
     const adapter = s.app.ctx.harnesses.claude_code;
     const run = adapter.run.bind(adapter);
     vi.spyOn(adapter, 'run').mockImplementation((req, onEvent, signal) => {
+      if (req.role.id === 'supervisor' && req.prompt.includes('Mode: recover')) {
+        expect(req.prompt).toContain('Execution TODO from Factory event ledger');
+        expect(req.prompt).toContain('"current":{"key":"step1"');
+      }
       const proof = req.firstOutput;
       return run(proof ? { ...req, firstOutput: { ...proof, afterMs: 1800 } } : req, onEvent, signal);
     });

@@ -114,6 +114,7 @@ export async function taskTodoCheck(ctx: AppContext, task: TaskRow): Promise<Che
     detail: {
       remaining: remaining.map((step) => step.key),
       verified: plan.tasks.filter((step) => verified.has(step.key)).map((step) => step.key),
+      current: remaining[0] ?? null,
     },
     logPath: null,
   };
@@ -453,8 +454,7 @@ export async function runTaskTodos(
             run_id: string;
           }>(sql`
       select e.data->>'base' as base, e.run_id, r.error,
-        case when (r.status in ('invalid_output','timeout') or r.error='first_output_missing')
-          and not exists (select 1 from events n where n.run_id=e.run_id and n.type='task.todo.started' and n.id>e.id)
+        case when not exists (select 1 from events n where n.run_id=e.run_id and n.type='task.todo.started' and n.id>e.id)
           then r.output end as output,
         (select i.data->>'transcript' from events i where i.run_id=e.run_id and i.id>e.id
           and i.type='task.todo.invocation' and i.data->>'reportOnly'='false'
@@ -662,12 +662,13 @@ export async function runTaskTodos(
           : report.status === 'done' && stepReportErrors(report, step.acceptance).length === 0;
       const needsAnswer =
         'status' in report && report.status === 'blocked' && report.open_questions.length > 0;
+      const blockingFindings = report.findings.filter((finding) => finding.severity !== 'minor');
       if (
         result.firstOutputMissing &&
         !claimsOk &&
         !needsAnswer &&
         !result.permissionDenials?.length &&
-        !report.findings.length &&
+        !blockingFindings.length &&
         !('wait' in report && report.wait)
       )
         return { ...result, usage, argv, transcriptPath };
@@ -702,10 +703,10 @@ export async function runTaskTodos(
           (c) => !c.ok && c.required && (c.name === 'forbidden_paths' || c.detail?.exit_code === 127),
         ) ||
         ('wait' in report && report.wait) ||
-        (report.findings.length &&
+        (blockingFindings.length &&
           (!claimsOk ||
             (gaps.length &&
-              report.findings.some(
+              blockingFindings.some(
                 (finding) => pathViolations([finding.file], task.allowedPaths, []).length > 0,
               ))));
       if (externalBlock) {

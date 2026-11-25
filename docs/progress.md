@@ -1168,3 +1168,14 @@ The decision supervisor reads the task worktree directly.
 The 62 focused unit tests passed, including the reproduced wrap-up scope failure and repair timeout.
 The eleven fake TODO end-to-end scenarios passed and the three affected integration scenarios passed again after constraining the plan schema.
 See the [t3 incident timeline](reviews/2026-11-25-t3-stall.md) and [decision 0096](decisions/0096-todo-scope-and-decision-context.md).
+
+## autofactory 0.11.12
+
+Current-step execution receives the approved assignment, relevant findings and concise handoffs without the parent's historical gate failures.
+A timeout retains older evidence for the same step, and Act compares independently verified step keys before another retry.
+A checked candidate survives interrupted verification so the next attempt can resume the review against the same clean commit.
+The first-output checkpoint fits within the step deadline and recognizes a successful declared probe.
+Claude's empty wait object now maps to the domain's null timer and incomplete usage is marked in the run and console.
+The regression scenarios cover repeated timeouts, interrupted verification, actual blocking questions and unchanged acceptance gates.
+Type checks, lint, packaging and 130 targeted unit tests passed.
+See [decision 0097](decisions/0097-step-evidence-and-retry.md).

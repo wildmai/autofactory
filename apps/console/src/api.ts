@@ -125,7 +125,7 @@ export type Run = {
   sessionId: string | null;
   startedAt: string | null;
   endedAt: string | null;
-  usage: { cost_usd?: number } | null;
+  usage: { cost_usd?: number; incomplete?: boolean } | null;
   output: Record<string, unknown> | null;
   error: string | null;
 };

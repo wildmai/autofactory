@@ -225,6 +225,13 @@ describe('a team toward one objective (0066)', () => {
         turns.task('be', greetFiles, {
           status: 'blocked',
           open_questions: ['Does the old test still pass?'],
+          acceptance: [
+            {
+              id: 'AC1',
+              met: false,
+              evidence: 'The required behavior has not yet been confirmed against the old suite.',
+            },
+          ],
         }),
         // The second recover briefing carries the agent's answer.
         {

@@ -33,6 +33,63 @@ const stop = {
   },
 };
 
+it('compares step checkpoints on timeout and recovers an older report across an empty attempt', async () => {
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(parent),
+      {
+        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        report: { ...parent, tasks: [step('implement')] },
+      },
+      { ...execution('implement', {}), times: 2 },
+      execution('implement', greetFiles),
+      {
+        when: { prompt_includes: 'Mode: recover' },
+        report: {
+          action: 'retry',
+          reason: 'Use the recorded probe to implement the assigned behavior.',
+          rework_instructions: null,
+          question_for_human: null,
+          investigate: null,
+        },
+      },
+      turns.task('qa', edgeTest),
+      turns.review('rv'),
+    ],
+  });
+  const adapter = stack.app.ctx.harnesses.claude_code;
+  const run = adapter.run.bind(adapter);
+  const prompts: string[] = [];
+  adapter.run = async (req, publish, signal) => {
+    const result = await run(req, publish, signal);
+    if (!req.prompt.includes('Execute only step implement.')) return result;
+    prompts.push(req.prompt);
+    if (prompts.length > 2) return result;
+    return {
+      ...result,
+      status: 'timeout',
+      error: 'timed out before report',
+      output:
+        prompts.length === 1
+          ? report({ acceptance: [{ id: 'AC1', met: true, evidence: 'candidate-probe-101' }] })
+          : null,
+    };
+  };
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'awaiting_approval');
+  const d = await stack.detail(issue.externalKey);
+  expect(prompts).toHaveLength(3);
+  expect(prompts[2]).toContain('candidate-probe-101');
+  expect(prompts[2]).not.toContain('## The team');
+  expect(prompts[2]).not.toContain('## Rework:');
+  const backend = d.tasks.find((t) => t.key === 'be')!;
+  expect(d.decisions.filter((x) => x.taskId === backend.id).map((x) => x.ruleId)).toEqual([
+    'R2',
+    'R14',
+    'R5',
+  ]);
+});
+
 it('plans before work and resumes the first unverified TODO without repeating its verified predecessor', async () => {
   stack = await startStack(scratch, [], {
     turns: [
@@ -67,6 +124,31 @@ it('plans before work and resumes the first unverified TODO without repeating it
     'edge',
     'edge',
   ]);
+});
+
+it('retries interrupted independent verification on the unchanged candidate without redoing implementation', async () => {
+  stack = await startStack(scratch, [], {
+    turns: [turns.plan(parent), turns.task('be', greetFiles), turns.task('qa', edgeTest), turns.review('rv')],
+  });
+  const adapter = stack.app.ctx.harnesses.claude_code;
+  const run = adapter.run.bind(adapter);
+  let executions = 0;
+  let verifications = 0;
+  adapter.run = async (req, publish, signal) => {
+    if (req.role.id === 'backend' && req.prompt.includes('Mode: task TODO execution')) executions++;
+    const result = await run(req, publish, signal);
+    if (
+      req.role.id === 'backend' &&
+      req.prompt.includes('Mode: task TODO verification') &&
+      ++verifications === 1
+    )
+      return { ...result, status: 'timeout', error: 'verification timed out', output: null };
+    return result;
+  };
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'awaiting_approval');
+  expect(executions).toBe(1);
+  expect(verifications).toBe(2);
 });
 
 it('rejects incomplete acceptance coverage before any implementation turn', async () => {

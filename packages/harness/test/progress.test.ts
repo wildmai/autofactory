@@ -165,6 +165,31 @@ describe('wrap-up turn', () => {
     expect(Date.now() - started).toBeLessThan(8_000);
   });
 
+  it('recognizes a successful declared probe at the checkpoint without a repository edit', async () => {
+    const cmd = 'node -v';
+    const sc = scenario({
+      turns: [
+        {
+          events: [{ type: 'tool', name: 'Bash', input: { command: cmd } }],
+          sleep_ms: 2600,
+          report: validReport,
+        },
+      ],
+    });
+    const r = await claude().run(
+      request(gitRepo(), {
+        env: { FAKE_SCENARIO: sc },
+        timeoutMs: 10_000,
+        firstOutput: { afterMs: 1800, hasChanged: async () => false, evidenceCommands: [cmd] },
+      }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('succeeded');
+    expect(r.firstOutputMissing).toBe(false);
+    expect(r.argv).not.toContain('--resume');
+  });
+
   it('keeps the unverified report and identifies a repair interrupted by the deadline', async () => {
     const sc = scenario({
       turns: [

@@ -765,7 +765,9 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
                     <span className="s13">{task.cycle}</span>
                   </div>
                   <div className="fact">
-                    <span>Spend</span>
+                    <span>
+                      {taskRuns.some((r) => r.usage?.incomplete) ? 'Recorded spend (partial)' : 'Spend'}
+                    </span>
                     <span className="s13">{money(spend)}</span>
                   </div>
                   <div className="fact" style={{ flexBasis: '100%' }}>

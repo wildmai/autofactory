@@ -63,7 +63,7 @@ export type RunRequest = {
   /** When the work turn ends and a wrap-up turn asks for the report; absent: defaultWrapUp (docs/decisions/0066). */
   wrapUp?: WrapUpPolicy;
   /** Writing tasks supply a worktree check for the first observable output of this attempt. */
-  firstOutput?: { afterMs: number; hasChanged: () => Promise<boolean> };
+  firstOutput?: { afterMs: number; hasChanged: () => Promise<boolean>; evidenceCommands?: string[] };
   /**
    * Docs/decisions/0080: people's decisions on calls this session deferred. With them the run resumes the session
    * with no prompt, and the approval hook answers the pending call from them.
@@ -81,6 +81,8 @@ export type Usage = {
   outputTokens: number;
   costUsd: number;
   costSource: 'reported' | 'estimated';
+  /** Productive CLI turns ended without final accounting. The cost is a known subtotal. */
+  incomplete?: boolean;
   /** Claude: the session's cost at the end of the run, earlier runs included (docs/decisions/0030). */
   sessionCostUsd?: number;
 };

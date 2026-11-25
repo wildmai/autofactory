@@ -1,4 +1,3 @@
-import { harnessSchema } from '@factory/contracts';
 import {
   AGENTS_FILE_SINCE,
   agentName,
@@ -7,8 +6,8 @@ import {
   runAgentDefinition,
   versionAtLeast,
 } from './agents';
-import { CliAdapter, type LineInfo, jsonFromText } from './cli-adapter';
-import { type RunPaths, type SecretResolver, materializeClaude } from './materialize';
+import { CliAdapter, type LineInfo, type TurnState, jsonFromText } from './cli-adapter';
+import { type RunPaths, type SecretResolver, claudeSchema, materializeClaude } from './materialize';
 import { WRITE_TOOLS, isUnrestricted, ruleTool, suggestRule } from './tool-rules';
 import type { HarnessEvent, RunRequest, Usage } from './types';
 
@@ -143,7 +142,7 @@ export function buildClaudeArgv(
     'stream-json',
     '--verbose',
     '--json-schema',
-    JSON.stringify(harnessSchema(req.outputSchema as Record<string, unknown>)),
+    JSON.stringify(claudeSchema(req.outputSchema as Record<string, unknown>)),
     // Docs/decisions/0072: the role's agent (the factory's norms and the role's prompt) is the system prompt.
     ...(features.agents
       ? ['--agents', paths.agentsPath, '--agent', agentName(req.role.id)]
@@ -431,6 +430,21 @@ export class ClaudeCodeAdapter extends CliAdapter {
 
   protected parseLine(line: string): LineInfo {
     return parseClaudeLine(line);
+  }
+
+  protected override readOutput(paths: RunPaths, turn: TurnState, req: RunRequest): unknown {
+    const output = super.readOutput(paths, turn, req);
+    if (
+      (req.outputSchema as { title?: string }).title !== 'WorkReport' ||
+      !output ||
+      typeof output !== 'object' ||
+      !('wait' in output)
+    )
+      return output;
+    const wait = output.wait;
+    return wait && typeof wait === 'object' && !Array.isArray(wait) && !Object.keys(wait).length
+      ? { ...output, wait: null }
+      : output;
   }
 
   protected finishUsage(u: Usage): Usage {

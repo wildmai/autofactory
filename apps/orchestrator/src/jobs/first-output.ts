@@ -28,6 +28,7 @@ export async function firstOutputCheck(
   cwd: string,
   allowed: string[],
   forbidden: string[],
+  afterMs = FIRST_OUTPUT_MS,
 ): Promise<NonNullable<RunRequest['firstOutput']>> {
   const readGit = async (...args: string[]) =>
     (await git('git', ['--no-optional-locks', ...args], { cwd, timeout: 10_000 })).stdout;
@@ -42,7 +43,7 @@ export async function firstOutputCheck(
   const initial = new Map<string, string>();
   for (const path of changed) initial.set(path, await content(join(cwd, path)));
   return {
-    afterMs: FIRST_OUTPUT_MS,
+    afterMs,
     async hasChanged() {
       const commits = await readGit('diff', '--name-only', '--no-renames', '-z', head.trim(), 'HEAD');
       if (commits.split('\0').filter(Boolean).some(inScope)) return true;

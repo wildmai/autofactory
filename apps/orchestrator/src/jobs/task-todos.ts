@@ -13,7 +13,7 @@ import { checkCacheFor } from '../check-cache';
 import { type AppContext, type ProjectRow, loadProject } from '../context';
 import { projectPath } from '../project-dir';
 import { overBudget, refreshSpent } from '../spend';
-import { firstOutputCheck } from './first-output';
+import { FIRST_OUTPUT_MS, firstOutputCheck } from './first-output';
 
 type VerifiedStep = {
   key: string;
@@ -96,7 +96,10 @@ export async function taskTodoCheck(ctx: AppContext, task: TaskRow): Promise<Che
     summary: remaining.length
       ? `TODO evidence still missing for ${remaining.map((step) => step.key).join(', ')}.`
       : `All ${plan.tasks.length} TODO steps have verified evidence.`,
-    detail: { remaining: remaining.map((step) => step.key) },
+    detail: {
+      remaining: remaining.map((step) => step.key),
+      verified: plan.tasks.filter((step) => verified.has(step.key)).map((step) => step.key),
+    },
     logPath: null,
   };
 }
@@ -243,9 +246,22 @@ export async function runTaskTodos(
     const remaining =
       req.role.budget.max_cost_usd === null ? null : req.role.budget.max_cost_usd - usage.costUsd;
     if (remaining !== null && remaining < 0.01) return failure('run_budget_exceeded');
+    const timeoutMs = Math.max(1, Math.min(deadline - Date.now(), minutes * 60_000));
+    const afterMs = Math.min(FIRST_OUTPUT_MS, Math.floor(timeoutMs / 2));
+    const evidenceCommands = step?.acceptance
+      .filter((c) => c.verify === 'command')
+      .flatMap((c) => Array.from(c.text.matchAll(/`([^`\n]+)`/g), (match) => match[1]!));
     const firstOutput =
-      step?.allowed_paths.length && req.firstOutput
-        ? await firstOutputCheck(req.cwd, step.allowed_paths, config.policies.forbidden_paths)
+      step &&
+      !reportOnly &&
+      req.role.outputSchema === 'work_report' &&
+      (step.allowed_paths.length || evidenceCommands?.length)
+        ? {
+            ...(step.allowed_paths.length
+              ? await firstOutputCheck(req.cwd, step.allowed_paths, config.policies.forbidden_paths, afterMs)
+              : { afterMs, hasChanged: async () => false }),
+            evidenceCommands,
+          }
         : undefined;
     const result = await adapter.run(
       {
@@ -269,7 +285,7 @@ export async function runTaskTodos(
         canDefer: !reportOnly && req.canDefer,
         briefingOnly: reportOnly,
         firstOutput,
-        timeoutMs: Math.max(1, Math.min(deadline - Date.now(), minutes * 60_000)),
+        timeoutMs,
         role: {
           ...req.role,
           ...(reportOnly ? { effort: 'medium' as const } : {}),
@@ -283,6 +299,7 @@ export async function runTaskTodos(
     usage.inputTokens += result.usage.inputTokens;
     usage.outputTokens += result.usage.outputTokens;
     usage.costUsd += result.usage.costUsd;
+    if (result.usage.incomplete) usage.incomplete = true;
     if (result.usage.costSource === 'estimated') usage.costSource = 'estimated';
     usage.sessionCostUsd = result.usage.sessionCostUsd;
     argv.push(...result.argv);
@@ -300,7 +317,8 @@ export async function runTaskTodos(
           input_tokens: usage.inputTokens,
           output_tokens: usage.outputTokens,
           cost_usd: usage.costUsd,
-          cost_source: result.usage.costSource,
+          cost_source: usage.costSource,
+          ...(usage.incomplete ? { incomplete: true } : {}),
         },
         transcriptPath,
       })
@@ -317,6 +335,7 @@ export async function runTaskTodos(
   };
   const evidence = (title: string, body: string) =>
     fenceUntrusted({ key: task.key, title, body, comments: [] }, newNonce());
+  const resumedPlan = plan && saved ? saved : null;
   if (!plan) {
     const todoSchema = getSchema('plan');
     todoSchema.properties = {
@@ -395,75 +414,107 @@ export async function runTaskTodos(
   for (const step of plan.tasks) {
     if (verified.some((done) => done.key === step.key)) continue;
     if (!(await stillRunning())) return failure('cancelled');
-    const starts =
-      saved && state?.cycle === task.cycle
-        ? await ctx.db
-            .select()
-            .from(events)
-            .where(and(eq(events.taskId, task.id), eq(events.type, 'task.todo.started')))
-            .orderBy(asc(events.id))
-        : [];
-    const priorStart = starts.findLast(
-      (event) => event.id > saved!.id && (event.data as { key?: string }).key === step.key,
-    );
-    const base =
-      (priorStart?.data as { base?: string } | undefined)?.base ??
-      (await git('git', ['rev-parse', 'HEAD'], { cwd: req.cwd })).stdout.trim();
+    const starts = resumedPlan
+      ? (
+          await ctx.db.execute<{ base: string; output: unknown; error: string | null }>(sql`
+      select e.data->>'base' as base, case when r.status in ('invalid_output','timeout') then r.output end as output, r.error
+      from events e left join runs r on r.id=e.run_id
+      where e.task_id=${task.id} and e.id>${resumedPlan.id} and e.type='task.todo.started'
+        and e.data->>'cycle'=${String(task.cycle)} and e.data->>'key'=${step.key}
+      order by e.id desc`)
+        ).rows
+      : [];
+    const base = starts[0]?.base ?? (await git('git', ['rev-parse', 'HEAD'], { cwd: req.cwd })).stdout.trim();
+    const candidateEvent =
+      starts.length && resumedPlan && !req.approvals
+        ? (
+            await ctx.db.execute<{
+              type: string;
+              data: { commit?: string; report?: WorkReport | Review };
+            }>(sql`
+      select type,data from events where task_id=${task.id} and id>${resumedPlan.id}
+        and data->>'cycle'=${String(task.cycle)} and data->>'key'=${step.key}
+        and type in ('task.todo.candidate','task.todo.blocked') order by id desc limit 1`)
+          ).rows[0]
+        : null;
+    let pendingReview: WorkReport | Review | undefined;
+    if (candidateEvent?.type === 'task.todo.candidate' && candidateEvent.data.report) {
+      const head = (await git('git', ['rev-parse', 'HEAD'], { cwd: req.cwd })).stdout.trim();
+      const dirty = (await git('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: req.cwd }))
+        .stdout;
+      if (
+        !dirty &&
+        head === candidateEvent.data.commit &&
+        validateAgainst(req.outputSchema, candidateEvent.data.report).ok
+      )
+        pendingReview = candidateEvent.data.report;
+    }
     await log('task.todo.started', { key: step.key, base });
     ctx.notify();
     let feedback: object | null = null;
-    if (priorStart?.runId) {
-      const [prior] = await ctx.db
-        .select({ output: runs.output, error: runs.error, status: runs.status })
-        .from(runs)
-        .where(eq(runs.id, priorStart.runId));
-      if (prior?.output && (prior.status === 'invalid_output' || prior.status === 'timeout'))
-        feedback = {
-          previousUnverifiedReport: prior.output,
-          error: prior.error,
-          instruction:
-            'Reuse relevant recorded evidence after checking it against the current worktree. Resolve missing evidence and clean up temporary probes. The previous report is not a verified checkpoint.',
-        };
+    const prior = starts.find((start) => start.output && validateAgainst(req.outputSchema, start.output).ok);
+    if (prior) {
+      const report = prior.output as WorkReport | Review;
+      feedback = {
+        previousUnverifiedReport:
+          'acceptance' in report
+            ? {
+                acceptance: report.acceptance.filter((claim) =>
+                  step.acceptance.some((criterion) => criterion.id === claim.id),
+                ),
+                files_changed: report.files_changed,
+              }
+            : report,
+        workingTree: (
+          await git('git', ['status', '--short', '--untracked-files=normal'], { cwd: req.cwd })
+        ).stdout.slice(0, 2000),
+        error: prior.error,
+      };
     }
     const failures = new Set<string>();
     for (let attempt = 0; attempt < 3; attempt++) {
-      const result = await invoke(
-        req.approvals && attempt === 0
-          ? ''
-          : [
-              executionBriefing(step),
-              'Mode: task TODO execution',
-              'Entry gate: a validated plan and verified earlier steps authorize only the current step within the supplied scope and budget. Exit gate: every current criterion has concrete evidence, required Factory checks pass, and independent evidence review approves. Fix gaps in your own scope and verify them before claiming done. Report scope, permission or environment blockers honestly; do not weaken criteria or change the contract to pass.',
-              `Execute only step ${step.key}. Return the task's report schema with evidence for this step's acceptance IDs. Preserve verified work. Report partial or blocked with the concrete missing evidence when you cannot finish.`,
-              'Stop using tools and report immediately when the current step has evidence. Report status for this step alone. When its criteria are met, return done with wait null even if later TODOs remain. Use wait only for a genuine external, time-dependent prerequisite of an unmet current criterion.',
-              evidence(
-                'Execution plan and verified steps',
-                JSON.stringify({
-                  current: step,
-                  verified: verified.map((done) => ({
-                    key: done.key,
-                    commit: done.commit,
-                    summary: done.report.summary.slice(0, 1200),
-                  })),
-                }),
-              ),
-              ...(feedback
-                ? [
-                    'Correct the failed exit gate for this step. Use the recorded work and evidence. Address the concrete gaps below without repeating completed investigation or changing verified steps. Return a complete updated report.',
-                    evidence('Exit-gate feedback', JSON.stringify(feedback)),
-                  ]
-                : []),
-            ].join('\n\n'),
-        req.outputSchema,
-        false,
-        Math.min(12, step.estimate_minutes),
-        !!req.approvals && attempt === 0,
-        req.role.outputSchema === 'work_report'
-          ? (output) => stepReportErrors(output as WorkReport, step.acceptance)
-          : undefined,
-        step,
-      );
-      if (result.status !== 'succeeded' || result.firstOutputMissing) {
+      const result: RunResult =
+        attempt === 0 && pendingReview
+          ? { ...failure(null, pendingReview), status: 'succeeded' }
+          : await invoke(
+              req.approvals && attempt === 0
+                ? ''
+                : [
+                    executionBriefing(step),
+                    'Mode: task TODO execution',
+                    'Entry gate: a validated plan and verified earlier steps authorize only the current step within the supplied scope and budget. Exit gate: every current criterion has concrete evidence, required Factory checks pass, and independent evidence review approves. Fix gaps in your own scope and verify them before claiming done. Report scope, permission or environment blockers honestly; do not weaken criteria or change the contract to pass.',
+                    `Execute only step ${step.key}. Return the task's report schema with evidence for this step's acceptance IDs. Preserve verified work. Report partial or blocked with the concrete missing evidence when you cannot finish.`,
+                    'Stop using tools and report immediately when the current step has evidence. Report status for this step alone. When its criteria are met, return done with wait null even if later TODOs remain. Use wait only for a genuine external, time-dependent prerequisite of an unmet current criterion.',
+                    evidence(
+                      'Execution plan and verified steps',
+                      JSON.stringify({
+                        current: step,
+                        verified: verified
+                          .filter((done) => step.depends_on.includes(done.key))
+                          .map((done) => ({
+                            key: done.key,
+                            commit: done.commit,
+                            summary: done.report.summary.slice(0, 1200),
+                          })),
+                      }),
+                    ),
+                    ...(feedback
+                      ? [
+                          'Correct the failed exit gate for this step. Use the recorded work and evidence. Address the concrete gaps below without repeating completed investigation or changing verified steps. Return a complete updated report.',
+                          evidence('Exit-gate feedback', JSON.stringify(feedback)),
+                        ]
+                      : []),
+                  ].join('\n\n'),
+              req.outputSchema,
+              false,
+              Math.min(12, step.estimate_minutes),
+              !!req.approvals && attempt === 0,
+              req.role.outputSchema === 'work_report'
+                ? (output) => stepReportErrors(output as WorkReport, step.acceptance)
+                : undefined,
+              step,
+            );
+      if (result.status !== 'succeeded') {
         await log('task.todo.blocked', {
           key: step.key,
           error: result.error ?? result.status,
@@ -477,6 +528,17 @@ export async function runTaskTodos(
         'verdict' in report
           ? !!report.summary.trim()
           : report.status === 'done' && stepReportErrors(report, step.acceptance).length === 0;
+      const needsAnswer =
+        'status' in report && report.status === 'blocked' && report.open_questions.length > 0;
+      if (
+        result.firstOutputMissing &&
+        !claimsOk &&
+        !needsAnswer &&
+        !result.permissionDenials?.length &&
+        !report.findings.length &&
+        !('wait' in report && report.wait)
+      )
+        return { ...result, usage, argv, transcriptPath };
       const candidate = await ws.commitAll(req.cwd, `factory: ${task.key} TODO ${step.key}`);
       const requiresTestEvidence =
         step.acceptance.some((criterion) => criterion.verify === 'test') ||
@@ -502,6 +564,7 @@ export async function runTaskTodos(
       ];
       // Permission, environment, scope and delegated findings require the existing routing rules.
       const externalBlock =
+        needsAnswer ||
         result.permissionDenials?.length ||
         outcomes.some(
           (c) => !c.ok && c.required && (c.name === 'forbidden_paths' || c.detail?.exit_code === 127),
@@ -510,8 +573,9 @@ export async function runTaskTodos(
         (report.findings.length && !claimsOk);
       if (externalBlock) {
         await log('task.todo.blocked', { key: step.key, report, checks: outcomes });
-        return { ...result, usage, argv, transcriptPath };
+        return { ...result, firstOutputMissing: false, usage, argv, transcriptPath };
       }
+      if (!gaps.length) await log('task.todo.candidate', { key: step.key, commit: candidate.commit, report });
       const readOnly = step.allowed_paths.length === 0 || item.kind === 'question';
       const committedPatch = await diffExcerpt(
         req.cwd,

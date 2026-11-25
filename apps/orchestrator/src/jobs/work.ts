@@ -105,7 +105,6 @@ import { markResumed, waitOf, waitOnTimer, wakeNote } from '../timers';
 import { checkerOn } from './checker';
 import { CONTRACT_ALIGNMENT, checkContractAlignment, contractGate } from './contract-alignment';
 import { findingsFor, markFixed, needsBranchSync, recheckFor, recordFindings, unrouteRun } from './findings';
-import { FIRST_OUTPUT_MS, firstOutputCheck } from './first-output';
 import { runTaskTodos, taskTodoCheck } from './task-todos';
 
 async function loadTask(db: Db, taskId: string): Promise<{ task: TaskRow; item: WorkItemRow }> {
@@ -352,7 +351,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         .from(tasks)
         .where(and(eq(tasks.planId, task.planId), inArray(tasks.key, task.dependsOn)))
     : [];
-  const dependencies = [];
+  const dependencies: Handoff[] = [];
   for (const d of deps) dependencies.push(await handoffOf(ctx, d));
   const plan = (
     await ctx.db.execute<{
@@ -423,19 +422,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   const timeoutMs = Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000;
   const expectsFiles =
     item.kind !== 'question' && role.outputSchema === 'work_report' && task.allowedPaths.length > 0;
-  const firstOutput =
-    expectsFiles && timeoutMs > FIRST_OUTPUT_MS
-      ? await firstOutputCheck(path, task.allowedPaths, config.policies.forbidden_paths).catch((err) => {
-          log.warn({ err }, 'could not snapshot the worktree for the first output checkpoint');
-          return undefined;
-        })
-      : undefined;
   const guidance: string[] = [];
-  if (firstOutput) {
-    guidance.push(
-      `Start with the smallest change within your task paths that advances an acceptance criterion. The first output checkpoint is at ${FIRST_OUTPUT_MS / 60_000} minutes. Record a blocker in the structured report if you cannot make a change. Preserve the existing work and verify each required behavior.`,
-    );
-  }
   if (expectsFiles && task.harness === 'claude_code') {
     guidance.push(
       'Use the Read tool on an existing file before you use Write or Edit on it. Keep temporary probes in $TMPDIR.',
@@ -531,7 +518,6 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         resumeSessionId: task.sessionId ?? undefined,
         resumeSessionCostUsd: await sessionCostBefore(ctx.db, task.sessionId),
         timeoutMs,
-        firstOutput,
         env: agentEnv(ctx, config),
         checkCommands: projectChecks.map((c) => c.command),
         container: sandboxFor(ctx.env, config, role),
@@ -542,8 +528,32 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       publish,
       controller.signal,
       (step) => {
+        const relevantPath = (file: string) =>
+          !step.allowed_paths.length || !pathViolations([file], step.allowed_paths, []).length;
+        const findings = briefingInput.rework?.findings?.flatMap((group) => {
+          const items = group.items.filter((finding) => relevantPath(finding.file));
+          return items.length ? [{ ...group, items, failedChecks: [] }] : [];
+        });
         const scoped = workerBriefing({
           ...briefingInput,
+          team: null,
+          project: null,
+          rework: {
+            findings,
+            recheck: briefingInput.rework?.recheck,
+            failedChecks: [],
+            lowAcceptance: [],
+            supervisorNote: null,
+          },
+          dependencies: dependencies.map((d) => ({
+            key: d.key,
+            title: d.title,
+            summary: d.summary.slice(0, 300),
+            files: d.files
+              ?.filter((file) => relevantPath(file) || contractDocumentPath(file) || specDocumentPath(file))
+              .slice(0, 12),
+          })),
+          issue: { ...briefingInput.issue, comments: [] },
           task: {
             ...briefingInput.task,
             goal: step.goal,
@@ -555,8 +565,11 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         });
         return [
           woke,
-          renderBriefing(scoped),
-          'Keep temporary probes in the run scratch directory. Remove any temporary files your attempts left in the worktree before reporting.',
+          renderBriefing({
+            ...scoped,
+            sections: scoped.sections.filter((section) => !['how', 'goal', 'output'].includes(section.name)),
+          }),
+          'Work only in this candidate and the run scratch directory ($TMPDIR). For a retry, resolve any leftover scratch files from your own attempts first. Preserve other changes. Use the prior evidence and verify only facts still missing or affected by candidate changes.',
         ]
           .filter(Boolean)
           .join('\n\n');
@@ -586,6 +599,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         output_tokens: result.usage.outputTokens,
         cost_usd: result.usage.costUsd,
         cost_source: result.usage.costSource,
+        ...(result.usage.incomplete ? { incomplete: true } : {}),
         ...(result.usage.sessionCostUsd !== undefined
           ? { session_cost_usd: result.usage.sessionCostUsd }
           : {}),
@@ -906,34 +920,20 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     checkerVerifies: checkerOn(item, project),
   };
   // NP (docs/decisions/0066): where this round ended, against where the round before it ended.
-  let progress = runSucceeded
-    ? await progressMark(task, current, acceptance, thresholds.auto)
-    : run?.error === FIRST_OUTPUT_MISSING
-      ? {
-          tree: null,
-          signature: JSON.stringify({ failed: ['first output checkpoint'], unmet: [], proved: [] }),
-        }
-      : null;
-  if (run?.error?.startsWith('task_todo_')) {
-    const proved = await ctx.db.execute<{
-      data: { report?: { acceptance?: Array<{ id: string; met: boolean }> } };
-    }>(sql`
-      select data from events where task_id = ${task.id} and type = 'task.todo.verified'
-      and data->>'cycle' = ${String(task.cycle)}`);
-    const verifiedIds = new Set(
-      proved.rows.flatMap(
-        (row) => row.data.report?.acceptance?.filter((claim) => claim.met).map((claim) => claim.id) ?? [],
-      ),
-    );
+  let progress = runSucceeded ? await progressMark(task, current, acceptance, thresholds.auto) : null;
+  if (
+    run?.status === 'timeout' ||
+    run?.error?.startsWith('task_todo_') ||
+    run?.error === FIRST_OUTPUT_MISSING
+  ) {
+    const gate = await taskTodoCheck(ctx, task);
+    const steps = gate?.detail as { remaining: string[]; verified: string[] } | undefined;
     progress = {
       tree: null,
       signature: JSON.stringify({
-        failed: ['task TODO verification'],
-        unmet: (task.acceptance as Array<{ id: string }>)
-          .map((criterion) => criterion.id)
-          .filter((id) => !verifiedIds.has(id))
-          .sort(),
-        proved: [...verifiedIds].sort(),
+        failed: [steps ? 'task TODO verification' : 'task TODO planning'],
+        unmet: steps?.remaining ?? [],
+        proved: steps?.verified.map((key) => `TODO:${key}`) ?? [],
       }),
     };
   }

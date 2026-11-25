@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { validateAgainst } from '@factory/contracts';
 import { fakeBin } from '@factory/fake-harness';
 import { describe, expect, it } from 'vitest';
 import {
@@ -404,6 +405,19 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     expect(repair[repair.indexOf('--tools') + 1]).toBe('');
     expect(repair[repair.indexOf('--mcp-config') + 1]).toBe('{"mcpServers":{}}');
     expect(r.usage.costUsd).toBeCloseTo(0.02);
+  });
+
+  it('accepts the empty wait object sent by StructuredOutput and preserves canonical report validation', async () => {
+    const wire = { ...validReport, wait: {} };
+    const req = request(gitRepo(), { env: { FAKE_SCENARIO: scenario({ turns: [{ report: wire }] }) } });
+    const argv = buildClaudeArgv(req, paths, null);
+    const schema = JSON.parse(argv[argv.indexOf('--json-schema') + 1]!);
+    expect(validateAgainst(schema, wire).ok).toBe(true);
+    expect(validateAgainst(schema, { ...wire, wait: { minutes: 1 } }).ok).toBe(false);
+    const result = await adapter().run(req, () => {}, new AbortController().signal);
+    expect(result.status).toBe('succeeded');
+    expect(result.output).toEqual(validReport);
+    expect(result.argv).not.toContain('--resume');
   });
 
   it('returns invalid_output when the repair turn is still invalid', async () => {

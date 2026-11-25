@@ -111,7 +111,7 @@ export abstract class CliAdapter implements HarnessAdapter {
   protected abstract parseLine(line: string): LineInfo;
   /** Turns final token counts into a usage record (Codex estimates cost from pricing). */
   protected abstract finishUsage(u: Usage): Usage;
-  protected readOutput(_paths: RunPaths, turn: TurnState): unknown | null {
+  protected readOutput(_paths: RunPaths, turn: TurnState, _req: RunRequest): unknown | null {
     return turn.final?.output ?? null;
   }
 
@@ -293,7 +293,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       }
       if (turn.timedOut) return fail('timeout', `timed out after ${Math.round(req.timeoutMs / 1000)} s`);
 
-      let output = stripNul(this.readOutput(paths, turn.state));
+      let output = stripNul(this.readOutput(paths, turn.state, req));
       if (turn.state.usageLimit && (output === null || turn.state.final?.isError)) {
         const at = turn.state.usageLimit.resetsAt;
         return {
@@ -382,7 +382,7 @@ export abstract class CliAdapter implements HarnessAdapter {
           return { ...fail('failed', 'run_budget_exceeded'), output };
         }
         if (!turn.timedOut && !turn.state.final?.isError) {
-          output = stripNul(this.readOutput(paths, turn.state)) ?? output;
+          output = stripNul(this.readOutput(paths, turn.state, req)) ?? output;
           check = checkOutput(output);
         }
       }
@@ -483,12 +483,15 @@ export abstract class CliAdapter implements HarnessAdapter {
     let modelOutput = false;
     let apiUnavailable = false;
     const firstOutput = monitor && !reportOnly ? req.firstOutput : undefined;
+    const expectedCommands = new Set(firstOutput?.evidenceCommands);
+    const pendingEvidence = new Set<string>();
+    let commandObserved = false;
     const active = () => !local.signal.aborted && !state.final && !state.deferred && !state.usageLimit;
     let ended = false;
     const firstOutputTimer =
       firstOutput && firstOutput.afterMs < deadline - Date.now()
         ? setTimeout(async () => {
-            if (!active() || ended) return;
+            if (!active() || ended || commandObserved) return;
             const hasChanged = await firstOutput.hasChanged().catch(() => {
               try {
                 onEvent({
@@ -499,9 +502,10 @@ export abstract class CliAdapter implements HarnessAdapter {
               } catch {}
               return true;
             });
-            if (hasChanged || !active() || ended) return;
+            if (hasChanged || commandObserved || !active() || ended) return;
             firstOutputMissing = true;
-            stalled = 'the first output checkpoint expired without a new change in the task paths';
+            stalled =
+              'the first output checkpoint expired without a new change in the task paths or an observed step check';
             local.abort();
           }, firstOutput.afterMs)
         : undefined;
@@ -545,7 +549,17 @@ export abstract class CliAdapter implements HarnessAdapter {
           local.abort();
         }
         if (monitor && info.activity && !stalled && !state.final) {
-          for (const a of info.activity) monitor.observe(a);
+          for (const a of info.activity) {
+            monitor.observe(a);
+            if (
+              a.type === 'call' &&
+              a.command &&
+              expectedCommands.size &&
+              expectedCommands.has(a.command.split('&&').at(-1)!.trim())
+            )
+              pendingEvidence.add(a.id);
+            if (a.type === 'result' && pendingEvidence.delete(a.id) && !a.isError) commandObserved = true;
+          }
           stalled = monitor.stalled();
           if (stalled) local.abort();
         }
@@ -556,6 +570,7 @@ export abstract class CliAdapter implements HarnessAdapter {
       signal.removeEventListener('abort', forward);
     });
     // Docs/decisions/0030: a resumed session that could not split its cost reported the whole session's.
+    if (modelOutput && !state.final && !state.sessionCost) state.usage.incomplete = true;
     const before = resumeSessionId ? sessionBefore : 0;
     if (state.sessionCost && !state.sessionCost.known && before !== undefined)
       state.usage.costUsd = Math.max(0, state.sessionCost.usd - before);
@@ -584,6 +599,7 @@ export function stripNul<T>(v: T): T {
 }
 
 function addUsage(target: Usage, add: Partial<Usage>): void {
+  if (add.incomplete) target.incomplete = true;
   target.inputTokens += add.inputTokens ?? 0;
   target.outputTokens += add.outputTokens ?? 0;
   target.costUsd += add.costUsd ?? 0;

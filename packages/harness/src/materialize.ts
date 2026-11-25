@@ -159,6 +159,23 @@ export function responseContract(schema: string): string {
   return `## Response contract\nReturn one JSON object containing the answer and evidence. Use the field names in properties and values of the stated types. The JSON Schema below describes the object. Do not copy the schema or write a report file.\n${schema}\n`;
 }
 
+export function claudeSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const wire = harnessSchema(schema);
+  const properties = wire.properties as Record<string, unknown> | undefined;
+  if (wire.title !== 'WorkReport' || !properties?.wait) return wire;
+  return {
+    ...wire,
+    properties: {
+      ...properties,
+      wait: {
+        description:
+          'Use {} when no external timer is required. A real external wait requires minutes and reason.',
+        anyOf: [properties.wait, { type: 'object', properties: {}, additionalProperties: false }],
+      },
+    },
+  };
+}
+
 export async function materializeClaude(
   req: RunRequest,
   paths: RunPaths,
@@ -168,7 +185,7 @@ export async function materializeClaude(
   agents: Record<string, unknown> | null = null,
 ): Promise<void> {
   mkdirSync(paths.artifactDir, { recursive: true });
-  const schema = JSON.stringify(harnessSchema(req.outputSchema as Record<string, unknown>));
+  const schema = JSON.stringify(claudeSchema(req.outputSchema as Record<string, unknown>));
   writeFile(paths.schemaPath, schema);
   writeFile(paths.rolePromptPath, rolePrompt);
   if (agents) writeFile(paths.agentsPath, JSON.stringify(agents, null, 2));

@@ -1152,3 +1152,8 @@ Architect seed permissions permit edits authorized by the assigned task.
 The 83 targeted unit tests and all eleven TODO end-to-end regressions passed.
 Backend type checking, repository lint and the packaged console build passed.
 See [decision 0094](decisions/0094-role-output-exit-gates.md), [decision 0095](decisions/0095-role-and-step-prompt-contracts.md) and the [effective role audit](reviews/2026-11-25-agent-prompts.md).
+
+The local 0.11.10 package was installed globally and its bundle hash matched the staged release.
+The health endpoint confirmed 0.11.10 with a healthy database.
+All ten runtime role prompts were published and verified through the API while preserving existing effective authorization and budget settings.
+GH #35 recovered its interrupted task from the existing ledger after the host restart.

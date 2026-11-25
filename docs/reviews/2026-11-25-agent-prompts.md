@@ -57,3 +57,9 @@ Planned tasks retain their pinned prompt version; new control runs and new plans
 The Factory release's step and review exit gates apply independently of that pinned role prompt.
 
 Verification covers caller-defined output correction, empty review rejection, completed-step status correction, phase-specific test evidence, MCP permission compilation and role-version preservation.
+
+On November 25, version 0.11.10 was installed globally and matched the running health endpoint and staged CLI bundle.
+All ten updated prompts were published and read back through the role-version API.
+Published versions are analyst 5, architect 4, backend 4, frontend 5, tester 4, reviewer 4, checker 4, deployer 3, supervisor 6 and liaison 3.
+Existing tool rules, permissions, workspace, model and effective budget settings were verified unchanged.
+The full eleven-case TODO end-to-end run and 83 targeted unit tests passed.

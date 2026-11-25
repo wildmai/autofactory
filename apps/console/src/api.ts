@@ -179,6 +179,10 @@ export type WorkItemDetail = {
     taskId: string;
     type: string;
     data: {
+      cycle?: number;
+      attempt?: number;
+      correcting?: boolean;
+      errors?: string[];
       key?: string;
       commit?: string;
       plan?: {

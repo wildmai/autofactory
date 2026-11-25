@@ -1111,3 +1111,19 @@ See [decision 0091](decisions/0091-task-execution-plans.md).
 On November 24, 2026, the local 0.11.7 package was installed globally and matched the running health endpoint and bundled CLI.
 GH #35 was retried on the existing workspace, and its new backend attempt began with `Mode: task TODO plan t3`.
 The project's existing npm test, typecheck and build scripts were enabled as Factory checks before the retry.
+
+## autofactory 0.11.8
+
+The live GH #35 attempt produced eight TODO steps but also requested an investigation through a supervisor-only Plan branch.
+Task planning now returns structural and semantic exit-gate failures to the agent with its rejected proposal and concrete review findings.
+TODO execution also repairs missing evidence, failing checks and rejected evidence reviews within the same task run before advancing.
+Corrections preserve scope and verified work, use the existing task budget, and stop on repeated unchanged failures or after two corrections.
+External permission, environment, scope and delegated findings retain their existing routing.
+Every role receives explicit entry, exit and internal correction rules in its shared harness instructions.
+The monitor displays gate feedback before a plan is accepted and after execution failures.
+Git attributes preserve the repository's LF formatting across Windows checkouts.
+The ten focused unit tests and eight TODO end-to-end tests passed.
+Four additional end-to-end regressions passed for approvals, routed findings, Codex deny rules and the contract gate.
+The contract regression caught and verified a correction to estimate validation at an exact task allocation boundary.
+Backend and console type checks, the console production build and repository Biome checks passed.
+See [decision 0092](decisions/0092-agent-entry-exit-gates.md).

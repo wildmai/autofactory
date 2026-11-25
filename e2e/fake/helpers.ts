@@ -87,7 +87,11 @@ export function useScenario(dir: string, s: FakeScenario): string {
       },
     })),
   );
-  const explicit = s.turns.filter((turn) => turn.when?.prompt_includes?.startsWith('Mode: task TODO'));
+  const explicit = s.turns.filter(
+    (turn) =>
+      turn.when?.prompt_includes?.startsWith('Mode: task TODO') ||
+      turn.when?.prompt_includes?.startsWith('Correct the rejected execution plan.'),
+  );
   const rest = s.turns.filter((turn) => !explicit.includes(turn));
   writeFileSync(
     p,

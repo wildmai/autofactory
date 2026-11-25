@@ -75,6 +75,7 @@ it('rejects incomplete acceptance coverage before any implementation turn', asyn
       turns.plan(parent),
       {
         when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        times: 100,
         report: { ...parent, tasks: [{ ...step('parse'), acceptance: [] }] },
       },
       execution('parse', greetFiles),
@@ -86,10 +87,13 @@ it('rejects incomplete acceptance coverage before any implementation turn', asyn
   const detail = await stack.detail(issue.externalKey);
   expect(detail.decisions.at(-1)?.reason).toContain('Review the failed TODO');
   const response = (await stack.app.request('GET', `/api/work-items/${detail.item.id}`)).json as {
-    taskTodos: Array<{ type: string }>;
+    taskTodos: Array<{ type: string; data: { correcting?: boolean; repeated?: boolean } }>;
   };
   expect(response.taskTodos.some((e) => e.type === 'task.todo.rejected')).toBe(true);
   expect(response.taskTodos.some((e) => e.type === 'task.todo.started')).toBe(false);
+  const rejected = response.taskTodos.filter((e) => e.type === 'task.todo.rejected');
+  expect(rejected).toHaveLength(2);
+  expect(rejected.at(-1)?.data).toMatchObject({ correcting: false, repeated: true });
 });
 
 it('rejects a structurally valid TODO whose independent plan review finds weakened requirements', async () => {
@@ -98,6 +102,7 @@ it('rejects a structurally valid TODO whose independent plan review finds weaken
       turns.plan(parent),
       {
         when: { prompt_includes: 'Mode: task TODO plan verification' },
+        times: 100,
         report: {
           verdict: 'request_changes',
           summary: 'The plan replaces the requested behavior with reading.',
@@ -127,6 +132,152 @@ it('rejects a structurally valid TODO whose independent plan review finds weaken
   expect(response.taskTodos.some((e) => e.type === 'task.todo.started')).toBe(false);
 });
 
+it('repairs a conflicting investigation branch inside the same run before implementation', async () => {
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(parent),
+      {
+        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        report: {
+          ...parent,
+          tasks: [step('parse')],
+          investigate: { role: 'backend', request: 'Probe the test environment first.' },
+        },
+      },
+      {
+        when: { prompt_includes: 'Correct the rejected execution plan.' },
+        report: { ...parent, tasks: [step('parse')] },
+      },
+      execution('parse', greetFiles),
+      turns.task('qa', edgeTest),
+      turns.review('rv'),
+    ],
+  });
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'awaiting_approval', 30_000);
+  const detail = await stack.detail(issue.externalKey);
+  const backend = detail.tasks.find((t) => t.key === 'be')!;
+  const response = (await stack.app.request('GET', `/api/work-items/${detail.item.id}`)).json as {
+    taskTodos: Array<{ taskId: string; runId: string; type: string; data: { errors?: string[] } }>;
+  };
+  const ledger = response.taskTodos.filter((e) => e.taskId === backend.id);
+  const rejected = ledger.find((e) => e.type === 'task.todo.rejected')!;
+  const planned = ledger.find((e) => e.type === 'task.todo.planned')!;
+  expect(rejected.data.errors?.join(' ')).toContain('investigate set to null');
+  expect(planned.runId).toBe(rejected.runId);
+  expect(ledger.filter((e) => e.type === 'task.todo.started')).toHaveLength(1);
+});
+
+it('feeds semantic findings back to the planner and rechecks the corrected plan', async () => {
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(parent),
+      {
+        when: { prompt_includes: 'Mode: task TODO plan verification' },
+        report: {
+          verdict: 'request_changes',
+          summary: 'AC1 needs executable behavior and its test.',
+          findings: [
+            {
+              severity: 'major',
+              file: 'src/greet.js',
+              line: null,
+              title: 'Missing behavior',
+              detail: 'Implement greet and assert its output.',
+              criterion_id: 'AC1',
+            },
+          ],
+        },
+      },
+      {
+        when: { prompt_includes: 'Correct the rejected execution plan.' },
+        report: { ...parent, tasks: [step('parse')] },
+      },
+      execution('parse', greetFiles),
+      turns.task('qa', edgeTest),
+      turns.review('rv'),
+    ],
+  });
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'awaiting_approval', 30_000);
+  const detail = await stack.detail(issue.externalKey);
+  const response = (await stack.app.request('GET', `/api/work-items/${detail.item.id}`)).json as {
+    taskTodos: Array<{ type: string; data: { review?: { findings: unknown[] } } }>;
+  };
+  expect(response.taskTodos.find((e) => e.type === 'task.todo.rejected')?.data.review?.findings).toHaveLength(
+    1,
+  );
+  expect(response.taskTodos.some((e) => e.type === 'task.todo.planned')).toBe(true);
+});
+
+it('repairs failing execution evidence internally before advancing the TODO', async () => {
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(parent),
+      {
+        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        report: { ...parent, tasks: [step('parse')] },
+      },
+      execution('parse', {
+        ...greetFiles,
+        'src/greet.js': 'export const greet = (name) => `Bye, ${name}!`;\n',
+      }),
+      execution('parse', greetFiles),
+      turns.task('qa', edgeTest),
+      turns.review('rv'),
+    ],
+  });
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'awaiting_approval', 30_000);
+  const detail = await stack.detail(issue.externalKey);
+  const backend = detail.tasks.find((t) => t.key === 'be')!;
+  const response = (await stack.app.request('GET', `/api/work-items/${detail.item.id}`)).json as {
+    taskTodos: Array<{ taskId: string; runId: string; type: string; data: { correcting?: boolean } }>;
+  };
+  const ledger = response.taskTodos.filter((e) => e.taskId === backend.id);
+  expect(ledger.filter((e) => e.type === 'task.todo.started')).toHaveLength(1);
+  const blocked = ledger.find((e) => e.type === 'task.todo.blocked')!;
+  expect(blocked.data.correcting).toBe(true);
+  expect(ledger.find((e) => e.type === 'task.todo.verified')?.runId).toBe(blocked.runId);
+});
+
+it('repairs a rejected evidence review internally and reruns independent verification', async () => {
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(parent),
+      {
+        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        report: { ...parent, tasks: [step('parse')] },
+      },
+      {
+        when: { prompt_includes: 'Mode: task TODO verification' },
+        report: {
+          verdict: 'request_changes',
+          summary: 'Add evidence for empty input.',
+          findings: [
+            {
+              severity: 'major',
+              file: 'tests/greet.test.js',
+              line: null,
+              title: 'Missing boundary proof',
+              detail: 'Assert empty input.',
+              criterion_id: 'AC1',
+            },
+          ],
+        },
+      },
+      execution('parse', greetFiles),
+      execution('parse', edgeTest),
+      turns.task('qa', edgeTest),
+      turns.review('rv'),
+    ],
+  });
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'awaiting_approval', 30_000);
+  const detail = await stack.detail(issue.externalKey);
+  expect(detail.runs.filter((r) => r.roleId === 'backend')).toHaveLength(1);
+});
+
 it('keeps a claimed-complete step blocked when independent verification rejects its evidence', async () => {
   stack = await startStack(scratch, [], {
     turns: [
@@ -137,6 +288,7 @@ it('keeps a claimed-complete step blocked when independent verification rejects 
       },
       {
         when: { prompt_includes: 'Mode: task TODO verification' },
+        times: 100,
         report: {
           verdict: 'request_changes',
           summary: 'Missing required evidence.',
@@ -152,7 +304,7 @@ it('keeps a claimed-complete step blocked when independent verification rejects 
           ],
         },
       },
-      execution('parse', greetFiles),
+      { ...execution('parse', greetFiles), times: 100 },
       execution('edge', edgeTest),
       stop,
     ],

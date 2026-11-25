@@ -127,16 +127,43 @@ const FINDING_STATUS: Record<Finding['status'], string> = {
 };
 
 function TaskTodos({ task, detail }: { task: Task; detail: WorkItemDetail }) {
-  const history = (detail.taskTodos ?? []).filter((event) => event.taskId === task.id);
+  const history = (detail.taskTodos ?? []).filter(
+    (event) =>
+      event.taskId === task.id && (event.data.cycle === undefined || event.data.cycle === task.cycle),
+  );
   const planned = history.findLastIndex((event) => event.type === 'task.todo.planned');
   const plan = history[planned]?.data.plan;
-  if (!plan) return null;
+  const gate = history.filter((event) => event.data.errors?.length).at(-1);
+  if (!plan && !gate) return null;
   const updates = history.slice(planned + 1);
   return (
     <section className="card" aria-labelledby="todo-h" data-testid="task-todos">
       <h2 id="todo-h">Execution TODO · {task.key}</h2>
+      {gate && (
+        <div className="stack-8" data-testid="task-gate-feedback">
+          <strong className="s13">
+            Gate feedback · attempt {(gate.data.attempt ?? 0) + 1} ·{' '}
+            {history.some(
+              (event) =>
+                event.id > gate.id &&
+                (event.type === 'task.todo.planned' || event.type === 'task.todo.verified'),
+            )
+              ? 'Resolved'
+              : gate.data.correcting
+                ? 'Correction requested'
+                : 'Supervisor review'}
+          </strong>
+          <ul>
+            {gate.data.errors?.map((error) => (
+              <li className="s13" key={error}>
+                {error}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <ol className="stack-16">
-        {plan.tasks.map((step) => {
+        {plan?.tasks.map((step) => {
           const latest = updates.filter((event) => event.data.key === step.key).at(-1);
           const status =
             latest?.type === 'task.todo.verified'
@@ -154,8 +181,8 @@ function TaskTodos({ task, detail }: { task: Task; detail: WorkItemDetail }) {
               </div>
               <p className="s13 ink-2">{step.goal}</p>
               <ul>
-                {step.acceptance.map((criterion) => (
-                  <li className="s13" key={criterion.id}>
+                {step.acceptance.map((criterion, index) => (
+                  <li className="s13" key={`${criterion.id}-${index}`}>
                     {criterion.id} · {criterion.text}
                   </li>
                 ))}

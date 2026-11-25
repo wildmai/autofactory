@@ -5,7 +5,11 @@ The plan uses the existing Plan contract and contains ordered TODO steps owned b
 Each step identifies its objective, allowed paths, dependencies, applicable acceptance IDs, and observable verification.
 Code validates complete acceptance coverage, unique keys, dependency order, role ownership and path scope before saving the plan.
 An independent plan review checks semantic coverage and actionable, verifiable steps.
-An invalid plan ends the attempt with actionable feedback and cannot start a work turn.
+An invalid plan cannot start a work turn.
+Factory feeds the proposed plan and concrete structural or semantic validation errors back to the planning agent for correction within the same run.
+The agent preserves valid steps and turns any required investigation into an executable TODO with a blocking question and observable exit condition.
+Corrections use the existing run budget and permit at most two additional planning turns.
+A repeated identical plan and validation failure stops correction early with actionable feedback for the supervisor.
 
 The orchestrator executes one step per bounded agent invocation.
 Each step report is checked against configured project commands, the actual change, and a separate evidence review.

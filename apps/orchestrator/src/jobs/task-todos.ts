@@ -262,56 +262,73 @@ export async function runTaskTodos(
   const evidence = (title: string, body: string) =>
     fenceUntrusted({ key: task.key, title, body, comments: [] }, newNonce());
   if (!plan) {
-    const result = await invoke(
-      [
-        `Mode: task TODO plan ${task.key}`,
-        'Create a complete ordered execution TODO for this task using the Plan schema. Each step uses the parent role, harness null, and paths selected verbatim from the task paths. Use only the parent acceptance IDs. Cover every acceptance ID. Break independent behaviors into separate steps, each feasible in at most 12 minutes, with observable verification. Dependencies refer only to earlier step keys. A small task can have one step. Set no_change and investigate to null. This turn has no tools and performs no implementation.',
-        evidence('Parent task and feedback', req.prompt),
-      ].join('\n\n'),
-      getSchema('plan'),
-      true,
-      3,
-    );
-    if (result.status !== 'succeeded') return { ...result, usage, argv, transcriptPath };
-    const validation = validateAgainst(getSchema('plan'), result.output);
-    const errors = validation.ok ? todoErrors(result.output as Plan, task) : validation.errors;
-    if (
-      validation.ok &&
-      (result.output as Plan).tasks.reduce((sum, step) => sum + step.estimate_minutes, 0) * 60_000 >
-        req.timeoutMs
-    )
-      errors.push('TODO estimates exceed the available task time. Reduce scope or request a task replan.');
-    if (errors.length) {
-      await log('task.todo.rejected', { errors });
-      return failure(`${TODO_INVALID}: ${errors.join(' ')}`, { errors });
+    let feedback: { proposed: unknown; errors: string[]; review?: Review | null } | null = null;
+    const failures = new Set<string>();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const result = await invoke(
+        [
+          `Mode: task TODO plan ${task.key}`,
+          'Entry gate: the parent assignment supplies the objective, scope and acceptance criteria. Create a complete ordered execution TODO using the Plan schema. Each step uses the parent role, harness null, and paths selected verbatim from the task paths. Use only the parent acceptance IDs. Cover every acceptance ID. Break independent behaviors into separate steps, each feasible in at most 12 minutes, with observable verification. Dependencies refer only to earlier step keys. A small task can have one step. Set no_change and investigate to null. This turn has no tools and performs no implementation.',
+          'Exit gate: structural validation and independent semantic review must both pass before any execution. Required probes belong in executable steps with a blocking question and observable exit condition. Preserve the original requirements and do not hide unresolved conflicts.',
+          evidence('Parent task and feedback', req.prompt),
+          ...(feedback
+            ? [
+                'Correct the rejected execution plan. Address every validation error and review finding below. Preserve valid steps and their evidence requirements. Return the complete corrected plan; do not implement or delegate.',
+                evidence('Rejected plan and exit-gate feedback', JSON.stringify(feedback)),
+              ]
+            : []),
+        ].join('\n\n'),
+        getSchema('plan'),
+        true,
+        3,
+      );
+      if (result.status !== 'succeeded') return { ...result, usage, argv, transcriptPath };
+      const validation = validateAgainst(getSchema('plan'), result.output);
+      const errors = validation.ok ? todoErrors(result.output as Plan, task) : validation.errors;
+      if (
+        validation.ok &&
+        (result.output as Plan).tasks.reduce((sum, step) => sum + step.estimate_minutes, 0) * 60_000 >
+          req.timeoutMs
+      )
+        errors.push('TODO estimates exceed the task time allocation. Reduce scope or request a task replan.');
+      let review: Review | null = null;
+      if (!errors.length) {
+        const approval = await invoke(
+          [
+            'Mode: task TODO plan verification',
+            'Entry gate: the proposed plan has passed structural validation. Review it using the Review schema. Exit gate: its steps collectively satisfy every original acceptance criterion without weakening it. Independent behaviors need independently verifiable outputs, ordered dependencies, and feasible scope. Investigation steps must name a blocking question and an exit condition. Repeated generic reading, placeholders, and mapping IDs without covering their actual requirements must receive request_changes with actionable findings. A small task can have one step.',
+            evidence('Parent assignment', req.prompt),
+            evidence('Proposed execution plan', JSON.stringify(result.output)),
+          ].join('\n\n'),
+          getSchema('review'),
+          true,
+          3,
+        );
+        if (approval.status !== 'succeeded') return { ...approval, usage, argv, transcriptPath };
+        review = approval.output as Review;
+        if (
+          review.verdict !== 'approve' ||
+          !review.summary.trim() ||
+          review.findings.some((finding) => finding.severity !== 'minor')
+        )
+          errors.push(review.summary || 'Missing plan review');
+      }
+      if (!errors.length) {
+        plan = result.output as Plan;
+        await log('task.todo.planned', { signature, plan });
+        break;
+      }
+      feedback = { proposed: result.output, errors, review };
+      const fingerprint = createHash('sha256').update(JSON.stringify(feedback)).digest('hex');
+      const repeated = failures.has(fingerprint);
+      failures.add(fingerprint);
+      const correcting = !repeated && attempt < 2;
+      await log('task.todo.rejected', { ...feedback, attempt, correcting, repeated });
+      ctx.notify();
+      if (!correcting) return failure(`${TODO_INVALID}: ${errors.join(' ')}`, { errors, review });
     }
-    plan = result.output as Plan;
-    const approval = await invoke(
-      [
-        'Mode: task TODO plan verification',
-        'Review the proposed TODO plan using the Review schema. Check that its steps collectively satisfy every original acceptance criterion without weakening it. Independent behaviors should have independently verifiable outputs, ordered dependencies, and feasible scope. Investigation steps must name a blocking question and an exit condition. Repeated generic reading, placeholders, and mapping IDs without covering their actual requirements must receive request_changes with actionable findings. A small task can have one step.',
-        evidence('Parent assignment', req.prompt),
-        evidence('Proposed execution plan', JSON.stringify(plan)),
-      ].join('\n\n'),
-      getSchema('review'),
-      true,
-      3,
-    );
-    const review = approval.output as Review | null;
-    if (
-      approval.status !== 'succeeded' ||
-      review?.verdict !== 'approve' ||
-      !review.summary.trim() ||
-      review.findings.some((finding) => finding.severity !== 'minor')
-    ) {
-      await log('task.todo.rejected', {
-        errors: [review?.summary ?? approval.error ?? 'Missing plan review'],
-        review,
-      });
-      return failure(`${TODO_INVALID}: ${review?.summary ?? approval.error ?? 'Missing plan review'}`);
-    }
-    await log('task.todo.planned', { signature, plan });
   }
+  if (!plan) return failure(`${TODO_INVALID}: No verified execution plan.`);
   for (const step of plan.tasks) {
     if (verified.some((done) => done.key === step.key)) continue;
     if (!(await stillRunning())) return failure('cancelled');
@@ -331,123 +348,156 @@ export async function runTaskTodos(
       (await git('git', ['rev-parse', 'HEAD'], { cwd: req.cwd })).stdout.trim();
     await log('task.todo.started', { key: step.key, base });
     ctx.notify();
-    const result = await invoke(
-      req.approvals
-        ? ''
-        : [
-            req.prompt,
-            'Mode: task TODO execution',
-            `Execute only step ${step.key}. Return the task's report schema with evidence for this step's acceptance IDs. Preserve verified work. Report partial or blocked with the concrete missing evidence when you cannot finish.`,
-            evidence(
-              'Execution plan and verified steps',
-              JSON.stringify({
-                current: step,
-                remaining: plan.tasks
-                  .filter((x) => !verified.some((v) => v.key === x.key))
-                  .map((x) => ({ key: x.key, title: x.title, depends_on: x.depends_on })),
-                verified: verified.map((done) => ({
-                  key: done.key,
-                  commit: done.commit,
-                  summary: done.report.summary.slice(0, 1200),
-                })),
-              }),
-            ),
-          ].join('\n\n'),
-      req.outputSchema,
-      false,
-      Math.min(12, step.estimate_minutes),
-      !!req.approvals,
-    );
-    if (result.status !== 'succeeded' || result.firstOutputMissing) {
-      await log('task.todo.blocked', { key: step.key, error: result.error ?? result.status });
-      return { ...result, usage, argv, transcriptPath };
-    }
-    const report = result.output as WorkReport | Review;
-    if (!(await stillRunning())) return failure('cancelled', report);
-    const claimsOk =
-      'verdict' in report
-        ? !!report.summary.trim()
-        : report.status === 'done' &&
-          step.acceptance.every((criterion) =>
-            report.acceptance.some(
-              (claim) => claim.id === criterion.id && claim.met && claim.evidence.trim(),
-            ),
-          );
-    const candidate = await ws.commitAll(req.cwd, `factory: ${task.key} TODO ${step.key}`);
-    const outcomes = await runChecks({
-      cwd: req.cwd,
-      baseRef: base,
-      config: req.checkCommands?.length ? config.checks : { custom: [] },
-      allowedPaths: step.allowed_paths.length ? step.allowed_paths : ['__read_only__'],
-      forbiddenPaths: config.policies.forbidden_paths,
-      cache: checkCacheFor(ctx.db, project.id),
-      ...(reproduces ? { optional: ['test'] } : {}),
-      signal,
-      env: req.env,
-      timeoutMs: Math.max(1, Math.min(STEP_MS, deadline - Date.now())),
-      logDir: projectPath(ctx, project, 'runs', req.runId, `todo-${plan.tasks.indexOf(step)}`),
-    });
-    for (const outcome of outcomes) if (outcome.detail?.status === 'no_tests') outcome.required = true;
-    if (!claimsOk || !allRequiredOk(outcomes)) {
-      await log('task.todo.blocked', { key: step.key, report, checks: outcomes });
-      if (!allRequiredOk(outcomes) || ('status' in report && report.status !== 'done'))
+    let feedback: object | null = null;
+    const failures = new Set<string>();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const result = await invoke(
+        req.approvals && attempt === 0
+          ? ''
+          : [
+              req.prompt,
+              'Mode: task TODO execution',
+              'Entry gate: a validated plan and verified earlier steps authorize only the current step within the supplied scope and budget. Exit gate: every current criterion has concrete evidence, required Factory checks pass, and independent evidence review approves. Fix gaps in your own scope and verify them before claiming done. Report scope, permission or environment blockers honestly; do not weaken criteria or change the contract to pass.',
+              `Execute only step ${step.key}. Return the task's report schema with evidence for this step's acceptance IDs. Preserve verified work. Report partial or blocked with the concrete missing evidence when you cannot finish.`,
+              evidence(
+                'Execution plan and verified steps',
+                JSON.stringify({
+                  current: step,
+                  remaining: plan.tasks
+                    .filter((x) => !verified.some((v) => v.key === x.key))
+                    .map((x) => ({ key: x.key, title: x.title, depends_on: x.depends_on })),
+                  verified: verified.map((done) => ({
+                    key: done.key,
+                    commit: done.commit,
+                    summary: done.report.summary.slice(0, 1200),
+                  })),
+                }),
+              ),
+              ...(feedback
+                ? [
+                    'Correct the failed exit gate for this step. Use the recorded work and evidence. Address the concrete gaps below without repeating completed investigation or changing verified steps. Return a complete updated report.',
+                    evidence('Exit-gate feedback', JSON.stringify(feedback)),
+                  ]
+                : []),
+            ].join('\n\n'),
+        req.outputSchema,
+        false,
+        Math.min(12, step.estimate_minutes),
+        !!req.approvals && attempt === 0,
+      );
+      if (result.status !== 'succeeded' || result.firstOutputMissing) {
+        await log('task.todo.blocked', { key: step.key, error: result.error ?? result.status });
         return { ...result, usage, argv, transcriptPath };
-      return failure(
-        `${TODO_BLOCKED}: ${step.key}. ${
-          !claimsOk
-            ? 'The step report does not establish its criteria.'
-            : outcomes
-                .filter((c) => !c.ok && c.required)
-                .map((c) => c.summary)
-                .join(' ')
-        }`,
-        report,
+      }
+      const report = result.output as WorkReport | Review;
+      if (!(await stillRunning())) return failure('cancelled', report);
+      const claimsOk =
+        'verdict' in report
+          ? !!report.summary.trim()
+          : report.status === 'done' &&
+            step.acceptance.every((criterion) =>
+              report.acceptance.some(
+                (claim) => claim.id === criterion.id && claim.met && claim.evidence.trim(),
+              ),
+            );
+      const candidate = await ws.commitAll(req.cwd, `factory: ${task.key} TODO ${step.key}`);
+      const outcomes = await runChecks({
+        cwd: req.cwd,
+        baseRef: base,
+        config: req.checkCommands?.length ? config.checks : { custom: [] },
+        allowedPaths: step.allowed_paths.length ? step.allowed_paths : ['__read_only__'],
+        forbiddenPaths: config.policies.forbidden_paths,
+        cache: checkCacheFor(ctx.db, project.id),
+        ...(reproduces ? { optional: ['test'] } : {}),
+        signal,
+        env: req.env,
+        timeoutMs: Math.max(1, Math.min(STEP_MS, deadline - Date.now())),
+        logDir: projectPath(ctx, project, 'runs', req.runId, `todo-${plan.tasks.indexOf(step)}`),
+      });
+      for (const outcome of outcomes) if (outcome.detail?.status === 'no_tests') outcome.required = true;
+      const gaps = [
+        ...(!claimsOk ? ['The step report does not establish every current criterion with evidence.'] : []),
+        ...outcomes.filter((c) => !c.ok && c.required).map((c) => c.summary),
+      ];
+      // Permission, environment, scope and delegated findings require the existing routing rules.
+      const externalBlock =
+        result.permissionDenials?.length ||
+        outcomes.some(
+          (c) => !c.ok && c.required && (c.name === 'forbidden_paths' || c.detail?.exit_code === 127),
+        ) ||
+        ('wait' in report && report.wait) ||
+        (report.findings.length && !claimsOk);
+      if (externalBlock) {
+        await log('task.todo.blocked', { key: step.key, report, checks: outcomes });
+        return { ...result, usage, argv, transcriptPath };
+      }
+      const readOnly = task.allowedPaths.length === 0 || item.kind === 'question';
+      const committedPatch = await diffExcerpt(
+        req.cwd,
+        readOnly ? `origin/${config.project.default_branch}` : base,
       );
+      const reviewResult = gaps.length
+        ? null
+        : await invoke(
+            [
+              'Mode: task TODO verification',
+              'Review only the current step criteria using the Review schema. The parent criteria provide context for later steps. Approve only when the supplied change or read-only answer and observed checks establish this step. For a review deliverable, judge whether its evidence supports its verdict; a substantiated request_changes verdict is valid completed review work. Claims that a command passed are agent assertions unless a Factory check confirms execution. Missing execution evidence for a criterion requiring a test is a major finding. A reproduction step may intentionally add a failing test. Give actionable findings for missing evidence. Do not perform work.',
+              evidence(
+                'Step and parent acceptance',
+                JSON.stringify({
+                  step,
+                  parent: task.acceptance,
+                  readOnly,
+                  reproduces,
+                }),
+              ),
+              evidence(
+                'Report, checks and candidate change',
+                JSON.stringify({ report, checks: outcomes, patch: committedPatch }),
+              ),
+            ].join('\n\n'),
+            getSchema('review'),
+            true,
+            3,
+          );
+      const review = reviewResult?.output as Review | null;
+      if (!(await stillRunning())) return failure('cancelled', report);
+      if (
+        gaps.length ||
+        reviewResult?.status !== 'succeeded' ||
+        review?.verdict !== 'approve' ||
+        !review.summary.trim() ||
+        review.findings.some((finding) => finding.severity !== 'minor')
+      ) {
+        if (reviewResult && reviewResult.status !== 'succeeded')
+          return { ...reviewResult, usage, argv, transcriptPath };
+        if (!gaps.length) gaps.push(review?.summary || 'Missing evidence review');
+        feedback = { step, report, checks: outcomes, review, errors: gaps };
+        const fingerprint = createHash('sha256')
+          .update(
+            JSON.stringify({
+              tree: (await git('git', ['rev-parse', 'HEAD^{tree}'], { cwd: req.cwd })).stdout.trim(),
+              claims: 'acceptance' in report ? report.acceptance : report,
+              checks: outcomes.filter((c) => !c.ok && c.required).map((c) => [c.name, c.detail?.exit_code]),
+              findings: review?.findings,
+            }),
+          )
+          .digest('hex');
+        const repeated = failures.has(fingerprint);
+        failures.add(fingerprint);
+        const correcting = !repeated && attempt < 2;
+        await log('task.todo.blocked', { key: step.key, ...feedback, attempt, correcting, repeated });
+        ctx.notify();
+        if (correcting) continue;
+        if (!allRequiredOk(outcomes) || ('status' in report && report.status !== 'done'))
+          return { ...result, usage, argv, transcriptPath };
+        return failure(`${TODO_BLOCKED}: ${step.key}. ${gaps.join(' ')}`, report);
+      }
+      const done = { key: step.key, commit: candidate.commit, report, checks: outcomes, review: review! };
+      verified.push(done);
+      await log('task.todo.verified', done);
+      break;
     }
-    const readOnly = task.allowedPaths.length === 0 || item.kind === 'question';
-    const committedPatch = await diffExcerpt(
-      req.cwd,
-      readOnly ? `origin/${config.project.default_branch}` : base,
-    );
-    const reviewResult = await invoke(
-      [
-        'Mode: task TODO verification',
-        'Review only the current step criteria using the Review schema. The parent criteria provide context for later steps. Approve only when the supplied change or read-only answer and observed checks establish this step. For a review deliverable, judge whether its evidence supports its verdict; a substantiated request_changes verdict is valid completed review work. Claims that a command passed are agent assertions unless a Factory check confirms execution. Missing execution evidence for a criterion requiring a test is a major finding. A reproduction step may intentionally add a failing test. Give actionable findings for missing evidence. Do not perform work.',
-        evidence(
-          'Step and parent acceptance',
-          JSON.stringify({
-            step,
-            parent: task.acceptance,
-            readOnly,
-            reproduces,
-          }),
-        ),
-        evidence(
-          'Report, checks and candidate change',
-          JSON.stringify({ report, checks: outcomes, patch: committedPatch }),
-        ),
-      ].join('\n\n'),
-      getSchema('review'),
-      true,
-      3,
-    );
-    const review = reviewResult.output as Review | null;
-    if (!(await stillRunning())) return failure('cancelled', report);
-    if (
-      reviewResult.status !== 'succeeded' ||
-      review?.verdict !== 'approve' ||
-      !review.summary.trim() ||
-      review.findings.some((finding) => finding.severity !== 'minor')
-    ) {
-      await log('task.todo.blocked', { key: step.key, report, checks: outcomes, review });
-      return failure(
-        `${TODO_BLOCKED}: ${step.key}. ${review?.summary ?? reviewResult.error ?? 'Missing review'}`,
-        report,
-      );
-    }
-    const done = { key: step.key, commit: candidate.commit, report, checks: outcomes, review };
-    verified.push(done);
-    await log('task.todo.verified', done);
   }
   const reports = verified.map((step) => step.report);
   const output: WorkReport | Review =

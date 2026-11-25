@@ -12,7 +12,7 @@ import {
   runChecks,
   tail,
 } from '@factory/checks';
-import { type Review, type WorkReport, getSchema } from '@factory/contracts';
+import { type Review, type WorkReport, getSchema, validateAgainst } from '@factory/contracts';
 import {
   type Db,
   and,
@@ -532,7 +532,17 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
           !step.allowed_paths.length || !pathViolations([file], step.allowed_paths, []).length;
         const findings = briefingInput.rework?.findings?.flatMap((group) => {
           const items = group.items.filter((finding) => relevantPath(finding.file));
-          return items.length ? [{ ...group, items, failedChecks: [] }] : [];
+          return items.length
+            ? [
+                {
+                  ...group,
+                  items,
+                  failedChecks: group.failedChecks
+                    .filter((c) => c.name !== 'task_todos')
+                    .map((c) => ({ ...c, logTail: c.logTail.slice(-1600) })),
+                },
+              ]
+            : [];
         });
         const scoped = workerBriefing({
           ...briefingInput,
@@ -862,8 +872,13 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   const thresholds = thresholdsFor(config, 'check.acceptance');
   const runSucceeded = run?.status === 'succeeded';
   const acceptance = runSucceeded ? await ctx.judgments.acceptanceFor(project, item, task, task.cycle) : [];
-  const output = run?.output ?? null;
   const isReview = run?.kind === 'reviewer';
+  // Interrupted older runs may contain a child plan instead of the parent's report.
+  const output =
+    run?.output &&
+    (runSucceeded || validateAgainst(getSchema(isReview ? 'review' : 'work_report'), run.output).ok)
+      ? run.output
+      : null;
   const alignment = current.find((c) => c.name === CONTRACT_ALIGNMENT && !c.ok);
   const gate = await contractGate(ctx, project, item, task);
   const missingAlignment =

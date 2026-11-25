@@ -156,7 +156,8 @@ describe('findings reopen the task that owns the work (0028)', () => {
           },
         ],
       },
-      { budgets: { per_work_item_usd: 0.12 } },
+      // Every simulated planning, implementation and independent review invocation costs one cent.
+      { budgets: { per_work_item_usd: 0.42 } },
     );
     const s = stack;
     const issue = await s.openIssue();

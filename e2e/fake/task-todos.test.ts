@@ -33,6 +33,79 @@ const stop = {
   },
 };
 
+it('recovers a malformed completed probe from its own observed command and still requires independent review', async () => {
+  const probe = {
+    ...step('probe'),
+    allowed_paths: [],
+    acceptance: [{ id: 'AC1', verify: 'command', text: 'Confirm the runtime is present.' }],
+  };
+  const probeReport = report({
+    files_changed: [],
+    commands_run: [{ cmd: 'node --version', exit_code: 0 }],
+    acceptance: [{ id: 'AC1', met: true, evidence: 'Runtime probe returned ok.' }],
+  });
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(parent),
+      {
+        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        report: { ...parent, tasks: [probe, step('implement', ['probe'])] },
+      },
+      execution(
+        'probe',
+        {},
+        {
+          events: [{ type: 'tool', name: 'Bash', input: { command: 'node --version' } }],
+          report: probeReport,
+        },
+      ),
+      { when: { prompt_includes: 'Mode: recover current TODO report' }, report: probeReport },
+      execution('implement', greetFiles),
+      turns.task('qa', edgeTest),
+      turns.review('rv'),
+    ],
+  });
+  const adapter = stack.app.ctx.harnesses.claude_code;
+  const run = adapter.run.bind(adapter);
+  let workers = 0;
+  let recoveries = 0;
+  let independentlyReviewed = false;
+  adapter.run = async (req, publish, signal) => {
+    const result = await run(req, publish, signal);
+    if (req.prompt.includes('Execute only step probe.')) {
+      workers++;
+      return {
+        ...result,
+        status: 'invalid_output',
+        error: 'invalid step wait',
+        output: { ...probeReport, wait: { minutes: 1, reason: 'No external prerequisite.' } },
+      };
+    }
+    if (req.prompt.includes('Mode: recover current TODO report')) {
+      recoveries++;
+      expect(req.briefingOnly).toBe(true);
+      expect(req.prompt).toContain('"output":"ok"');
+    }
+    if (
+      req.prompt.includes('Mode: task TODO verification') &&
+      req.prompt.includes('"key":"probe"') &&
+      req.prompt.includes('"output":"ok"')
+    )
+      independentlyReviewed = true;
+    return result;
+  };
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'escalated');
+  const { item } = await stack.detail(issue.externalKey);
+  await stack.app.request('POST', `/api/work-items/${item.id}/commands`, { command: 'retry', args: [] });
+  await stack.reach(issue.externalKey, 'awaiting_approval');
+  expect({ workers, recoveries, independentlyReviewed }).toEqual({
+    workers: 1,
+    recoveries: 1,
+    independentlyReviewed: true,
+  });
+});
+
 it('compares step checkpoints on timeout and recovers an older report across an empty attempt', async () => {
   stack = await startStack(scratch, [], {
     turns: [
@@ -249,7 +322,7 @@ it('repairs a conflicting investigation branch inside the same run before implem
     ],
   });
   const issue = await stack.openIssue();
-  await stack.reach(issue.externalKey, 'awaiting_approval', 30_000);
+  await stack.reach(issue.externalKey, 'awaiting_approval');
   const detail = await stack.detail(issue.externalKey);
   const backend = detail.tasks.find((t) => t.key === 'be')!;
   const response = (await stack.app.request('GET', `/api/work-items/${detail.item.id}`)).json as {

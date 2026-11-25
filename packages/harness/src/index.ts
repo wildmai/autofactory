@@ -41,7 +41,7 @@ export {
   defaultWrapUp,
   wrapUpPrompt,
 } from './progress';
-export { redactArgv } from './redact';
+export { redactArgv, secretValues } from './redact';
 export { throttleEvents } from './throttle';
 export {
   COMMON_TOOLS,

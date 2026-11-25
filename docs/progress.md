@@ -1179,3 +1179,15 @@ Claude's empty wait object now maps to the domain's null timer and incomplete us
 The regression scenarios cover repeated timeouts, interrupted verification, actual blocking questions and unchanged acceptance gates.
 Type checks, lint, packaging and 130 targeted unit tests passed.
 See [decision 0097](decisions/0097-step-evidence-and-retry.md).
+
+## autofactory 0.11.13
+
+The worker and the independent reviewer can inspect bounded command results from the same step, including the invocation that produced each result.
+A malformed completed report with a wait can be recovered once on a clean unchanged base before paying for another implementation turn.
+A later partial attempt supplies its missing criteria and conflicting observations.
+A tester can return an out-of-scope finding with a failing check to the file owner, who now sees the check's log tail.
+The real #35 transcript replay recovered three command results, including the eight-signature probe.
+See [decision 0098](decisions/0098-observed-step-commands.md).
+At the exact issue budget, a stopped child plan previously reached Act as a reviewer report and exhausted the Act job's retries.
+The failure path now passes only an explicit report, and Act validates stored output from interrupted older runs.
+The budget regression reached R1 after four finding reopens and left no failed Act jobs.

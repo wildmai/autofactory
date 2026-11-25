@@ -49,6 +49,8 @@ export async function runRole(
     schema: object;
     prompt: string;
     label: string;
+    /** Task decisions read the candidate worktree; other control runs use the project's repository checkout. */
+    cwd?: string;
     /**
      * Docs/decisions/0066: what a control run may do beyond its briefing. `judge` (a decision, a triage, a judgment
      * the supervisor answers for Jev) reads files only; `plan` reads and searches files but runs no commands and
@@ -132,7 +134,7 @@ export async function runRole(
       {
         runId,
         projectSlug: a.project.slug,
-        cwd: ws.repoDir,
+        cwd: a.cwd ?? ws.repoDir,
         role: readOnly,
         prompt: a.prompt,
         outputSchema: a.schema,

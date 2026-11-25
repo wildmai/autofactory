@@ -128,13 +128,17 @@ describe('wrap-up turn', () => {
     const sc = scenario({
       turns: [
         { when: { resume: false }, sleep_ms: 30_000, report: validReport },
-        { when: { resume: true, prompt_includes: WRAP_UP_PROMPT_HEADER }, report: validReport },
+        {
+          when: { resume: true, prompt_includes: 'Current step s1: compare the eight signatures.' },
+          report: validReport,
+        },
       ],
     });
     const r = await claude().run(
       request(gitRepo(), {
         env: { FAKE_SCENARIO: sc },
         timeoutMs: 6_000,
+        reportScope: 'Current step s1: compare the eight signatures.',
         wrapUp: { reserveMs: 3_000, quietCallsAfterGreen: 0 },
       }),
       () => {},
@@ -159,6 +163,31 @@ describe('wrap-up turn', () => {
     expect(r.status, r.error ?? undefined).toBe('timeout');
     expect(r.wrapUp).toMatch(/time for work is up/);
     expect(Date.now() - started).toBeLessThan(8_000);
+  });
+
+  it('keeps the unverified report and identifies a repair interrupted by the deadline', async () => {
+    const sc = scenario({
+      turns: [
+        { when: { resume: false }, report: validReport },
+        { when: { resume: true, prompt_includes: 'Current step s1' }, sleep_ms: 30_000, report: validReport },
+      ],
+    });
+    const r = await claude().run(
+      request(gitRepo(), {
+        env: { FAKE_SCENARIO: sc },
+        reportScope: 'Current step s1',
+        validateOutput: () => ['Missing probe evidence'],
+        timeoutMs: 5_000,
+      }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r).toMatchObject({
+      status: 'timeout',
+      output: validReport,
+      validationErrors: ['Missing probe evidence'],
+    });
+    expect(r.error).toContain('report repair timed out');
   });
 
   it('works for Codex too: a completed command is its call and result', async () => {

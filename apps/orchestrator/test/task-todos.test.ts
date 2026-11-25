@@ -1,6 +1,6 @@
-import { type Plan, reviewOutputErrors } from '@factory/contracts';
+import { type Plan, type WorkReport, reviewOutputErrors } from '@factory/contracts';
 import { expect, it } from 'vitest';
-import { todoErrors } from '../src/jobs/task-todos';
+import { stepReportErrors, todoErrors } from '../src/jobs/task-todos';
 
 const task = {
   roleId: 'backend',
@@ -36,6 +36,15 @@ it('requires complete coverage and an executable dependency order', () => {
   expect(todoErrors({ ...plan, tasks: [plan.tasks[1]!, plan.tasks[0]!] }, task).join(' ')).toContain(
     'not an earlier step',
   );
+});
+
+it('does not count one piece of evidence three times for a step refining the same parent ID', () => {
+  const criteria = Array.from({ length: 3 }, () => ({ id: 'AC1' }));
+  const claim = (evidence: string) => ({ id: 'AC1', met: true, evidence });
+  const report = { status: 'done', wait: null, acceptance: [claim('signatures match')] } as WorkReport;
+  expect(stepReportErrors(report, criteria)).toHaveLength(1);
+  report.acceptance.push(claim('both dependencies resolved'), claim('contract clauses recorded'));
+  expect(stepReportErrors(report, criteria)).toEqual([]);
 });
 
 it('requires actionable review feedback before passing it to another agent', () => {
@@ -76,4 +85,26 @@ it('rejects role changes, path widening, duplicate keys and unknown criteria', (
   expect(errors).toContain('parent role');
   expect(errors).toContain("parent's allowed paths");
   expect(errors).toContain('unknown acceptance ID AC3');
+});
+
+it('admits narrower files, subtrees and read-only TODOs without permitting scope escape', () => {
+  const narrowed = structuredClone(plan);
+  narrowed.tasks[0]!.allowed_paths = ['src/lib/parse.ts', 'tests/unit/parse.test.ts'];
+  narrowed.tasks[1]!.allowed_paths = ['src/content/books/demo/**'];
+  expect(todoErrors(narrowed, task)).toEqual([]);
+  narrowed.tasks[0]!.allowed_paths = [];
+  expect(todoErrors(narrowed, task)).toEqual([]);
+  for (const path of [
+    '../src/file.ts',
+    'src/../secret.ts',
+    'C:/src/file.ts',
+    '/src/file.ts',
+    'web/**',
+    'src/{../web,lib}/**',
+  ]) {
+    narrowed.tasks[0]!.allowed_paths = [path];
+    expect(todoErrors(narrowed, task).join(' ')).toContain("parent's allowed paths");
+  }
+  narrowed.tasks[0]!.allowed_paths = ['src/lib/parse.ts'];
+  expect(todoErrors(narrowed, { ...task, allowedPaths: [] }).join(' ')).toContain("parent's allowed paths");
 });

@@ -417,6 +417,8 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
         schema: getSchema('decision'),
         prompt,
         label: 'decide',
+        cwd: task.worktreePath ?? undefined,
+        ownerTaskId: task.id,
         scope: item.kind === 'question' ? 'briefing' : 'judge',
         profile: item.kind === 'question' ? RUN_PROFILES.decide_answer : RUN_PROFILES.decide,
       });

@@ -45,6 +45,8 @@ export type RunRequest = {
   role: ResolvedRole;
   prompt: string;
   outputSchema: object;
+  /** The current assignment's reporting boundary, repeated in tool-free follow-up turns. */
+  reportScope?: string;
   /** Additional role-specific exit rules, evaluated after the structured output matches its schema. */
   validateOutput?: (output: unknown) => string[];
   /** A control task whose briefing contains all the evidence it may use. */

@@ -1157,3 +1157,14 @@ The local 0.11.10 package was installed globally and its bundle hash matched the
 The health endpoint confirmed 0.11.10 with a healthy database.
 All ten runtime role prompts were published and verified through the API while preserving existing effective authorization and budget settings.
 GH #35 recovered its interrupted task from the existing ledger after the host restart.
+
+## autofactory 0.11.11
+
+GH #35 t3 spent twenty tool-free calls and three attempts on its first step without a verified checkpoint.
+The step briefing, tool-free report and repair now use the same current-step criteria.
+Interrupted report repairs retain the unverified evidence for the next attempt and record the deadline failure.
+The planner schema constrains project-level branches, and step paths may safely narrow to files, subtrees or a read-only probe.
+The decision supervisor reads the task worktree directly.
+The 62 focused unit tests passed, including the reproduced wrap-up scope failure and repair timeout.
+The eleven fake TODO end-to-end scenarios passed and the three affected integration scenarios passed again after constraining the plan schema.
+See the [t3 incident timeline](reviews/2026-11-25-t3-stall.md) and [decision 0096](decisions/0096-todo-scope-and-decision-context.md).

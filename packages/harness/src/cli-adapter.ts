@@ -262,7 +262,10 @@ export abstract class CliAdapter implements HarnessAdapter {
         const report = reportRequest();
         if (!report) return fail('failed', 'run_budget_exceeded');
         const schema = readFileSync(paths.schemaPath, 'utf8');
-        writeFileSync(paths.promptPath, `${wrapUpPrompt(cut)}\n\n${responseContract(schema)}`);
+        writeFileSync(
+          paths.promptPath,
+          [wrapUpPrompt(cut), req.reportScope, responseContract(schema)].filter(Boolean).join('\n\n'),
+        );
         try {
           onEvent({ ts: new Date().toISOString(), kind: 'error', text: `wrap-up turn: ${cut}` });
         } catch {}
@@ -332,9 +335,12 @@ export abstract class CliAdapter implements HarnessAdapter {
         const errors = output === null ? ['/ no structured output was returned'] : check.errors;
         const schema = readFileSync(paths.schemaPath, 'utf8');
         const previous = output === null ? turn.state.final?.text?.trim().slice(0, 8000) : null;
-        const evidence = previous
-          ? `\nPrevious answer text, supplied as evidence only:\n${JSON.stringify(previous)}\n`
-          : '';
+        const evidence = [
+          req.reportScope,
+          previous ? `\nPrevious answer text, supplied as evidence only:\n${JSON.stringify(previous)}\n` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
         writeFileSync(
           paths.promptPath,
           `${exitGate ? 'Your last answer failed the required exit gate. Correct the cited violations using the evidence already in this session; do not weaken criteria or invent evidence.' : REPAIR_PROMPT_HEADER}\nUse the evidence, commands and files already recorded in this session. Do not run commands, change files, or claim results that were not observed.${exitGate ? '' : ' Preserve the original outcome and evidence references.'}\n\n${errors.map((e) => `- ${e}`).join('\n')}\n${evidence}\n${responseContract(schema)}`,
@@ -366,6 +372,12 @@ export abstract class CliAdapter implements HarnessAdapter {
         if (turn.aborted) return fail('failed', 'cancelled');
         if (turn.apiUnavailable) return fail('failed', API_UNAVAILABLE);
         if (turn.state.deferred) return deferred(turn.state.deferred);
+        if (turn.timedOut)
+          return {
+            ...fail('timeout', 'report repair timed out before a corrected report was received'),
+            output,
+            validationErrors: errors,
+          };
         if (turn.state.final?.reason === 'error_max_budget_usd') {
           return { ...fail('failed', 'run_budget_exceeded'), output };
         }

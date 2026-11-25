@@ -38,6 +38,7 @@ import {
   type SectionHashes,
   type TaskRow,
   type WorkItemRow,
+  type WorkerBriefingInput,
   applyRecovery,
   contractDocumentPath,
   decideAct,
@@ -382,7 +383,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     item.kind === 'question' || role.outputSchema === 'review' || designDocsOnly(task)
       ? []
       : commandChecks(config.checks);
-  const briefing = workerBriefing({
+  const briefingInput: WorkerBriefingInput = {
     task: {
       key: task.key,
       title: task.title,
@@ -408,7 +409,8 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       body: item.body,
       comments: await peopleComments(ctx.db, item.id, comments),
     },
-  });
+  };
+  const briefing = workerBriefing(briefingInput);
   // TODO steps use fresh contexts with persisted evidence. Only a deferred tool call resumes a session.
   const held = task.sessionId ? await briefingOf(ctx.db, task.id, task.sessionId) : null;
   // Docs/decisions/0080: after a person decided a held call, the session goes on from that call: no prompt, the
@@ -539,6 +541,26 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       },
       publish,
       controller.signal,
+      (step) => {
+        const scoped = workerBriefing({
+          ...briefingInput,
+          task: {
+            ...briefingInput.task,
+            goal: step.goal,
+            title: step.title,
+            criteria: step.acceptance,
+            allowedPaths: step.allowed_paths,
+          },
+          checks: step.acceptance.some((criterion) => criterion.verify === 'test') ? projectChecks : [],
+        });
+        return [
+          woke,
+          renderBriefing(scoped),
+          'Keep temporary probes in the run scratch directory. Remove any temporary files your attempts left in the worktree before reporting.',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+      },
     );
   } finally {
     ctx.runs.release(runId);
@@ -972,6 +994,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   const briefing = () =>
     [
       `Task ${task.key}: ${task.title} (cycle ${task.cycle})`,
+      `Task worktree: ${task.worktreePath ?? '(not created)'}. Relative candidate paths refer to this directory.`,
       `Spent so far: $${spent.toFixed(2)} of the work item's $${budget.toFixed(2)} budget${task.lastFailureClass && task.sameFailureStreak > 1 ? `; the last ${task.sameFailureStreak} failures were all ${task.lastFailureClass}` : ''}`,
       // Docs/decisions/0066: each criterion with Jev's answer and the agent's evidence, so the supervisor judges.
       `Criteria (Jev's probability that each is met, and the agent's evidence):\n${criteriaFacts(task, acceptance, output, answerOnly)}`,

@@ -122,6 +122,14 @@ it('rejects a structurally valid TODO whose independent plan review finds weaken
       stop,
     ],
   });
+  const decisionDirectories: string[] = [];
+  const adapter = stack.app.ctx.harnesses.claude_code;
+  const run = adapter.run.bind(adapter);
+  adapter.run = (req, onEvent, signal) => {
+    if (req.role.id === 'supervisor' && req.prompt.includes('Mode: decide'))
+      decisionDirectories.push(req.cwd);
+    return run(req, onEvent, signal);
+  };
   const issue = await stack.openIssue();
   await stack.reach(issue.externalKey, 'escalated');
   const detail = await stack.detail(issue.externalKey);
@@ -130,6 +138,11 @@ it('rejects a structurally valid TODO whose independent plan review finds weaken
   };
   expect(response.taskTodos.some((e) => e.type === 'task.todo.rejected')).toBe(true);
   expect(response.taskTodos.some((e) => e.type === 'task.todo.started')).toBe(false);
+  const backend = detail.tasks.find((task) => task.key === 'be') as (typeof detail.tasks)[number] & {
+    worktreePath: string;
+  };
+  expect(backend.worktreePath).toBeTruthy();
+  expect(decisionDirectories).toEqual([backend.worktreePath]);
 });
 
 it('repairs a conflicting investigation branch inside the same run before implementation', async () => {
@@ -145,7 +158,7 @@ it('repairs a conflicting investigation branch inside the same run before implem
         },
       },
       {
-        when: { prompt_includes: 'Correct the rejected execution plan.' },
+        when: { resume: true, prompt_includes: '/investigate must be null' },
         report: { ...parent, tasks: [step('parse')] },
       },
       execution('parse', greetFiles),
@@ -161,10 +174,9 @@ it('repairs a conflicting investigation branch inside the same run before implem
     taskTodos: Array<{ taskId: string; runId: string; type: string; data: { errors?: string[] } }>;
   };
   const ledger = response.taskTodos.filter((e) => e.taskId === backend.id);
-  const rejected = ledger.find((e) => e.type === 'task.todo.rejected')!;
-  const planned = ledger.find((e) => e.type === 'task.todo.planned')!;
-  expect(rejected.data.errors?.join(' ')).toContain('investigate set to null');
-  expect(planned.runId).toBe(rejected.runId);
+  expect(ledger.filter((e) => e.type === 'task.todo.rejected')).toHaveLength(0);
+  expect(ledger.filter((e) => e.type === 'task.todo.planned')).toHaveLength(1);
+  expect(detail.runs.find((run) => run.roleId === 'backend')?.argv).toContain('--resume');
   expect(ledger.filter((e) => e.type === 'task.todo.started')).toHaveLength(1);
 });
 
@@ -278,9 +290,10 @@ it('keeps zero tests informational for a command-only probe and requires real te
             tasks: [
               {
                 ...step('probe'),
+                allowed_paths: [],
                 acceptance: [{ id: 'AC1', text: 'Inspect the existing math signature.', verify: 'command' }],
               },
-              step('implement', ['probe']),
+              { ...step('implement', ['probe']), allowed_paths: ['src/greet.js', 'tests/greet.test.js'] },
             ],
           },
         },

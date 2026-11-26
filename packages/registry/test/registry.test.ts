@@ -68,7 +68,7 @@ describe('factory config', () => {
   });
 });
 
-describe('cost limits (docs/decisions/0064)', () => {
+describe('cost reference compatibility (0108)', () => {
   const role = (budget: object) =>
     parseRoleSpec({
       id: 'x',
@@ -79,12 +79,12 @@ describe('cost limits (docs/decisions/0064)', () => {
       budget,
     }).budget;
 
-  it('defaults a role quota to $20 and reads unlimited, null and the old 0 as unlimited', () => {
+  it('keeps numeric and zero role references and reads unlimited or null as unspecified', () => {
     expect(role({ max_minutes: 5 }).max_cost_usd).toBe(20);
     expect(role({ max_minutes: 5, max_cost_usd: 35 }).max_cost_usd).toBe(35);
     expect(role({ max_minutes: 5, max_cost_usd: 'unlimited' }).max_cost_usd).toBeNull();
     expect(role({ max_minutes: 5, max_cost_usd: null }).max_cost_usd).toBeNull();
-    expect(role({ max_minutes: 5, max_cost_usd: 0 }).max_cost_usd).toBeNull();
+    expect(role({ max_minutes: 5, max_cost_usd: 0 }).max_cost_usd).toBe(0);
     // Older role.yaml files may still carry the 0063 counts; they are dropped.
     expect(role({ max_minutes: 5, max_cycles: 3, max_turns: 80 })).toEqual({
       max_minutes: 5,
@@ -124,7 +124,7 @@ describe('seed content', () => {
     ]);
   });
 
-  it('gives every role a quota of at least $20 per task (0064)', () => {
+  it('keeps the legacy role reference defaults visible', () => {
     for (const { spec } of roles) expect(spec.budget.max_cost_usd, spec.id).toBeGreaterThanOrEqual(20);
   });
 

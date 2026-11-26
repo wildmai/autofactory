@@ -176,7 +176,9 @@ describe('container runs get portable copies of the operator config', () => {
     const copy = (f: string) => readFileSync(join(paths.claudeConfigDir, f), 'utf8');
     expect(JSON.parse(copy('settings.json'))).toMatchObject({ model: 'opus' });
     expect(JSON.parse(copy('.claude.json'))).toEqual({ hasCompletedOnboarding: true });
-    expect(lstatSync(join(paths.claudeConfigDir, '.credentials.json')).mode & 0o777).toBe(0o600);
+    const credentials = lstatSync(join(paths.claudeConfigDir, '.credentials.json'));
+    expect(credentials.isFile()).toBe(true);
+    if (process.platform !== 'win32') expect(credentials.mode & 0o777).toBe(0o600);
 
     // The CLI refreshed its token inside the container: the operator's file gets the new one.
     writeFileSync(

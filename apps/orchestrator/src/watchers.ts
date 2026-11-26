@@ -6,12 +6,10 @@ import {
   events,
   and,
   appendEvent,
-  commands,
   desc,
   eq,
   findings,
   inArray,
-  like,
   runs,
   sql,
   tasks,
@@ -27,7 +25,6 @@ import { type AppContext, loadProject } from './context';
 import { mayPropose, proposalMarkerOf } from './noise';
 import { enqueueOutbox } from './outbox';
 import { projectPath } from './project-dir';
-import { spentSince } from './spend';
 
 export type PrRefreshData = { workItemId: string };
 
@@ -59,37 +56,6 @@ async function ciFailed(ctx: AppContext, item: WorkItemRow, number: string, pr: 
   const sha = pr.headSha as string;
   const failing = pr.checks?.failing ?? [];
   const list = failing.map((f) => (f.url ? `${f.name} (${f.url})` : f.name)).join(', ') || 'a check';
-  const [last] = await ctx.db
-    .select({ at: commands.createdAt })
-    .from(commands)
-    .where(
-      and(
-        eq(commands.workItemId, item.id),
-        like(commands.sourceCommentId, 'ci:%'),
-        eq(commands.accepted, true),
-      ),
-    )
-    .orderBy(desc(commands.createdAt))
-    .limit(1);
-  // Docs/decisions/0063: the budget ends the replans (planning and every run check it). A replan whose work spent
-  // nothing would go round for free, so then the pull request stays as it is, and people hear about it once per head.
-  if (last && (await spentSince(ctx.db, { workItemId: item.id, since: last.at })) <= 0) {
-    await enqueueOutbox(ctx.db, {
-      projectId: item.projectId,
-      provider: item.provider as Provider,
-      op: {
-        op: 'comment.upsert',
-        issue: item.externalId,
-        body: comment(
-          item,
-          `ci-${sha.slice(0, 12)}`,
-          `sees CI failing on the pull request again (${list}), and its last replan for CI spent nothing, so it leaves this to a person. Say what should change, or \`/factory replan <note>\`.`,
-        ),
-      },
-      idempotencyKey: `${item.id}:comment:ci:${sha}`,
-    });
-    return false;
-  }
   const note = [
     `CI failed on the pull request's head commit ${sha.slice(0, 12)}: ${list}.`,
     'Find the cause in the failing checks and fix it. Do not skip or delete a failing test.',

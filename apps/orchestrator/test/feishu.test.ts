@@ -520,7 +520,7 @@ describe('the lark-cli wrapper', () => {
   /** A stand-in for the bot's lark-cli: prints what a real one prints for the commands the factory uses. */
   function bin(script: string) {
     const dir = mkdtempSync(join(tmpdir(), 'lark-'));
-    const path = join(dir, 'lark-cli');
+    const path = join(dir, 'lark-cli.mjs');
     writeFileSync(path, `#!/usr/bin/env node\n${script}`);
     chmodSync(path, 0o755);
     return path;

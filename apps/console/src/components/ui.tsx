@@ -193,14 +193,14 @@ export function CostField({
           step={step}
           disabled={unlimited}
           value={unlimited ? '' : value}
-          placeholder={unlimited ? 'Unlimited' : undefined}
+          placeholder={unlimited ? 'No reference' : undefined}
           aria-label={text}
           onChange={(e) => onChange(Number(e.target.value))}
         />
       </label>
       <label className="small ink-2 row" style={{ gap: 6, fontWeight: 400 }}>
         <input type="checkbox" checked={unlimited} onChange={() => onChange(unlimited ? fallback : null)} />
-        Unlimited
+        No reference
       </label>
       {hint && (
         <span className="small muted" style={{ fontWeight: 400 }}>
@@ -213,4 +213,4 @@ export function CostField({
 
 /** A limit for display: `$20.00`, or `unlimited` for null. */
 export const limitText = (v: number | string | null | undefined): string =>
-  v === null || v === undefined || v === 'Infinity' ? 'unlimited' : `$${Number(v).toFixed(2)}`;
+  v === null || v === undefined || v === 'Infinity' ? 'not set' : `$${Number(v).toFixed(2)}`;

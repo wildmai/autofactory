@@ -1,12 +1,9 @@
-// Docs/decisions/0030: a run's --max-budget-usd is the least of the role's cap, the work item's budget left and the
-// day's; the log line says which one set it, so an operator can see why a run stopped on error_max_budget_usd.
-// Docs/decisions/0064: the role's cap is its quota per task, less what it already spent there; any limit may be
-// unlimited (null).
+// ADR 0108: preserve references and spend in observations without returning an execution limit.
 import { type Database, newId, plans, projects, runs, tasks, workItems } from '@factory/db';
 import { resetTestDb, truncateAll } from '@factory/db/testing';
 import { parseFactoryConfig } from '@factory/registry';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { costCapFields, quotaUsedUp, roleSpent, runCostCap } from '../src/spend';
+import { costObservationFields, roleSpent, runCostObservation } from '../src/spend';
 
 let database: Database;
 let projectId: string;
@@ -99,7 +96,7 @@ async function taskRun(workItemId: string, cost: number, roleId = 'backend', tas
 }
 
 const cap = (workItemId: string, roleCapUsd: number | null, dailyUsd: number | null) =>
-  runCostCap(database.db, {
+  runCostObservation(database.db, {
     roleId: 'backend',
     roleCapUsd,
     workItemId,
@@ -109,76 +106,63 @@ const cap = (workItemId: string, roleCapUsd: number | null, dailyUsd: number | n
     dailyUsd,
   });
 
-describe('runCostCap', () => {
-  it('is the role cap when the item and the day have more left', async () => {
+describe('runCostObservation (0108): preserves references and usage without execution limits', () => {
+  it('preserves the role reference independently of project references', async () => {
     const c = await cap(await item(15, 2), 1, 60);
-    expect(c).toMatchObject({ capUsd: 1, limitedBy: 'role', workItemSpentUsd: 2, spentTodayUsd: 2 });
+    expect(c).toMatchObject({ roleReferenceUsd: 1, workItemSpentUsd: 2, spentTodayUsd: 2 });
   });
 
-  it('is what the work item has left under a larger role cap', async () => {
+  it('preserves the work item reference without subtracting spend', async () => {
     const c = await cap(await item(15, 13.5), 100, 60);
-    expect(c).toMatchObject({ capUsd: 1.5, limitedBy: 'work_item', roleCapUsd: 100, workItemBudgetUsd: 15 });
+    expect(c).toMatchObject({ roleReferenceUsd: 100, workItemReferenceUsd: 15 });
   });
 
-  it('is what the day has left, and $0.01 once the day is spent', async () => {
+  it('keeps daily spend visible even above the reference', async () => {
     await item(50, 58);
     const today = await cap(await item(15, 0), 100, 60);
-    expect(today).toMatchObject({ capUsd: 2, limitedBy: 'daily', spentTodayUsd: 58, dailyCapUsd: 60 });
+    expect(today).toMatchObject({ spentTodayUsd: 58, dailyReferenceUsd: 60 });
     await item(50, 5);
     const spent = await cap(await item(15, 0), 100, 60);
-    expect(spent).toMatchObject({ capUsd: 0.01, limitedBy: 'daily', spentTodayUsd: 63 });
+    expect(spent).toMatchObject({ spentTodayUsd: 63, dailyReferenceUsd: 60 });
   });
 
-  it('has no role limit when the role quota is unlimited', async () => {
+  it('preserves an unspecified role reference', async () => {
     const c = await cap(await item(15, 0), null, 60);
-    expect(c).toMatchObject({ capUsd: 15, limitedBy: 'work_item', roleCapUsd: null });
+    expect(c).toMatchObject({ roleReferenceUsd: null, workItemReferenceUsd: 15 });
   });
 
-  it('is what is left of the quota on this task, counting only this role on this task (0064)', async () => {
+  it('counts only this role on this task without computing remaining allowance', async () => {
     const id = await item(100, 1);
     await taskRun(id, 6);
     await taskRun(id, 4);
     await taskRun(id, 9, 'tester');
     await taskRun(id, 7, 'backend', null);
     const c = await cap(id, 20, null);
-    expect(c).toMatchObject({ capUsd: 10, limitedBy: 'role', roleSpentUsd: 10 });
+    expect(c).toMatchObject({ roleReferenceUsd: 20, roleSpentUsd: 10 });
     expect(await roleSpent(database.db, { roleId: 'backend', workItemId: id, taskId })).toBe(10);
     expect(await roleSpent(database.db, { roleId: 'backend', workItemId: id, taskId: null })).toBe(7);
   });
 
-  it('has no cap when every limit is unlimited (0064)', async () => {
+  it('keeps null references without suppressing their recorded spend', async () => {
     const id = await item(null, 3);
     await taskRun(id, 50);
     const c = await cap(id, null, null);
     expect(c).toMatchObject({
-      capUsd: null,
-      limitedBy: 'none',
-      roleCapUsd: null,
-      workItemBudgetUsd: null,
-      dailyCapUsd: null,
+      roleReferenceUsd: null,
+      workItemReferenceUsd: null,
+      dailyReferenceUsd: null,
     });
-  });
-
-  it('says when the quota is used up, and never for an unlimited one (0064)', async () => {
-    const id = await item(100, 0);
-    await taskRun(id, 20);
-    const used = (capUsd: number | null) =>
-      quotaUsedUp(database.db, { roleId: 'backend', capUsd, workItemId: id, taskId });
-    expect(await used(20)).toEqual({ used: true, spent: 20 });
-    expect(await used(25)).toEqual({ used: false, spent: 20 });
-    expect((await used(null)).used).toBe(false);
   });
 
   it('logs as snake_case fields', async () => {
     const c = await cap(await item(15, 0), 1, 60);
-    expect(costCapFields(c)).toEqual({
-      max_budget_usd: 1,
-      limited_by: 'role',
-      role_cap_usd: 1,
+    expect(costObservationFields(c)).toEqual({
+      budget_policy: 'observe_only',
+      role_reference_usd: 1,
       role_spent_usd: 0,
-      item_budget_usd: 15,
+      item_reference_usd: 15,
       item_spent_usd: 0,
-      daily_cap_usd: 60,
+      daily_reference_usd: 60,
       spent_today_usd: 0,
     });
   });

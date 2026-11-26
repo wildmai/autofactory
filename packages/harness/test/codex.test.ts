@@ -170,7 +170,7 @@ describe('parseCodexLine', () => {
     const done = parseCodexLine(
       '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":5,"output_tokens":3}}',
     );
-    expect(done.usage).toEqual({ inputTokens: 15, outputTokens: 3 });
+    expect(done.usage).toEqual({ inputTokens: 15, outputTokens: 3, costKnown: true });
     expect(parseCodexLine('{"type":"turn.failed","error":{"message":"boom"}}').final).toMatchObject({
       isError: true,
       reason: 'boom',
@@ -186,6 +186,23 @@ describe('parseCodexLine', () => {
 });
 
 describe('CodexAdapter with the fake harness', () => {
+  it.each([undefined, { input: 0, output: 0 }])(
+    'distinguishes missing pricing from a known zero price: %j',
+    async (pricing) => {
+      const adapter = new CodexAdapter({ bin: fakeBin('codex'), factoryHome: tmp(), pricing });
+      const result = await adapter.run(
+        request(gitRepo(), {
+          env: { FAKE_SCENARIO: scenario({ turns: [{ report: validReport }] }) },
+          role: role({ harness: 'codex', budget: { max_minutes: 30, max_cost_usd: 0 } }),
+        }),
+        () => {},
+        new AbortController().signal,
+      );
+      expect(result.status).toBe('succeeded');
+      expect(result.usage).toMatchObject({ costUsd: 0, costKnown: pricing !== undefined });
+      expect(result.argv).not.toContain('--max-budget-usd');
+    },
+  );
   it('runs with a per-run CODEX_HOME and reads -o output', async () => {
     const home = tmp();
     const adapter = new CodexAdapter({
@@ -214,6 +231,7 @@ describe('CodexAdapter with the fake harness', () => {
       outputTokens: 1_000_000,
       costUsd: 3,
       costSource: 'estimated',
+      costKnown: true,
     });
     expect(readFileSync(join(cwd, 'web/x.ts'), 'utf8')).toBe('x');
     expect(readFileSync(runPaths(home, req.runId).promptPath, 'utf8')).toContain(

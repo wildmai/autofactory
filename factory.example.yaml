@@ -65,11 +65,11 @@ policies:
   reminders: { after_hours: 24, max: 2, proceed_without_answer: true }
   propose_follow_ups: false            # reported follow-ups become one issue labelled factory:proposed
 
-budgets:                               # what ends the work: no cycle, retry or turn counts (docs/decisions/0063)
-  daily_usd: 150                        # all issues in the project, per day; `unlimited` for none (0064)
-  per_work_item_usd: 40                 # all agents on one issue; `unlimited` for none. Each agent's own spend per
-                                        # task is its role's budget.max_cost_usd ($20 by default)
-  task_wall_clock_minutes: 30
+budgets:                               # statistics and references only; never stop work (ADR 0108)
+  daily_usd: 150                        # daily cost reference; null or legacy unlimited means unspecified
+  per_work_item_usd: 40                 # issue cost reference across all agents
+  task_wall_clock_minutes: 30           # recoverable timeout for one invocation, not a goal deadline
+  per_work_item_minutes: 480            # effort estimate reference; does not reject plans
 
 checks:                                # commands run in the worktree; empty = skipped
   build: "pnpm build"

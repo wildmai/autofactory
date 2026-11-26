@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isFactorySecretName } from '@factory/harness';
+import { cliCommand, isFactorySecretName } from '@factory/harness';
 import type { GhBrokerGrant, GhBrokerLink } from '@factory/harness';
 import type { Logger } from 'pino';
 
@@ -257,8 +257,7 @@ export class GhBroker implements GhBrokerLink {
     const repo = await run.repo;
     const r = await new Promise<GhResult>((resolve) => {
       const child = execFile(
-        this.o.ghBin ?? 'gh',
-        argv,
+        ...cliCommand(this.o.ghBin ?? 'gh', argv),
         { cwd: this.cwd(), env: this.env(repo), timeout: 120_000, maxBuffer: MAX_OUTPUT, windowsHide: true },
         (err, stdout, stderr) => {
           const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;

@@ -3,6 +3,7 @@
 // JSON; `event consume im.message.receive_v1` streams one message per line.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { cliCommand } from '@factory/harness';
 import { z } from 'zod';
 
 const QUIET = { LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' };
@@ -30,9 +31,10 @@ export class LarkCli implements Lark {
 
   run<T>(args: string[], input?: string): Promise<T> {
     return new Promise((resolve, reject) => {
-      const child = spawn(this.bin, [...args, '--as', 'bot', '--format', 'json'], {
+      const child = spawn(...cliCommand(this.bin, [...args, '--as', 'bot', '--format', 'json']), {
         env: { ...process.env, ...QUIET },
         stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
       });
       let out = '';
       let err = '';
@@ -66,10 +68,13 @@ export class LarkCli implements Lark {
   }
 
   consume(onEvent: (raw: unknown) => Promise<void>, onReady: () => void, signal: AbortSignal): Promise<void> {
-    const child = spawn(this.bin, ['event', 'consume', 'im.message.receive_v1', '--as', 'bot'], {
-      env: { ...process.env, ...QUIET },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const child = spawn(
+      ...cliCommand(this.bin, ['event', 'consume', 'im.message.receive_v1', '--as', 'bot']),
+      {
+        env: { ...process.env, ...QUIET },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      },
+    );
     const stop = () => {
       child.stdin.end();
       child.kill('SIGTERM');

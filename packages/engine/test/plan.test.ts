@@ -151,10 +151,10 @@ describe('validatePlan (section 11.1)', () => {
     expect(validatePlan(p, ctx({ playbook: playbooks.get('bug')! })).join()).toMatch(/reproduce_first/);
   });
 
-  it('rejects estimates over 80% of the budget', () => {
-    expect(validatePlan(plan([task('a', 'backend', { estimate_minutes: 400 })]), ctx()).join()).toMatch(
-      /80%/,
-    );
+  it('keeps estimates as observations even above the historical reference', () => {
+    expect(
+      validatePlan(plan([task('a', 'backend', { estimate_minutes: 400 })]), ctx({ budgetMinutes: 1 })),
+    ).toEqual([]);
   });
 });
 

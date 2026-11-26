@@ -41,14 +41,13 @@ export const RoleSpecSchema = z.object({
     .prefault({}),
   skills: z.array(z.string()).default([]),
   mcp_servers: z.array(z.string()).default([]),
-  // Docs/decisions/0063: no cycle or turn counts; a run ends by time or cost, a task's loop by the cost limits.
+  // ADR 0108: cost values are references only; max_minutes is a recoverable invocation timeout.
   // Older role.yaml files and stored versions may still carry max_cycles and max_turns; they are dropped.
   budget: z
     .object({
       max_minutes: z.number().positive().default(30),
-      // Docs/decisions/0064: what the role's agent may spend on one task (on one issue for a role without tasks),
-      // across all its runs; $20 unless set, `unlimited` or null for none. A 0 meant "no cap of its own" (0030).
-      max_cost_usd: costLimit(20).transform((v) => (v === 0 ? null : v)),
+      // Legacy cost reference; numeric, zero, null and unlimited remain readable.
+      max_cost_usd: costLimit(20),
     })
     .prefault({}),
   output_schema: z.enum(SCHEMA_NAMES),

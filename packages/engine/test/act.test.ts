@@ -6,6 +6,7 @@ import {
   applySupervisorDecision,
   decideAct,
   decideHumanApproval,
+  stopStandstill,
   waitsForPerson,
 } from '../src/act';
 
@@ -44,8 +45,8 @@ const rule = (i: ActInput) => {
 
 describe('Act rules (section 6.3)', () => {
   const rows: Array<[string, ActInput, string]> = [
-    ['R1 budget spent', base({ spentUsd: 15 }), 'R1:escalate'],
-    ['R1 daily cap', base({ dailyCapReached: true }), 'R1:escalate'],
+    ['cost reference spent still accepts', base({ spentUsd: 15 }), 'R5:accept'],
+    ['daily reference never blocks', base({ dailyCapReached: true }), 'R5:accept'],
     ['R2 crash, first time', base({ run: { status: 'failed', error: 'boom' } }), 'R2:retry'],
     [
       'R2 crash, again: no retry limit (0063)',
@@ -53,9 +54,9 @@ describe('Act rules (section 6.3)', () => {
       'R2:retry',
     ],
     [
-      'R15 a crash after a round that spent nothing (0063)',
+      'R2 recovers a crash even after a zero-cost round',
       base({ run: { status: 'failed', error: 'boom' }, freeRound: true }),
-      'R15:escalate',
+      'R2:retry',
     ],
     ['R2 timeout', base({ run: { status: 'timeout', error: null } }), 'R2:retry'],
     [
@@ -79,9 +80,9 @@ describe('Act rules (section 6.3)', () => {
       'R2:retry',
     ],
     [
-      'R2I distinguishes an interrupted attempt from confirmed zero spend',
+      'R2 recovers an interrupted attempt without treating missing usage as a blocker',
       base({ run: { status: 'failed', error: 'orchestrator_restart' }, freeRound: true }),
-      'R2I:escalate',
+      'R2:retry',
     ],
     [
       'NP0 asks a supervisor for a new approach after missing first output',
@@ -109,9 +110,9 @@ describe('Act rules (section 6.3)', () => {
     ],
     ['R3 invalid output', base({ run: { status: 'invalid_output', error: null } }), 'R3:escalate'],
     [
-      'R2B run budget is not a crash',
+      'a legacy internal run-budget error follows normal recovery',
       base({ run: { status: 'failed', error: 'run_budget_exceeded' } }),
-      'R2B:escalate',
+      'R2:retry',
     ],
     [
       'R3 preserves the evidence after a free round too',
@@ -256,11 +257,11 @@ describe('Act rules (section 6.3)', () => {
       'R9:rework',
     ],
     [
-      'R15 stops a rework when the last round spent nothing',
+      'zero cost does not stop a meaningful rework',
       failing({ failureClass: { implementation_bug: 0.9 }, freeRound: true }),
-      'R15:escalate',
+      'R9:rework',
     ],
-    ['R15 does not stop an accept', base({ freeRound: true }), 'R5:accept'],
+    ['zero cost does not stop acceptance', base({ freeRound: true }), 'R5:accept'],
     ['R10 wrong plan', failing({ failureClass: { wrong_plan: 0.85 } }), 'R10:replan'],
     ['R11 missing info', failing({ failureClass: { missing_info: 0.9 } }), 'R11:escalate'],
     ['R12 flaky environment', failing({ failureClass: { flaky_environment: 0.9 } }), 'R12:retry'],
@@ -361,14 +362,14 @@ describe('recovering from an escalation (docs/decisions/0022)', () => {
   };
 
   it('only the budget, a free round and a supervisor question for the author wait for a person', () => {
-    expect(waitsForPerson(escalation('R1'))).toBe(true);
-    expect(waitsForPerson(escalation('R15'))).toBe(true);
-    expect(waitsForPerson(escalation('R2I'))).toBe(true);
+    expect(waitsForPerson(escalation('R1'))).toBe(false);
+    expect(waitsForPerson(escalation('R15'))).toBe(false);
+    expect(waitsForPerson(escalation('R2I'))).toBe(false);
     expect(waitsForPerson(escalation('R8', ['Which locale?']))).toBe(true);
     expect(waitsForPerson(escalation('R8'))).toBe(false);
     expect(waitsForPerson(escalation('R4', ['q']))).toBe(false);
     expect(waitsForPerson(escalation('R11', ['q']))).toBe(false);
-    for (const r of ['R2B', 'R3']) expect(waitsForPerson(escalation(r))).toBe(true);
+    for (const r of ['ENV', 'R3']) expect(waitsForPerson(escalation(r))).toBe(true);
     for (const r of ['R2', 'R7', 'R13']) expect(waitsForPerson(escalation(r))).toBe(false);
   });
 
@@ -407,14 +408,13 @@ describe('recovering from an escalation (docs/decisions/0022)', () => {
   });
 });
 
-describe("R1 for the agent's quota per task (docs/decisions/0064)", () => {
+describe('historical role references do not decide execution (0108)', () => {
   const quota = (spentUsd: number, capUsd: number | null = 20) => ({ role: 'backend', spentUsd, capUsd });
 
-  it('stops the next round once the agent has spent its quota on the task', () => {
+  it('continues rework above the historical role reference', () => {
     const o = decideAct(failing({ failureClass: { implementation_bug: 0.9 }, quota: quota(20.5) }));
-    expect(o).toMatchObject({ kind: 'decision', action: 'escalate', ruleId: 'R1' });
-    expect(o.kind === 'decision' && o.reason).toMatch(/backend agent has spent \$20\.50 of its \$20\.00/);
-    expect(o.kind === 'decision' && waitsForPerson(o)).toBe(true);
+    expect(o).toMatchObject({ kind: 'decision', action: 'rework', ruleId: 'R9' });
+    expect(o.kind === 'decision' && waitsForPerson(o)).toBe(false);
   });
 
   it('still accepts work that passes, and lets rounds go on under the quota or when it is unlimited', () => {
@@ -425,19 +425,19 @@ describe("R1 for the agent's quota per task (docs/decisions/0064)", () => {
     );
   });
 
-  it('turns a run the quota stopped into R1, not a crash retry', () => {
+  it('recovers a run stopped by a retired quota', () => {
     expect(rule(base({ run: { status: 'failed', error: 'role_budget_exceeded' }, quota: quota(20) }))).toBe(
-      'R1:escalate',
+      'R2:retry',
     );
   });
 });
 
-describe('R15: a round that spent nothing (docs/decisions/0063)', () => {
-  it('says why it stopped and what to check', () => {
+describe('zero-cost observations (0108)', () => {
+  it('uses actual implementation evidence instead of missing price information', () => {
     const o = decideAct(failing({ failureClass: { implementation_bug: 0.9 }, freeRound: true }));
-    expect(o).toMatchObject({ kind: 'decision', action: 'escalate', ruleId: 'R15' });
-    expect(o.kind === 'decision' && o.reason).toMatch(/spent nothing/);
-    expect(o.kind === 'decision' && o.reason).toMatch(/pricing\.codex/);
+    expect(o).toMatchObject({ kind: 'decision', action: 'rework', ruleId: 'R9' });
+    expect(o.kind === 'decision' && o.reason).not.toMatch(/spent nothing/);
+    expect(o.kind === 'decision' && o.reason).not.toMatch(/pricing\.codex/);
   });
 
   it('leaves escalations and accepts alone', () => {
@@ -500,9 +500,9 @@ describe('P1 (docs/decisions/0049)', () => {
     expect(rule(outside({ report: report({ status: 'blocked' }) }))).not.toBe('P1:replan');
   });
 
-  it('has no reopen limit, but stops when the last round spent nothing (0063)', () => {
+  it('keeps path replanning independent of cost observations', () => {
     expect(rule(outside({ cycle: 12 }))).toBe('P1:replan');
-    expect(rule(outside({ freeRound: true }))).toBe('R15:escalate');
+    expect(rule(outside({ freeRound: true }))).toBe('P1:replan');
   });
 });
 
@@ -517,6 +517,34 @@ describe('NP and ENV (docs/decisions/0066)', () => {
     expect(waitsForPerson(o)).toBe(false);
     // The failure class is asked first: Jev decides, NP only stops an identical round.
     expect(rule(failing({ noProgress: still }))).toBe('need:failure_class');
+  });
+
+  it('retains provider refusal and invalid-report blockers independently of cost', () => {
+    expect(
+      rule(
+        base({
+          run: { status: 'failed', error: 'provider_budget_exceeded' },
+          budgetUsd: 0,
+          spentUsd: 100,
+          freeRound: true,
+        }),
+      ),
+    ).toBe('ENV:escalate');
+    expect(rule(base({ run: { status: 'invalid_output', error: 'schema' }, budgetUsd: 0 }))).toBe(
+      'R3:escalate',
+    );
+  });
+
+  it('routes repeated identical owner findings to a different approach even at zero price', () => {
+    expect(
+      rule(
+        base({
+          routedFindings: [{ owner: 'be', file: 'src/greet.js', title: 'same defect' }],
+          freeRound: true,
+          noProgress: still,
+        }),
+      ),
+    ).toBe('NP:escalate');
   });
 
   it("NP leaves Jev's and the supervisor's other ways alone, and work that passes", () => {
@@ -542,6 +570,27 @@ describe('NP and ENV (docs/decisions/0066)', () => {
     if (o.kind !== 'decision') throw new Error('expected a decision');
     expect(o.reason).toMatch(/`\/factory replan <note>`/);
     expect(waitsForPerson(o)).toBe(true);
+  });
+
+  it('also stops repeated ineffective supervisor recovery from a blocked report', () => {
+    const input = base({ report: report({ status: 'blocked', open_questions: ['Trim?'] }), budgetUsd: 0 });
+    const escalation = decideAct(input);
+    if (escalation.kind !== 'decision') throw new Error('expected a decision');
+    const recovered = applyRecovery(
+      {
+        action: 'rework',
+        reason: 'Try again.',
+        rework_instructions: 'Same approach.',
+        question_for_human: null,
+        investigate: null,
+      },
+      input,
+      escalation,
+    );
+    expect(stopStandstill(recovered, { ...still, repeated: true })).toMatchObject({
+      action: 'escalate',
+      ruleId: 'NP2',
+    });
   });
 
   it('ENV: a required check that cannot run on the host waits for a person, whatever else failed', () => {

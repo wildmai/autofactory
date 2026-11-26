@@ -125,7 +125,7 @@ export type Run = {
   sessionId: string | null;
   startedAt: string | null;
   endedAt: string | null;
-  usage: { cost_usd?: number; incomplete?: boolean } | null;
+  usage: { cost_usd?: number; incomplete?: boolean; cost_known?: boolean } | null;
   output: Record<string, unknown> | null;
   error: string | null;
 };
@@ -276,7 +276,7 @@ export type RoleSpec = {
   tools: { allow: string[]; deny: string[]; ask?: string[] };
   skills: string[];
   mcp_servers: string[];
-  /** max_cost_usd: what the role's agent may spend on one task; null is unlimited (docs/decisions/0064). */
+  /** max_cost_usd is a historical cost reference; null means unspecified (ADR 0108). */
   budget: { max_minutes: number; max_cost_usd: number | null };
   output_schema: string;
 };

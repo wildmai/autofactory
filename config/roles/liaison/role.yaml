@@ -20,5 +20,5 @@ tools:
   deny:  ["Edit", "Write", "Bash(git push:*)"]
 skills: []
 mcp_servers: []
-budget: { max_minutes: 3, max_cost_usd: 20 }       # spend per task; `unlimited` for none (docs/decisions/0064)
+budget: { max_minutes: 3, max_cost_usd: 20 }       # cost reference only; never stops work (docs/decisions/0108)
 output_schema: interaction

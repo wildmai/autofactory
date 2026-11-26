@@ -1,0 +1,100 @@
+{
+  "date": "2026-11-26",
+  "scope": "H00 live adapter acceptance; isolated temporary repository",
+  "baseCommit": "8385014",
+  "factoryVersion": "0.11.20",
+  "node": "24.15.0",
+  "harness": "claude_code",
+  "harnessVersion": "2.1.325",
+  "model": "sonnet",
+  "request": {
+    "costReferenceUsd": 0.0001,
+    "timeoutMs": 180000,
+    "allowedPaths": ["src/**", "tests/**"],
+    "checkCommand": "node --test tests/clamp.test.js"
+  },
+  "argv": [
+    "D:/nvm/nodejs/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--json-schema",
+    "{\"title\":\"WorkReport\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"status\",\"summary\",\"files_changed\",\"comma…[2143 chars]",
+    "--agents",
+    "C:\\Users\\zheng\\AppData\\Local\\Temp\\h00-live-home-jn3qJI\\runs\\h00-live-clamp-claude\\agents.json",
+    "--agent",
+    "factory-backend",
+    "--permission-mode",
+    "acceptEdits",
+    "--allowedTools",
+    "Read,Write,Edit,Glob,Bash(node:*),Bash(node --test tests/clamp.test.js),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(sort:*),Bash(uniq:*),Bash(diff:*),Bash(grep:*),Bash(find:*),Bash(sed:*),Bash(awk:*),Bash(tr:*),Bash(cut:*),Bash(mkdir:*),Bash(cp:*),Bash(mv:*),Bash(touch:*),Bash(echo:*),Bash(printf:*),Bash(test:*),Bash(true:*),Bash(sha256sum:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git restore:*),Bash(git checkout --:*)",
+    "--mcp-config",
+    "C:\\Users\\zheng\\AppData\\Local\\Temp\\h00-live-home-jn3qJI\\runs\\h00-live-clamp-claude\\mcp.json",
+    "--add-dir",
+    "C:\\Users\\zheng\\AppData\\Local\\Temp\\h00-live-home-jn3qJI\\runs\\h00-live-clamp-claude\\scratch",
+    "--strict-mcp-config",
+    "--settings",
+    "C:\\Users\\zheng\\AppData\\Local\\Temp\\h00-live-home-jn3qJI\\runs\\h00-live-clamp-claude\\settings.json",
+    "--model",
+    "sonnet"
+  ],
+  "status": "succeeded",
+  "error": null,
+  "usage": {
+    "inputTokens": 210449,
+    "outputTokens": 5280,
+    "costUsd": 0.3517,
+    "costSource": "reported",
+    "costKnown": true,
+    "sessionCostUsd": 0.3516955
+  },
+  "output": {
+    "acceptance": [
+      {
+        "evidence": "src/clamp.js:14-16 exports `export function clamp(value, min, max) { return Math.min(Math.max(value, min), max); }`. tests/clamp.test.js asserts: below min returns min (clamp(-5,0,10)===0, clamp(-0.5,0,10)===0, clamp(-100,-10,10)===-10); above max returns max (clamp(15,0,10)===10, clamp(10.5,0,10)===10, clamp(100,-10,10)===10); interior values preserved (clamp(5,0,10)===5, clamp(0.25,0,10)===0.25, clamp(-3,-10,10)===-3, clamp(1e-9,0,1)===1e-9); exact endpoints preserved (clamp(0,0,10)===0, clamp(10,0,10)===10, clamp(-10,-10,10)===-10). All assertions passed in the observed run (6/6 pass, 0 fail).",
+        "id": "AC1",
+        "met": true
+      },
+      {
+        "evidence": "Ran `node --test tests/clamp.test.js` in C:\\Users\\zheng\\AppData\\Local\\Temp\\factory-repo-GsVfVj (Node v24.15.0): output showed 6 tests, pass 6, fail 0, exit code 0. Additional sanity run `node --test` (full discovery) also reported pass 6, fail 0, exit code 0.",
+        "id": "AC2",
+        "met": true
+      }
+    ],
+    "commands_run": [
+      {
+        "cmd": "node --test tests/clamp.test.js",
+        "exit_code": 0
+      },
+      {
+        "cmd": "node --input-type=module -e \"import { clamp } from './src/clamp.js'; console.log('named export ok:', clamp(15,0,10), clamp(-5,0,10), clamp(5,0,10), clamp(0,0,10), clamp(10,0,10));\"",
+        "exit_code": 0
+      },
+      {
+        "cmd": "git status --short",
+        "exit_code": 0
+      },
+      {
+        "cmd": "node --test",
+        "exit_code": 0
+      },
+      {
+        "cmd": "node --version",
+        "exit_code": 0
+      }
+    ],
+    "files_changed": ["src/clamp.js", "tests/clamp.test.js"],
+    "findings": [],
+    "follow_ups": [],
+    "open_questions": [],
+    "risks": [
+      "Behaviour for degenerate/inverted bounds (min > max) is not specified by the acceptance criteria. The implementation returns the upper bound in that case, consistent with lodash.clamp, and the contract is documented in the JSDoc. If the factory wants a thrown RangeError instead, that would be a behaviour change to src/clamp.js."
+    ],
+    "status": "done",
+    "summary": "Implemented the clamp utility and its test suite in the existing minimal ESM project (package.json has \"type\":\"module\", no dependencies). src/clamp.js provides a named export `clamp(value, min, max)` implemented as `Math.min(Math.max(value, min), max)`, which is exact for finite numbers, preserves interior values and exact endpoints verbatim, and degrades gracefully for degenerate ranges (min === max, or min > max where the upper bound wins, matching lodash.clamp). tests/clamp.test.js uses node:test with node:assert/strict and covers below-min, above-max, interior preservation, exact endpoints, negative bounds, and the degenerate min === max range. No packages were installed and only src/** and tests/** were touched (git status shows only untracked src/ and tests/).",
+    "wait": null
+  },
+  "verification": "✔ returns min when the value is below min (0.6812ms)\n✔ returns max when the value is above max (0.1262ms)\n✔ preserves values that lie inside the range (0.0835ms)\n✔ preserves values that are exactly on the endpoints (0.1154ms)\n✔ supports negative and inverted-free bounds (0.8169ms)\n✔ handles a degenerate range where min equals max (0.0777ms)\nℹ tests 6\nℹ suites 0\nℹ pass 6\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 92.0982\n",
+  "limits": "A live adapter task succeeded; no claim of full production issue convergence or billing reconciliation."
+}

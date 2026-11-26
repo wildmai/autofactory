@@ -108,7 +108,7 @@ Published user role configurations survive upgrades.
 
 The role prompt and selected skills guide how much planning the agent needs.
 An agent can directly implement a bounded assignment or return a persistent execution plan when checkpoints help.
-Direct execution retains scope, permissions, budget limits, checks and acceptance evidence.
+Direct execution retains scope, permissions, cost observations, checks and acceptance evidence.
 Default prompts guide requirements with EARS, development with concise specs, and verification with explicit cases and observed results.
 These instructions can be replaced in Agent roles.
 
@@ -152,3 +152,12 @@ database cannot be read without `FACTORY_SECRET_KEY`, so back that key up if you
 ## License
 
 Apache-2.0
+
+Cost settings are references for statistics and planning only.
+Existing `budgets.daily_usd`, `budgets.per_work_item_usd` and role `budget.max_cost_usd` values never limit execution, including zero and legacy `unlimited` values.
+`/factory budget <usd>` adjusts an issue's reference without starting or stopping work.
+A retry does not require raising a reference.
+Missing prices or receipts are shown as unknown or partial accounting and do not stop progress.
+Invocation timeouts preserve work for recovery; user pauses, stops, permissions and required verification still apply.
+Only escalations with proven internal cost provenance are automatically restored at startup.
+For mixed causes or missing provenance, inspect the saved report and use retry or replan after resolving its concrete blocker.

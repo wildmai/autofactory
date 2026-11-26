@@ -20,7 +20,7 @@ import {
 import { peopleComments } from './conversation';
 import { agentEnv } from './jobs/work';
 import { hash } from './outbox';
-import { costCapFields, overBudget, refreshSpent, runCostCap } from './spend';
+import { costObservationFields, refreshSpent, runCostObservation } from './spend';
 import { assertNotLimited, throwIfLimited } from './usage-limit';
 
 /** The role asked when the supervisor names none, or one that cannot investigate. */
@@ -29,7 +29,7 @@ export const DEFAULT_INVESTIGATOR = 'tester';
 export type Investigation = {
   role: string;
   request: string;
-  /** succeeded, failed, timeout, invalid_output, or skipped (the budget is used up). */
+  /** The actual invocation outcome; cost references never skip investigations (0108). */
   status: string;
   /** The agent's answer and evidence, as the supervisor reads it. */
   answer: string;
@@ -79,15 +79,6 @@ export async function investigate(
   const { project, item } = a;
   const config = configOf(project);
   const roleId = await investigator(ctx, a.role);
-  if (await overBudget(ctx.db, item.id, project.id, config))
-    return {
-      role: roleId,
-      request: a.request,
-      status: 'skipped',
-      answer: 'Not investigated: the budget is used up.',
-      runId: null,
-      costUsd: 0,
-    };
   const row = await currentRoleVersion(ctx.db, roleId);
   if (!row) throw new Error(`role ${roleId} has no published version`);
   const ws = await ctx.workspace(project);
@@ -126,7 +117,7 @@ export async function investigate(
     mcp: ctx.registry.mcp,
     defaultModel: tierModel(config),
   });
-  const cost = await runCostCap(ctx.db, {
+  const cost = await runCostObservation(ctx.db, {
     roleId,
     roleCapUsd: resolved.budget.max_cost_usd,
     workItemId: item.id,
@@ -135,7 +126,7 @@ export async function investigate(
     timeZone: config.project.timezone,
     dailyUsd: config.budgets.daily_usd,
   });
-  const role = { ...resolved, budget: { ...resolved.budget, max_cost_usd: cost.capUsd } };
+  const role = { ...resolved, budget: { ...resolved.budget, max_cost_usd: cost.roleReferenceUsd } };
   // Docs/decisions/0076: the supervisor's job waits for the reset instead of an investigation that cannot run.
   assertNotLimited(ctx, role.harness);
   const runId = newId();
@@ -184,7 +175,13 @@ export async function investigate(
   ctx.notify();
   const log = ctx.logger.child({ project: project.slug, work_item: item.id, job: 'investigate' });
   log.info(
-    { run: runId, role: role.id, ref: a.ref, request: a.request.slice(0, 300), ...costCapFields(cost) },
+    {
+      run: runId,
+      role: role.id,
+      ref: a.ref,
+      request: a.request.slice(0, 300),
+      ...costObservationFields(cost),
+    },
     'investigation started for the supervisor',
   );
   const controller = ctx.runs.register(runId, item.id, null, role.harness);
@@ -231,6 +228,8 @@ export async function investigate(
           output_tokens: r.usage.outputTokens,
           cost_usd: r.usage.costUsd,
           cost_source: r.usage.costSource,
+          cost_known: r.usage.costKnown,
+          ...(r.usage.incomplete ? { incomplete: true } : {}),
         },
         transcriptPath: r.transcriptPath,
         argv: r.argv,

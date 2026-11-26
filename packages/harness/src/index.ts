@@ -31,7 +31,7 @@ export {
 export { type ContainerOptions, containerCommand, worktreeGitDir } from './container';
 export * from './local-config';
 export * from './materialize';
-export { spawnStreaming } from './process';
+export { cliCommand, spawnStreaming } from './process';
 export { stripNul } from './cli-adapter';
 export {
   ProgressMonitor,

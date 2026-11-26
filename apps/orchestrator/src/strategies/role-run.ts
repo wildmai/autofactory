@@ -19,7 +19,7 @@ import {
 } from '../context';
 import { agentEnv } from '../jobs/work';
 import { projectPath } from '../project-dir';
-import { costCapFields, refreshSpent, runCostCap } from '../spend';
+import { costObservationFields, refreshSpent, runCostObservation } from '../spend';
 import { taskMemory } from '../task-memory';
 import { assertNotLimited, throwIfLimited } from '../usage-limit';
 
@@ -87,8 +87,8 @@ export async function runRole(
     tools: a.scope && a.scope !== 'briefing' ? scopedTools(role.tools, a.scope) : role.tools,
   };
   const itemId = a.item?.id ?? null;
-  // Docs/decisions/0030, 0064: no more than the role's quota on this work item, the work item and the day have left.
-  const cost = await runCostCap(ctx.db, {
+  // ADR 0108: retain the references and observed spend for logs only.
+  const cost = await runCostObservation(ctx.db, {
     roleId: a.roleId,
     roleCapUsd: role.budget.max_cost_usd,
     workItemId: itemId,
@@ -99,7 +99,7 @@ export async function runRole(
   });
   readOnly.budget = {
     max_minutes: Math.min(role.budget.max_minutes, a.profile?.maxMinutes ?? Number.POSITIVE_INFINITY),
-    max_cost_usd: cost.capUsd,
+    max_cost_usd: cost.roleReferenceUsd,
   };
   // Docs/decisions/0076: no run starts while the harness's account is out of usage; the job waits for the reset.
   assertNotLimited(ctx, role.harness);
@@ -117,7 +117,7 @@ export async function runRole(
       model: role.model ?? null,
       label: a.label,
       max_minutes: readOnly.budget.max_minutes,
-      ...costCapFields(cost),
+      ...costObservationFields(cost),
     },
     'run started',
   );
@@ -302,6 +302,8 @@ async function recordEnd(
         output_tokens: r.usage.outputTokens,
         cost_usd: r.usage.costUsd,
         cost_source: r.usage.costSource,
+        cost_known: r.usage.costKnown,
+        ...(r.usage.incomplete ? { incomplete: true } : {}),
         ...(r.usage.sessionCostUsd !== undefined ? { session_cost_usd: r.usage.sessionCostUsd } : {}),
       },
       transcriptPath: r.transcriptPath,

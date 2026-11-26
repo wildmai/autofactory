@@ -229,11 +229,10 @@ describe('work item transitions (section 6.1)', () => {
     ],
     ['in_progress + pr.closed is ignored', w('in_progress'), { type: 'pr.closed' }, null],
     [
-      'any open + budget.exceeded',
+      'legacy budget.exceeded is ignored (0108)',
       w('in_progress'),
       { type: 'budget.exceeded', reason: 'r' },
-      'escalated',
-      ['runs.pause', 'attention', 'comment:escalation', 'status.sync'],
+      null,
     ],
     [
       'any open + stalled: escalated like a budget stop, retry goes back (0033)',

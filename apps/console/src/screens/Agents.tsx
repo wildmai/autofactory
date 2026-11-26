@@ -496,13 +496,12 @@ function Editor({ role }: { role: Role }) {
       <div className="card">
         <h3 style={{ fontSize: 15 }}>Budget and output</h3>
         <span className="small muted">
-          No cycle or turn limit: the agent works on a task until it is accepted, a person is needed, or a
-          cost limit is reached: its own spend on the task (below), the issue's total or the day's total
-          (Settings → Budgets).
+          Cost references are for statistics only. Work continues until accepted, stopped by the user, or
+          blocked by a concrete issue requiring a decision. Invocation timeouts preserve work for recovery.
         </span>
         <div className="row-16">
           <CostField
-            text="Max spend per task (USD)"
+            text="Cost reference per task (USD)"
             value={d.spec.budget.max_cost_usd}
             fallback={DEFAULT_ROLE_USD}
             step={1}

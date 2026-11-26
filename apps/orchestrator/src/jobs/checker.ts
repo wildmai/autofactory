@@ -49,20 +49,12 @@ import { peopleComments } from '../conversation';
 import { latestRun } from '../effects';
 import { activePreferences } from '../preferences';
 import { projectPath } from '../project-dir';
-import {
-  costCapFields,
-  dailyCapReached,
-  quotaUsedUp,
-  refreshSpent,
-  runCostCap,
-  sessionCostBefore,
-  spentSince,
-} from '../spend';
+import { costObservationFields, refreshSpent, runCostObservation, sessionCostBefore } from '../spend';
 import { assertNotLimited } from '../usage-limit';
 import { bisectCheck } from './bisect';
 import { type ItemFinding, checkerRecheckFor, recordItemFindings, unrouteRound } from './findings';
 import { markReady } from './pr';
-import { agentEnv, briefingOf, checkEnv, handoffOf, headCommit, roleQuotaUsd } from './work';
+import { agentEnv, briefingOf, checkEnv, handoffOf, headCommit } from './work';
 
 /** Items of these kinds have no PR, so they skip the checker. */
 const SKIPS_CHECKER = new Set(['question', 'idea']);
@@ -165,25 +157,9 @@ export async function placeFailedChecks(
     thresholds: thresholdsFor(config, 'check.acceptance'),
     routed,
     unrouted,
-    freeRound: await freeCheckRound(ctx.db, item.id),
   });
   await applyItemCheck(ctx, item, outcome, { round, runId: null, judgmentId: null, routed, criteria: [] });
   return true;
-}
-
-/**
- * Docs/decisions/0063: the last Check-phase decision on the work item started another round (a checker retry, a
- * reopen, a replan) and the work item spent nothing since, so the budget cannot end the loop.
- */
-async function freeCheckRound(db: Db, workItemId: string): Promise<boolean> {
-  const [last] = await db
-    .select({ action: decisions.action, createdAt: decisions.createdAt })
-    .from(decisions)
-    .where(and(eq(decisions.workItemId, workItemId), isNull(decisions.taskId)))
-    .orderBy(desc(decisions.createdAt))
-    .limit(1);
-  if (!last || !['retry', 'recheck', 'replan'].includes(last.action)) return false;
-  return (await spentSince(db, { workItemId, since: last.createdAt })) <= 0;
 }
 
 /**
@@ -219,28 +195,6 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
   const { plan, planTasks } = await activePlanTasks(ctx.db, item.id);
   const criteria = itemCriteria(planTasks);
 
-  const { spent, budget } = await refreshSpent(ctx.db, item.id);
-  // Docs/decisions/0064: the checker's quota counts everything it spent on this work item.
-  const quotaCap = await roleQuotaUsd(ctx.db, 'checker');
-  const quota = await quotaUsedUp(ctx.db, {
-    roleId: 'checker',
-    capUsd: quotaCap,
-    workItemId: item.id,
-    taskId: null,
-  });
-  if (spent >= budget || (await dailyCapReached(ctx.db, project.id, config)) || quota.used) {
-    const reason = quota.used
-      ? `The checker has spent $${quota.spent.toFixed(2)} of its $${(quotaCap ?? 0).toFixed(2)} for this issue. Raise its spend per task (or make it unlimited) in Agent roles and publish, then \`/factory retry\`.`
-      : 'The budget is used up before the checker could run.';
-    await applyItemCheck(
-      ctx,
-      item,
-      { rule: 'C4', action: 'escalate', reason },
-      { round, runId: null, judgmentId: null, routed: [], criteria },
-    );
-    return;
-  }
-
   const ws = await ctx.workspace(project);
   const cwd = await ws.checkerWorktree(item.externalKey);
   // What Jev sees of the merged change; it differs between rounds whenever the work changed.
@@ -252,8 +206,8 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     mcp: ctx.registry.mcp,
     defaultModel: tierModel(config),
   });
-  // Docs/decisions/0030: no more than the work item and the day have left.
-  const cost = await runCostCap(ctx.db, {
+  // ADR 0108: costs and historical references remain observable.
+  const cost = await runCostObservation(ctx.db, {
     roleId: 'checker',
     roleCapUsd: resolved.budget.max_cost_usd,
     workItemId: item.id,
@@ -262,7 +216,7 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     timeZone: config.project.timezone,
     dailyUsd: config.budgets.daily_usd,
   });
-  const role = { ...resolved, budget: { ...resolved.budget, max_cost_usd: cost.capUsd } };
+  const role = { ...resolved, budget: { ...resolved.budget, max_cost_usd: cost.roleReferenceUsd } };
   // Docs/decisions/0055, 0076: while the harness's account is out of usage, the checker waits for the reset: the job
   // wrapper sends it again for then.
   assertNotLimited(ctx, role.harness);
@@ -367,7 +321,7 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
       model: role.model ?? null,
       round,
       max_minutes: role.budget.max_minutes,
-      ...costCapFields(cost),
+      ...costObservationFields(cost),
     },
     'checker started',
   );
@@ -424,6 +378,8 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
         output_tokens: result.usage.outputTokens,
         cost_usd: result.usage.costUsd,
         cost_source: result.usage.costSource,
+        cost_known: result.usage.costKnown,
+        ...(result.usage.incomplete ? { incomplete: true } : {}),
         ...(result.usage.sessionCostUsd !== undefined
           ? { session_cost_usd: result.usage.sessionCostUsd }
           : {}),
@@ -486,7 +442,6 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     thresholds: thresholdsFor(config, 'check.acceptance'),
     routed,
     unrouted,
-    freeRound: await freeCheckRound(ctx.db, item.id),
   };
   await applyItemCheck(ctx, item, decideItemCheck(input), {
     round,
@@ -509,7 +464,7 @@ const ACTION = {
 export async function applyItemCheck(
   ctx: AppContext,
   item: WorkItemRow,
-  outcome: ItemCheckOutcome,
+  initialOutcome: ItemCheckOutcome,
   at: {
     round: number;
     runId: string | null;
@@ -518,8 +473,29 @@ export async function applyItemCheck(
     criteria: Array<{ id: string; text: string }>;
   },
 ): Promise<void> {
-  if (outcome.action !== 'reopen') await unrouteRound(ctx.db, item.id, at.round);
-  await withTx(ctx.database.pool, async (tx) => {
+  let outcome = initialOutcome;
+  const applied = await withTx(ctx.database.pool, async (tx) => {
+    const [current] = await tx.db
+      .select({ state: workItems.state })
+      .from(workItems)
+      .where(eq(workItems.id, item.id))
+      .for('update');
+    if (current?.state !== 'accepting') return false;
+    if (outcome.action !== 'reopen') await unrouteRound(tx.db, item.id, at.round);
+    if (outcome.rule === 'C0' && outcome.action === 'retry') {
+      const [previous] = await tx.db
+        .select()
+        .from(decisions)
+        .where(and(eq(decisions.workItemId, item.id), isNull(decisions.taskId)))
+        .orderBy(desc(decisions.createdAt), desc(decisions.id))
+        .limit(1);
+      if (previous?.ruleId === 'C0' && previous.action === 'retry' && previous.reason === outcome.reason)
+        outcome = {
+          rule: 'C4',
+          action: 'escalate',
+          reason: `The checker repeated the same failure after recovery: ${outcome.reason} Inspect the saved invocation evidence and repair the environment or report before retrying.`,
+        };
+    }
     await tx.db.insert(decisions).values({
       id: newId(),
       workItemId: item.id,
@@ -566,7 +542,9 @@ export async function applyItemCheck(
       case 'pass':
         break;
     }
+    return true;
   });
+  if (!applied) return;
   if (outcome.action === 'pass') {
     const byId = new Map(at.criteria.map((c) => [c.id, c]));
     byId.set(REPORT_CONSISTENT, { id: REPORT_CONSISTENT, text: REPORT_CONSISTENT_TEXT });

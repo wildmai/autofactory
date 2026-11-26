@@ -40,11 +40,11 @@ describe('the agent environment', () => {
 
 /** A stand-in for claude: writes its environment to ENV_DUMP and returns a valid report. */
 function envDumpingClaude(): string {
-  const bin = join(tmp(), 'claude');
+  const bin = join(tmp(), 'claude.mjs');
   writeFileSync(
     bin,
     `#!/usr/bin/env node
-const fs = require('node:fs');
+import * as fs from 'node:fs';
 if (process.argv.includes('--version')) { console.log('2.1.326 (Claude Code)'); process.exit(0); }
 fs.readFileSync(0, 'utf8');
 fs.writeFileSync(process.env.ENV_DUMP, JSON.stringify(process.env));

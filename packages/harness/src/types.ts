@@ -29,7 +29,7 @@ export type ResolvedRole = {
   tools: { allow: string[]; deny: string[]; ask?: string[] };
   skills: SkillBundle[];
   mcpServers: McpServerSpec[];
-  /** max_cost_usd: this run's cap (docs/decisions/0030, 0064); null: none. */
+  /** Legacy cost reference only; max_minutes bounds one recoverable invocation (0108). */
   budget: { max_minutes: number; max_cost_usd: number | null };
   outputSchema: SchemaName;
 };
@@ -83,6 +83,8 @@ export type Usage = {
   outputTokens: number;
   costUsd: number;
   costSource: 'reported' | 'estimated';
+  /** False when cost or pricing is unavailable; never an execution gate. */
+  costKnown?: boolean;
   /** Productive CLI turns ended without final accounting. The cost is a known subtotal. */
   incomplete?: boolean;
   /** Claude: the session's cost at the end of the run, earlier runs included (docs/decisions/0030). */

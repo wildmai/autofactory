@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sql } from '@factory/db';
-import { FAKE_HARNESS_DIR } from '@factory/fake-harness';
+import { fakeBin } from '@factory/fake-harness';
 import { ClaudeCodeAdapter } from '@factory/harness';
 import { type TestApp, createTestApp, skeleton, waitFor } from '@factory/orchestrator/testing';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -89,7 +89,7 @@ describe('fault tolerance (0034)', () => {
       turns: [{ events: [{ type: 'text', text: 'Adding greet()' }], files: greetFiles, report: report() }],
     });
     const home = mkdtempSync(join(tmpdir(), 'factory-home-'));
-    const real = new ClaudeCodeAdapter({ factoryHome: home, bin: join(FAKE_HARNESS_DIR, 'claude') });
+    const real = new ClaudeCodeAdapter({ factoryHome: home, bin: fakeBin('claude') });
     let calls = 0;
     const flaky = Object.assign(Object.create(real) as ClaudeCodeAdapter, {
       async run(...a: Parameters<ClaudeCodeAdapter['run']>) {

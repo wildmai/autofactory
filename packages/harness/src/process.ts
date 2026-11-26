@@ -19,7 +19,7 @@ export type SpawnResult = { exitCode: number | null; timedOut: boolean; aborted:
 const STDERR_LIMIT = 64_000;
 
 // Node scripts can serve as harness binaries without a shell wrapper on Windows.
-function cliCommand(bin: string, argv: string[]): [string, string[]] {
+export function cliCommand(bin: string, argv: string[]): [string, string[]] {
   return bin.endsWith('.mjs') ? [process.execPath, [bin, ...argv]] : [bin, argv];
 }
 

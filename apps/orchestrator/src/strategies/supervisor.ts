@@ -19,7 +19,7 @@ import {
   capBriefing,
   fenceUntrusted,
   newNonce,
-  runBudgetExhausted,
+  providerBudgetRefused,
 } from '@factory/engine';
 import { LEVEL_P } from '@factory/jev';
 import { type Playbook, parseRoleSpec, thresholdsFor } from '@factory/registry';
@@ -39,7 +39,7 @@ import { RUN_PROFILES, type RoleRunResult, runRole } from './role-run';
 
 const terminalRunFailure = (run: RoleRunResult): boolean =>
   run.status === 'invalid_output' ||
-  runBudgetExhausted(run.error) ||
+  providerBudgetRefused(run.error) ||
   !!run.error?.startsWith('harness_api_unavailable');
 
 export async function issueSection(
@@ -70,12 +70,11 @@ export async function issueSection(
 }
 
 /**
- * Docs/decisions/0067: another investigation may run while the last one spent something (cost ends the loop, as
- * everywhere since 0063) and was not skipped for the budget.
+ * Another distinct investigation may follow useful evidence regardless of price (0108).
  */
 export function canAskMore(done: Investigation[]): boolean {
   const last = done.at(-1);
-  return !last || (last.status !== 'skipped' && last.costUsd > 0);
+  return !last || last.status === 'succeeded';
 }
 
 /** What to do with the supervisor's `investigate`: nothing, run it, or refuse (a repeat, or none possible now). */
@@ -270,7 +269,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
         name: 'limits',
         full: [
           '## Budget and limits',
-          `- Budget: ${limitText(item.budgetUsd)} (spent $${Number(item.spentUsd).toFixed(2)}) and ${config.budgets.per_work_item_minutes} minutes; estimates must add up to at most 80% of the minutes.`,
+          `- Cost reference: ${limitText(item.budgetUsd)}; recorded spend $${Number(item.spentUsd).toFixed(2)}. Effort reference: ${config.budgets.per_work_item_minutes} minutes. These are observations only, never execution or planning limits.`,
           `- At most ${config.policies.max_parallel_tasks} tasks run at once. Tasks that can run at the same time must not share allowed_paths.`,
           `- Default allowed paths: ${config.policies.allowed_paths_default.join(', ')}. Never allowed: ${config.policies.forbidden_paths.join(', ')}.`,
           `- Installed harnesses: ${installed.join(', ') || 'none'}. Set harness to null to use the role's default.`,

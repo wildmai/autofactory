@@ -9,6 +9,10 @@ export default function setup(): () => void {
   const root = mkdtempSync(join(tmpdir(), 'factory-tests-'));
   // os.tmpdir() reads TMPDIR on each call, and the test workers inherit this process's environment.
   process.env.TMPDIR = root;
+  if (process.platform === 'win32') {
+    process.env.TEMP = root;
+    process.env.TMP = root;
+  }
   return () => {
     try {
       rmSync(root, { recursive: true, force: true, maxRetries: 3 });

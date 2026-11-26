@@ -73,7 +73,7 @@ const SYNC_RULES = [
   [
     'internal_work_as_issues',
     'Track factory-internal work as issues',
-    'Prompt and skill change proposals, incidents and budget alerts, labeled factory:internal.',
+    'Prompt and skill change proposals and incidents, labeled factory:internal.',
   ],
   [
     'comment_commands',
@@ -1062,8 +1062,8 @@ export function Settings() {
             <div className="stack-8 divider">
               <span className="strong">Parallel work</span>
               <span className="small muted">
-                No count limits the PDCA loop: a task reworks until it is accepted, a person is needed, or the
-                work item's budget or the daily cap is used up.
+                No count limits the PDCA loop: a task reworks until it is accepted, the user stops it, or a
+                concrete blocker requires a decision.
               </span>
               <div className="row-16">
                 <NumberField
@@ -1119,7 +1119,7 @@ export function Settings() {
                 checked={c.policies?.watch_pull_requests ?? true}
                 onChange={(v) => set('policies.watch_pull_requests', v)}
                 title="Watch the factory's pull requests"
-                desc="Failing CI on a pull request awaiting review is replanned, once per new commit, while the budget lasts. A branch behind or conflicting with the default branch is brought up to date and pushed when the required checks pass; a conflict is reported."
+                desc="Failing CI on a pull request awaiting review is replanned, once per new commit, with evidence-based progress checks. A branch behind or conflicting with the default branch is brought up to date and pushed when the required checks pass; a conflict is reported."
               />
               <Toggle
                 id="p-follow-ups"
@@ -1211,11 +1211,12 @@ export function Settings() {
             <div className="stack-8 divider">
               <span className="strong">Budgets</span>
               <span className="small muted">
-                The totals, for all agents together. Each agent also has its own limit per task (Agent roles).
+                Cost references are for statistics only. Work continues regardless of these values or missing
+                prices.
               </span>
               <div className="row-16">
                 <CostField
-                  text="Daily spend cap (USD)"
+                  text="Daily cost reference (USD)"
                   value={c.budgets?.daily_usd === undefined ? 150 : c.budgets.daily_usd}
                   fallback={150}
                   testId="budget-daily"
@@ -1223,7 +1224,7 @@ export function Settings() {
                   onChange={(v) => set('budgets.daily_usd', v)}
                 />
                 <CostField
-                  text="Per-issue cap (USD)"
+                  text="Per-issue cost reference (USD)"
                   value={c.budgets?.per_work_item_usd === undefined ? 40 : c.budgets.per_work_item_usd}
                   fallback={40}
                   testId="budget-item"

@@ -45,7 +45,7 @@ describe('buildClaudeArgv', () => {
     expect(at('--settings')).toBe(join('/fh', 'runs', 'r1', 'settings.json'));
     // Docs/decisions/0063: no turn limit; the run ends by time (the timeout) or cost (--max-budget-usd).
     expect(argv).not.toContain('--max-turns');
-    expect(at('--max-budget-usd')).toBe('5');
+    expect(argv).not.toContain('--max-budget-usd');
     expect(at('--add-dir')).toBe(join('/fh', 'runs', 'r1', 'scratch'));
     expect(at('--append-system-prompt')).toContain(
       `use ${join('/fh', 'runs', 'r1', 'scratch')} (also $TMPDIR), not /tmp`,
@@ -382,7 +382,7 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     expect(seen.every((e) => !e.text.includes('\u0000'))).toBe(true);
   });
 
-  it('repairs invalid output once in the same session', async () => {
+  it('repairs invalid output in the same session even above the cost reference', async () => {
     const sc = scenario({
       turns: [
         { report: { status: 'done' } },
@@ -393,11 +393,15 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
       ],
     });
     const r = await adapter().run(
-      request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
+      request(gitRepo(), {
+        env: { FAKE_SCENARIO: sc },
+        role: role({ budget: { max_minutes: 30, max_cost_usd: 0.001 } }),
+      }),
       () => {},
       new AbortController().signal,
     );
     expect(r.status).toBe('succeeded');
+    expect(r.argv).not.toContain('--max-budget-usd');
     expect(r.argv).toContain('&&');
     const repair = r.argv.slice(r.argv.indexOf('&&'));
     expect(repair).toContain('--resume');
@@ -576,6 +580,28 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     expect(r.error).toBe('cancelled');
   });
 
+  it('preserves incomplete accounting when productive output is interrupted before its receipt', async () => {
+    const sc = scenario({
+      turns: [
+        {
+          events: [{ type: 'text', text: 'H00 observed investigation' }],
+          sleep_ms: 5000,
+          report: validReport,
+        },
+      ],
+    });
+    const controller = new AbortController();
+    const result = await adapter().run(
+      request(gitRepo(), { env: { FAKE_SCENARIO: sc } }),
+      (event) => {
+        if (event.text === 'H00 observed investigation') controller.abort();
+      },
+      controller.signal,
+    );
+    expect(result.error).toBe('cancelled');
+    expect(result.usage).toMatchObject({ incomplete: true, costKnown: false, costUsd: 0 });
+  });
+
   it('resumes a stored session', async () => {
     const sc = scenario({ turns: [{ report: validReport }] });
     const r = await adapter().run(
@@ -616,7 +642,7 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     const first = await run();
     const stopped = await run(first.sessionId!, first.usage.sessionCostUsd);
     expect(stopped.status).toBe('failed');
-    expect(stopped.error).toBe('run_budget_exceeded');
+    expect(stopped.error).toBe('provider_budget_exceeded');
     expect(stopped.usage.costUsd).toBeCloseTo(1.6);
     expect(stopped.usage.sessionCostUsd).toBeCloseTo(3);
   });

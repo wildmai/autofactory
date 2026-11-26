@@ -100,6 +100,12 @@ export type WorkItemEvent =
   /** Docs/decisions/0050: a person closed the factory's pull request without merging it. */
   | { type: 'pr.closed' }
   | { type: 'budget.exceeded'; reason: string }
+  /** ADR 0108: verified legacy cost blocker, restored to its recorded phase. */
+  | {
+      type: 'budget.obsolete';
+      phase: 'planning' | 'replanning' | 'in_progress' | 'accepting';
+      reason: string;
+    }
   /** Docs/decisions/0033: resumed again and again without progress; a person looks before more is spent. */
   | { type: 'stalled'; reason: string }
   /**
@@ -142,6 +148,7 @@ export type WorkItemEffect =
   | { type: 'tasks.retry_escalated' }
   | { type: 'tasks.approve_escalated' }
   | { type: 'tasks.redecide_escalated'; reason: string }
+  | { type: 'tasks.recover_cost'; reason: string }
   | { type: 'schedule' }
   | { type: 'status.sync' };
 
@@ -204,12 +211,7 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
   if (open && event.type === 'claim.lost') {
     return { next: 'cancelled', effects: [{ type: 'runs.kill' }, { type: 'attention.clear' }] };
   }
-  if (
-    open &&
-    (event.type === 'budget.exceeded' || event.type === 'stalled') &&
-    s !== 'escalated' &&
-    s !== 'paused'
-  ) {
+  if (open && event.type === 'stalled' && s !== 'escalated' && s !== 'paused') {
     return {
       next: 'escalated',
       pausedFrom: s,
@@ -321,8 +323,7 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
       // Docs/decisions/0045: nothing to change. Rejected, so `/factory replan <note>` overrules it (0036).
       if (event.type === 'plan.no_change')
         return { next: 'rejected', effects: [comment('no_change', event.reason), { type: 'status.sync' }] };
-      // Docs/decisions/0063: the supervisor job repairs a rejected plan until the budget ends it; it sends plan.invalid
-      // only when it stops (an attempt that spent nothing).
+      // ADR 0108: repair rejected plans with feedback; repeated identical rejection or a terminal failure stops planning.
       if (event.type === 'plan.invalid') {
         const reason = `The plan was rejected after ${event.attempt} attempt(s): ${event.errors.slice(0, 3).join('; ')}`;
         return {
@@ -378,8 +379,7 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
             { type: 'status.sync' },
           ],
         };
-      // Docs/decisions/0063: the supervisor job repairs a rejected plan until the budget ends it; it sends plan.invalid
-      // only when it stops (an attempt that spent nothing).
+      // ADR 0108: repair rejected plans with feedback; repeated identical rejection or a terminal failure stops planning.
       if (event.type === 'plan.invalid') {
         const reason = `The new plan was rejected after ${event.attempt} attempt(s): ${event.errors.slice(0, 3).join('; ')}`;
         return {
@@ -509,6 +509,15 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
       return null;
 
     case 'escalated':
+      if (event.type === 'budget.obsolete') {
+        const effects: WorkItemEffect[] = [{ type: 'attention.clear' }];
+        if (event.phase === 'planning' || event.phase === 'replanning')
+          effects.push({ type: 'supervisor', mode: event.phase === 'planning' ? 'plan' : 'replan' });
+        else if (event.phase === 'accepting') effects.push({ type: 'checker.run' });
+        else effects.push({ type: 'tasks.recover_cost', reason: event.reason }, { type: 'schedule' });
+        effects.push({ type: 'status.sync' });
+        return { next: event.phase, pausedFrom: null, effects };
+      }
       if (event.type === 'command.replan' && event.hasWriteAccess) {
         return {
           next: 'replanning',

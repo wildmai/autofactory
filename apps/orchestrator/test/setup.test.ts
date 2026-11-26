@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 // docs/decisions/0016: project import from a file, /api/system and the Logs API.
 import { events, appendEvent, bindings, eq, newId } from '@factory/db';
@@ -72,9 +72,18 @@ describe('importProject', () => {
     // A stub gh on PATH records its arguments; the real GithubClient is built (no trackerFactory).
     const bin = mkdtempSync(join(tmpdir(), 'factory-gh-'));
     const log = join(bin, 'args.log');
-    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$*" >> ${log}\necho '[]'\n`, { mode: 0o755 });
+    if (process.platform === 'win32') {
+      const script = join(bin, 'gh.cjs');
+      writeFileSync(
+        script,
+        `require('node:fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n'); console.log('[]');`,
+      );
+      writeFileSync(join(bin, 'gh.cmd'), `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+    } else {
+      writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\necho '[]'\n`, { mode: 0o755 });
+    }
     const path = process.env.PATH;
-    process.env.PATH = `${bin}:${path}`;
+    process.env.PATH = `${bin}${delimiter}${path}`;
     const real = await createTestApp({ ...skeleton, reset: false, trackerFactory: undefined });
     try {
       const [b] = await real.ctx.db.select().from(bindings);

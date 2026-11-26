@@ -27,7 +27,7 @@ import { diffExcerpt } from '@factory/workspace';
 import { checkCacheFor } from '../check-cache';
 import { type AppContext, type ProjectRow, loadProject } from '../context';
 import { projectPath } from '../project-dir';
-import { overBudget, refreshSpent } from '../spend';
+import { refreshSpent } from '../spend';
 import { taskMemory } from '../task-memory';
 import { type CommandObservation, commandEvidence } from './command-evidence';
 import { FIRST_OUTPUT_MS, firstOutputCheck } from './first-output';
@@ -282,16 +282,22 @@ export async function runTaskTodos(
     validationErrors: [],
     transcriptPath,
   });
+  const inactiveFailure = (output: unknown = null): RunResult => {
+    const timedOut = !signal.aborted && Date.now() >= deadline;
+    return {
+      ...failure(
+        timedOut ? 'invocation_timeout' : signal.aborted ? 'cancelled' : 'work_item_inactive',
+        output,
+      ),
+      status: timedOut ? 'timeout' : 'failed',
+    };
+  };
   const stillRunning = async () => {
     if (signal.aborted) return false;
     const row = await ctx.db.execute<{ state: string }>(
       sql`select state from work_items where id = ${item.id}`,
     );
-    return (
-      row.rows[0]?.state === 'in_progress' &&
-      Date.now() < deadline &&
-      !(await overBudget(ctx.db, item.id, project.id, config))
-    );
+    return row.rows[0]?.state === 'in_progress' && Date.now() < deadline;
   };
   const taskRows = await ctx.db
     .select({ key: tasks.key, role: tasks.roleId, depends_on: tasks.dependsOn })
@@ -306,11 +312,8 @@ export async function runTaskTodos(
     resume = false,
     validateOutput?: RunRequest['validateOutput'],
     step?: Plan['tasks'][number],
-  ) => {
-    if (!(await stillRunning())) return failure(signal.aborted ? 'cancelled' : 'run_budget_exceeded');
-    const remaining =
-      req.role.budget.max_cost_usd === null ? null : req.role.budget.max_cost_usd - usage.costUsd;
-    if (remaining !== null && remaining < 0.01) return failure('run_budget_exceeded');
+  ): Promise<RunResult> => {
+    if (!(await stillRunning())) return inactiveFailure();
     const timeoutMs = Math.max(1, Math.min(deadline - Date.now(), minutes * 60_000));
     const afterMs = Math.min(FIRST_OUTPUT_MS, Math.floor(timeoutMs / 2));
     const evidenceCommands = step?.acceptance
@@ -416,7 +419,6 @@ export async function runTaskTodos(
       role: {
         ...req.role,
         ...(reportOnly ? { effort: 'medium' as const } : {}),
-        budget: { ...req.role.budget, max_cost_usd: remaining },
       },
     };
     let result = await adapter.run(invocation, publish, signal);
@@ -454,6 +456,7 @@ export async function runTaskTodos(
     usage.outputTokens += result.usage.outputTokens;
     usage.costUsd += result.usage.costUsd;
     if (result.usage.incomplete) usage.incomplete = true;
+    usage.costKnown = (usage.costKnown ?? true) && result.usage.costKnown === true;
     if (result.usage.costSource === 'estimated') usage.costSource = 'estimated';
     usage.sessionCostUsd = result.usage.sessionCostUsd;
     argv.push(...result.argv);
@@ -472,6 +475,7 @@ export async function runTaskTodos(
           output_tokens: usage.outputTokens,
           cost_usd: usage.costUsd,
           cost_source: usage.costSource,
+          cost_known: usage.costKnown,
           ...(usage.incomplete ? { incomplete: true } : {}),
         },
         transcriptPath,
@@ -628,7 +632,7 @@ export async function runTaskTodos(
   if (!plan) return failure(`${TODO_INVALID}: No verified execution plan.`);
   for (const step of plan.tasks) {
     if (verified.some((done) => done.key === step.key)) continue;
-    if (!(await stillRunning())) return failure('cancelled');
+    if (!(await stillRunning())) return inactiveFailure();
     const starts = resumedPlan
       ? (
           await ctx.db.execute<{
@@ -799,7 +803,7 @@ export async function runTaskTodos(
                   : [
                       executionBriefing(step),
                       'Mode: task TODO execution',
-                      'Entry gate: a validated plan and verified earlier steps authorize only the current step within the supplied scope and budget. Exit gate: every current criterion has concrete evidence, required Factory checks pass, and independent evidence review approves. Fix gaps in your own scope and verify them before claiming done. Report scope, permission or environment blockers honestly; do not weaken criteria or change the contract to pass.',
+                      'Entry gate: a validated plan and verified earlier steps authorize only the current step within the supplied scope and permissions. Exit gate: every current criterion has concrete evidence, required Factory checks pass, and independent evidence review approves. Fix gaps in your own scope and verify them before claiming done. Report scope, permission or environment blockers honestly; do not weaken criteria or change the contract to pass.',
                       `Execute only step ${step.key}. Return the task's report schema with evidence for this step's acceptance IDs. Preserve verified work. Report partial or blocked with the concrete missing evidence when you cannot finish.`,
                       'Stop using tools and report immediately when the current step has evidence. Report status for this step alone. When its criteria are met, return done with wait null even if later TODOs remain. Use wait only for a genuine external, time-dependent prerequisite of an unmet current criterion.',
                       evidence(
@@ -840,7 +844,7 @@ export async function runTaskTodos(
         return { ...result, usage, argv, transcriptPath };
       }
       const report = result.output as WorkReport | Review;
-      if (!(await stillRunning())) return failure('cancelled', report);
+      if (!(await stillRunning())) return inactiveFailure(report);
       const claimsOk =
         'verdict' in report
           ? !!report.summary.trim()
@@ -942,7 +946,7 @@ export async function runTaskTodos(
             3,
           );
       const review = reviewResult?.output as Review | null;
-      if (!(await stillRunning())) return failure('cancelled', report);
+      if (!(await stillRunning())) return inactiveFailure(report);
       if (
         gaps.length ||
         reviewResult?.status !== 'succeeded' ||

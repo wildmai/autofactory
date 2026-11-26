@@ -10,8 +10,6 @@ import { latestRun } from '../effects';
 import { requestKill } from '../leases';
 import { enqueueOutbox, linkRef, linkText } from '../outbox';
 import { projectPath } from '../project-dir';
-import { openInternalIssue } from '../schedules';
-import { dailyCapReached, limitText } from '../spend';
 import { checkerOn, placeFailedChecks } from './checker';
 import { markReady, publishPr } from './pr';
 import { checkEnv, headCommit } from './work';
@@ -141,34 +139,14 @@ export async function tickJob(ctx: AppContext): Promise<void> {
   const itemActive: Record<string, number> = Object.fromEntries(
     perItem.rows.map((r) => [r.work_item_id, r.n]),
   );
-  const projectCache = new Map<string, Awaited<ReturnType<typeof loadProject>> & { capReached: boolean }>();
+  const projectCache = new Map<string, Awaited<ReturnType<typeof loadProject>>>();
 
   for (const t of ready.rows) {
     let p = projectCache.get(t.project_id);
     if (!p) {
-      const loaded = await loadProject(ctx.db, t.project_id);
-      const capReached = await dailyCapReached(ctx.db, t.project_id, loaded.config);
-      p = { ...loaded, capReached };
+      p = await loadProject(ctx.db, t.project_id);
       projectCache.set(t.project_id, p);
-      if (capReached) {
-        // Section 7.4: budget alerts are internal work, filed once per project day.
-        const day = new Intl.DateTimeFormat('en-CA', { timeZone: loaded.config.project.timezone }).format(
-          new Date(),
-        );
-        await openInternalIssue(
-          ctx,
-          { db: ctx.db },
-          {
-            projectId: t.project_id,
-            config: loaded.config,
-            key: `daily-cap:${day}`,
-            title: `Daily budget reached for ${loaded.project.name} (${day})`,
-            body: `Spend today reached the daily cap of ${limitText(loaded.config.budgets.daily_usd)}. Ready tasks wait until tomorrow, or raise \`budgets.daily_usd\` in Settings.`,
-          },
-        );
-      }
     }
-    if (p.capReached) continue;
     const slots = p.config.harnesses[t.harness].slots;
     if ((running[t.harness] ?? 0) >= slots) continue;
     if ((itemActive[t.work_item_id] ?? 0) >= p.config.policies.max_parallel_tasks) continue;

@@ -485,7 +485,8 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
               {label(item.state)}
             </span>
             <span className="s13 muted">
-              {since(item.createdAt)} · {money(item.spentUsd)} of {limitText(item.budgetUsd)} issue cap
+              {since(item.createdAt)} · {money(item.spentUsd)} recorded · {limitText(item.budgetUsd)} cost
+              reference (observation only)
             </span>
           </div>
         </div>
@@ -768,7 +769,11 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
                   </div>
                   <div className="fact">
                     <span>
-                      {taskRuns.some((r) => r.usage?.incomplete) ? 'Recorded spend (partial)' : 'Spend'}
+                      {taskRuns.some((r) => !r.usage || r.usage.cost_known === false)
+                        ? 'Recorded spend (cost unknown)'
+                        : taskRuns.some((r) => r.usage?.incomplete)
+                          ? 'Recorded spend (partial)'
+                          : 'Spend'}
                     </span>
                     <span className="s13">{money(spend)}</span>
                   </div>

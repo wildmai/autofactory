@@ -166,8 +166,6 @@ export function buildClaudeArgv(
     if (writes(req)) argv.push('--add-dir', paths.scratchDir);
   }
   argv.push('--strict-mcp-config', '--settings', paths.settingsPath);
-  const cap = req.role.budget.max_cost_usd;
-  if (cap !== null && cap > 0) argv.push('--max-budget-usd', String(cap));
   if (req.role.model) argv.push('--model', req.role.model);
   if (req.role.effort && features.effort) argv.push('--effort', req.role.effort);
   if (resumeSessionId) argv.push('--resume', resumeSessionId);
@@ -331,6 +329,7 @@ export function parseClaudeLine(line: string): LineInfo {
           (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
         outputTokens: u.output_tokens ?? 0,
         costUsd: cost.costUsd,
+        costKnown: typeof e.total_cost_usd === 'number',
       };
       info.usage = usage;
       const denied = Array.isArray(e.permission_denials)
@@ -473,7 +472,12 @@ export class ClaudeCodeAdapter extends CliAdapter {
   }
 
   protected finishUsage(u: Usage): Usage {
-    return { ...u, costUsd: round4(u.costUsd), costSource: 'reported' };
+    return {
+      ...u,
+      costUsd: round4(u.costUsd),
+      costSource: 'reported',
+      costKnown: u.costKnown === true && !u.incomplete,
+    };
   }
 }
 

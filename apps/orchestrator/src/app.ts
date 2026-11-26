@@ -32,6 +32,7 @@ import {
 import { WorkspaceManager } from '@factory/workspace';
 import type { FastifyInstance } from 'fastify';
 import { syncClaudeAgents } from './agent-files';
+import { releaseBudgetEscalations } from './budget-recovery';
 import { consoleChannel } from './channels/console';
 import { type ChannelJobData, channelJob, feishuChannel, runFeishuConsumer } from './channels/feishu';
 import { type Lark, LarkCli } from './channels/lark';
@@ -752,6 +753,7 @@ export async function recover(ctx: AppContext, now?: Date): Promise<void> {
   await releaseRetiredEscalations(ctx).catch((err) =>
     ctx.logger.error({ err }, 'could not release work escalated by a retired check'),
   );
+  await releaseBudgetEscalations(ctx);
   if (abandoned.length || stale.length || stuck.length || items.length)
     ctx.logger.info(
       { jobs: abandoned.length, runs: stale.length, tasks: stuck.length, items: items.length },

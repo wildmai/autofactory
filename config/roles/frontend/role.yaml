@@ -19,5 +19,5 @@ tools:
 skills: []
 # Suggested in the console design: docs-search, browser-preview. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []
-budget: { max_minutes: 30, max_cost_usd: 20 }       # spend per task; `unlimited` for none (docs/decisions/0064)
+budget: { max_minutes: 30, max_cost_usd: 20 }       # cost reference only; never stops work (docs/decisions/0108)
 output_schema: work_report

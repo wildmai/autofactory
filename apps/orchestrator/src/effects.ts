@@ -167,13 +167,41 @@ export class FactorySink implements EffectSink {
           for (const t of esc) await this.ctx.engine.task(t.id, { type: 'command.approve' }, { tx });
           break;
         }
-        case 'tasks.redecide_escalated': {
+        case 'tasks.redecide_escalated':
+        case 'tasks.recover_cost': {
           const esc = await tx.db
-            .select({ id: tasks.id })
+            .select({ id: tasks.id, cycle: tasks.cycle })
             .from(tasks)
-            .where(and(eq(tasks.workItemId, item.id), eq(tasks.state, 'escalated')));
-          for (const t of esc)
-            await this.ctx.engine.task(t.id, { type: 'escalation.obsolete', reason: e.reason }, { tx });
+            .where(
+              and(
+                eq(tasks.workItemId, item.id),
+                eq(tasks.state, 'escalated'),
+                e.type === 'tasks.recover_cost'
+                  ? inArray(
+                      tasks.planId,
+                      tx.db.select({ id: plans.id }).from(plans).where(eq(plans.active, true)),
+                    )
+                  : undefined,
+              ),
+            );
+          for (const t of esc) {
+            const [latest] =
+              e.type === 'tasks.recover_cost'
+                ? await tx.db
+                    .select({ cycle: runs.cycle })
+                    .from(runs)
+                    .where(eq(runs.taskId, t.id))
+                    .orderBy(desc(runs.createdAt), desc(runs.id))
+                    .limit(1)
+                : [{ cycle: t.cycle }];
+            await this.ctx.engine.task(
+              t.id,
+              latest?.cycle === t.cycle
+                ? { type: 'escalation.obsolete', reason: e.reason }
+                : { type: 'command.retry' },
+              { tx },
+            );
+          }
           break;
         }
         case 'schedule':

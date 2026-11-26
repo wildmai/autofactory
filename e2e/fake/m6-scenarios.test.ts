@@ -357,6 +357,7 @@ describe('Section 2 scenarios (fake)', () => {
           turns.task('be', brokenGreet, {}, { times: 2 }),
           turns.task('be2', greetFiles),
           turns.task('qa2', edgeTest, {}, { cost_usd: 1 }),
+          { when: { prompt_includes: '# Task rv2:' }, max_budget_stop: true },
         ],
       },
       { budgets: { per_work_item_usd: 0.6 } },
@@ -366,7 +367,7 @@ describe('Section 2 scenarios (fake)', () => {
     await s.reach(issue.externalKey, 'escalated');
     const d = await full(s, issue.externalKey);
     const actions = d.decisions.map((x) => `${x.action}:${x.ruleId}`);
-    expect(actions).toEqual(expect.arrayContaining(['rework:R9', 'replan:R10', 'accept:R5', 'escalate:R1']));
+    expect(actions).toEqual(expect.arrayContaining(['rework:R9', 'replan:R10', 'accept:R5', 'escalate:ENV']));
     expect(d.plan?.version).toBe(2);
   });
 

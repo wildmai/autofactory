@@ -27,7 +27,16 @@ export const report = (over: Record<string, unknown> = {}) => ({
   summary: 'Added greet() with a test',
   files_changed: ['src/greet.js', 'tests/greet.test.js'],
   commands_run: [{ cmd: 'node --test tests/*.test.js', exit_code: 0 }],
-  acceptance: [{ id: 'AC1', met: true, evidence: 'tests/greet.test.js passes' }],
+  acceptance: [
+    {
+      id: 'AC1',
+      met: !over.status || over.status === 'done',
+      evidence:
+        over.status && over.status !== 'done'
+          ? 'The criterion still needs a decision or evidence.'
+          : 'tests/greet.test.js passes',
+    },
+  ],
   open_questions: [],
   risks: [],
   follow_ups: [],

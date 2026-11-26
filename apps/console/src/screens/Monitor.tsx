@@ -242,7 +242,7 @@ export function Monitor() {
         <div className="tile">
           <span className="label">Spend today</span>
           <span className="value">{money(m?.spendToday)}</span>
-          <span className="hint">of {limitText(m?.dailyCap)} daily cap</span>
+          <span className="hint">Daily cost reference: {limitText(m?.dailyCap)} (observation only)</span>
           <div className="bar thin">
             <div style={{ width: `${spendPct}%` }} />
           </div>

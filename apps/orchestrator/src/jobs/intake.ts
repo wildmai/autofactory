@@ -53,13 +53,11 @@ import { preferencesBriefing } from '../preferences';
 import { resumeStalled } from '../resume';
 import { sandboxCheck } from '../sandbox';
 import { SCHEDULED_LABEL, readScheduledMarker } from '../schedules';
-import { overBudget, quotaUsedUp, spentSince } from '../spend';
 import { RUN_PROFILES, runRole } from '../strategies/role-run';
 import { issueSection } from '../strategies/supervisor';
 import { TrackerSync } from '../sync';
 import { isUsageLimited } from '../usage-limit';
 import { contractReplanErrors } from './contract-alignment';
-import { roleQuotaUsd } from './work';
 
 /** Payload stored in inbound_events by the reconcile poll; webhooks store the provider's raw body. */
 export type PolledPayload = {
@@ -690,38 +688,18 @@ export async function supervisorJob(
     );
     return { ...o, plan: { ...o.plan, tasks: w.tasks, assumptions: [...o.plan.assumptions, ...notes] } };
   };
-  // Section 11.1 with docs/decisions/0063: a rejected plan goes back to the supervisor with the errors, as often as
-  // the budget allows. Planning stops when the budget is used up (a person raises it), when the item is no longer
-  // being planned (paused, stopped), or when an attempt spent nothing, which the budget could never stop.
   let attempt = data.attempt;
   let note = data.note;
   let outcome: Awaited<ReturnType<typeof ctx.supervisor.plan>>;
   let finalErrors: string[];
   let unchanged = false;
+  let previousRejection: string | null = null;
   for (;;) {
-    if (await overBudget(ctx.db, item.id, project.id, config)) {
-      await ctx.engine.workItem(item.id, {
-        type: 'budget.exceeded',
-        reason:
-          'The budget is used up while planning; raise it with `/factory budget <usd>`, then `/factory retry`.',
-      });
-      return;
-    }
-    // Docs/decisions/0064: the supervisor's quota counts everything it spent on this work item.
-    const quota = await quotaUsedUp(ctx.db, {
-      roleId: 'supervisor',
-      capUsd: await roleQuotaUsd(ctx.db, 'supervisor'),
-      workItemId: item.id,
-      taskId: null,
-    });
-    if (quota.used) {
-      await ctx.engine.workItem(item.id, {
-        type: 'budget.exceeded',
-        reason: `The supervisor has spent $${quota.spent.toFixed(2)}, its whole spend for this issue, while planning. Raise its spend per task (or make it unlimited) in Agent roles and publish, then \`/factory retry\`.`,
-      });
-      return;
-    }
-    const started = new Date();
+    const [current] = await ctx.db
+      .select({ state: workItems.state })
+      .from(workItems)
+      .where(eq(workItems.id, item.id));
+    if (current?.state !== expected) return;
     outcome = widen(await ctx.supervisor.plan(project, item, data.mode, note, attempt));
     finalErrors = await errorsOf(outcome);
     // Docs/decisions/0077: a replan that returns the plan it replaces would fail the same way again.
@@ -760,15 +738,19 @@ export async function supervisorJob(
       await ctx.engine.workItem(item.id, { type: 'plan.invalid', attempt, errors: finalErrors });
       return;
     }
-    const free = (await spentSince(ctx.db, { workItemId: item.id, since: started })) <= 0;
-    if (free) {
-      const errors = [
-        ...finalErrors,
-        'the last attempt spent nothing, so the budget cannot stop another: check that the supervisor CLI is signed in and that factory.yaml prices its runs',
-      ];
-      await ctx.engine.workItem(item.id, { type: 'plan.invalid', attempt, errors });
+    const rejection = JSON.stringify([outcome.ok ? outcome.plan : null, finalErrors]);
+    if (rejection === previousRejection) {
+      await ctx.engine.workItem(item.id, {
+        type: 'plan.invalid',
+        attempt,
+        errors: [
+          ...finalErrors,
+          'The supervisor repeated the same rejected plan and errors after correction; resolve the documented blocker.',
+        ],
+      });
       return;
     }
+    previousRejection = rejection;
     note = `${data.note ? `${data.note}\n\n` : ''}Your last plan was rejected:\n${finalErrors.join('\n')}`;
     attempt += 1;
   }

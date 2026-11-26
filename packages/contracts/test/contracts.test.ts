@@ -104,7 +104,7 @@ describe('contracts', () => {
   it('generated types are up to date', () => {
     const root = join(__dirname, '..');
     const before = readFileSync(join(root, 'src/generated/types.ts'), 'utf8');
-    execFileSync('npx', ['tsx', 'scripts/gen-types.ts'], { cwd: root });
+    execFileSync(process.execPath, ['--import', 'tsx', 'scripts/gen-types.ts'], { cwd: root });
     expect(readFileSync(join(root, 'src/generated/types.ts'), 'utf8')).toBe(before);
   });
 });

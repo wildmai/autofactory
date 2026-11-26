@@ -140,12 +140,22 @@ describe('findings reopen the task that owns the work (0028)', () => {
     expect(remoteFile(s.remote, branch, 'tests/greet-edge.test.js')).toContain('empty name');
   });
 
-  it('reopens with no count limit until the budget is used up, then waits for a person (0063)', async () => {
+  it('diagnoses repeated unchanged findings without relying on cost (0108)', async () => {
     stack = await startStack(
       scratch,
       [],
       {
         turns: [
+          {
+            when: { prompt_includes: 'Mode: recover' },
+            report: {
+              action: 'escalate',
+              reason: 'The same finding persists after the owner rechecked.',
+              rework_instructions: null,
+              question_for_human: 'Which evidence resolves this finding?',
+              investigate: null,
+            },
+          },
           turns.plan(featurePlan()),
           turns.task('be', greetFiles),
           turns.task('qa', edgeTest),
@@ -163,9 +173,9 @@ describe('findings reopen the task that owns the work (0028)', () => {
     const issue = await s.openIssue();
     await s.reach(issue.externalKey, 'escalated');
     const d = await full(s, issue.externalKey);
-    // The reviewer kept finding the problem and sent it back each time: more than one reopen, no reopen limit.
-    expect(d.decisions.filter((x) => x.ruleId === 'F1').length).toBeGreaterThan(1);
-    // The budget ended it, and that waits for a person rather than the supervisor.
-    expect(d.decisions.at(-1)).toMatchObject({ ruleId: 'R1', action: 'escalate' });
+    // The repeated finding is compared with the previous reopen's evidence.
+    expect(d.decisions.some((x) => x.ruleId === 'F1')).toBe(true);
+    // The supervisor requests the concrete decision after the unchanged finding persists.
+    expect(d.decisions.at(-1)).toMatchObject({ ruleId: 'R14', action: 'escalate' });
   });
 });

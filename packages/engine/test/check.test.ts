@@ -65,9 +65,9 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
       'C0:escalate',
     ],
     [
-      'C4 the checker crashed after a round that spent nothing (0063)',
+      'C0 recovers a checker crash regardless of zero cost',
       base({ checker: { status: 'failed', error: 'boom' }, freeRound: true }),
-      'C4:escalate',
+      'C0:retry',
     ],
     [
       'C0L the agent is out of usage, even after a free round (docs/decisions/0055, 0063)',
@@ -121,18 +121,18 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
     ['C3 a check bisect could not place', failedChecks({ unplacedChecks: ['lint'] }), 'C3:replan'],
     ['C3 the checker is blocked', base({ report: report({ status: 'blocked' }) }), 'C3:replan'],
     [
-      'C4 a reopen after a round that spent nothing (0063)',
+      'C2 reopens with evidence regardless of zero cost',
       base({ routed: [{ owner: 'be', file: 'src/a.js', title: 't' }], freeRound: true }),
-      'C4:escalate',
+      'C2:reopen',
     ],
     [
-      'C4 a replan after a round that spent nothing (0063)',
+      'C3 replans with evidence regardless of zero cost',
       base({
         report: report({ acceptance: [{ id: 'ISSUE', met: false, evidence: 'no' }] }),
         acceptance: [{ id: 'ISSUE', p: 0.1 }],
         freeRound: true,
       }),
-      'C4:escalate',
+      'C3:replan',
     ],
     ['C1 passes after a free round', base({ freeRound: true }), 'C1:pass'],
     [

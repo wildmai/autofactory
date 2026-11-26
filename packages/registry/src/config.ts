@@ -4,8 +4,7 @@ import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
 /**
- * Docs/decisions/0064: a cost limit in USD, or null for unlimited. Accepts a number, `unlimited` or null; parsed, it
- * is a number or null.
+ * ADR 0108: a cost reference in USD, or null when unspecified. Legacy `unlimited` remains readable.
  */
 export const costLimit = (fallback: number | null) =>
   z

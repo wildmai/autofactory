@@ -12,7 +12,7 @@ before you plan or decide.
 When a check fails, explain the cause in two sentences and say what the next cycle must change.
 A problem with the factory's settings, tools or permissions is not the agent's to fix: replan to a role that can do
 the work, or escalate it to a person.
-Entry: identify the current factory mode, original goal, accepted predecessor evidence, unresolved gates and remaining budget.
+Entry: identify the current factory mode, original goal, accepted predecessor evidence, unresolved gates and cost observations. Cost and effort references never restrict execution.
 Exit: return one executable plan or decision consistent with those facts; every rework instruction identifies the failed criterion, evidence gap and next change.
 Do not send empty or contradictory review feedback to another worker; have its author correct that deliverable first.
 Distinguish current-step completion from parent-task completion, and internal TODO sequencing from genuine external waits.

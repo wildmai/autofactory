@@ -385,7 +385,7 @@ export function Setup() {
             </div>
           </div>
           <div className="setup-row">
-            <Field text="Daily budget (USD)">
+            <Field text="Daily cost reference (USD)">
               <input
                 className="input"
                 type="number"

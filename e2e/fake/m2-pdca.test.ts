@@ -130,8 +130,9 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
         turns.task('be', greetFiles),
         turns.task('qa', edgeTest),
         turns.review('rv'),
-        // A crash that costs nothing: retried once, then R15 stops it for a person (0063), since the budget could not.
+        // Repeated identical crashes request a different approach, regardless of recorded cost.
         { when: { prompt_includes: '# Task dc:' }, is_error: true, exit_code: 1, cost_usd: 0 },
+        recover({ action: 'escalate', reason: 'The docs CLI repeatedly crashes before producing evidence.' }),
         turns.replan(featurePlan()),
       ],
     });
@@ -141,7 +142,7 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     const dc = tasks.find((t) => t.key === 'dc')!;
     expect(decisions.filter((x) => x.taskId === dc.id).map((x) => [x.ruleId, x.action])).toEqual([
       ['R2', 'retry'],
-      ['R15', 'escalate'],
+      ['R14', 'escalate'],
     ]);
     await app!.request('POST', `/api/work-items/${item.id}/commands`, {
       command: 'replan',
@@ -156,13 +157,16 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     ]);
   });
 
-  it('stops a task once its agent has spent its quota for the task, and waits for a person (0064)', async () => {
+  it('continues after the agent exceeds its historical cost reference (0108)', async () => {
     const { projectId, bindingId } = await start(
       [],
       {
         turns: [
           turns.plan(featurePlan()),
-          { when: { prompt_includes: '# Task be:' }, is_error: true, exit_code: 1, cost_usd: 0.02 },
+          { when: { prompt_includes: '# Task be:' }, is_error: true, exit_code: 1, cost_usd: 0.5 },
+          turns.task('be', greetFiles),
+          turns.task('qa', edgeTest),
+          turns.review('rv'),
         ],
       },
       { budgets: { per_work_item_usd: 'unlimited', daily_usd: 'unlimited' } },
@@ -179,30 +183,38 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     expect((await app!.request('POST', `/api/roles/backend/versions/${v}/publish`)).status).toBe(200);
 
     const issue = await openIssue(bindingId);
-    await reach(projectId, issue.externalKey, 'escalated');
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
     const d = await detail(projectId, issue.externalKey);
-    // The crashes were retried with no count limit, until the backend agent had spent its $0.05 on the task.
-    expect(d.decisions.filter((x) => x.ruleId === 'R2').length).toBeGreaterThan(1);
-    expect(d.decisions.at(-1)).toMatchObject({ ruleId: 'R1', action: 'escalate' });
-    expect(d.decisions.at(-1)!.reason).toContain('backend agent has spent');
+    expect(d.decisions.some((x) => x.ruleId === 'R2')).toBe(true);
+    expect(d.decisions.some((x) => x.ruleId === 'R1')).toBe(false);
+    expect(d.runs.every((r) => !r.argv.includes('--max-budget-usd'))).toBe(true);
     // The work item itself has no budget: unlimited is stored as null.
     expect(d.item.budgetUsd).toBeNull();
   });
 
   it('a person approves an escalated task: its work merges and the rest of the plan runs (0021)', async () => {
-    const { remote, projectId, bindingId } = await start([], {
-      turns: [
-        turns.plan(featurePlan()),
-        turns.task('be', greetFiles, {
-          status: 'blocked',
-          open_questions: ['Should greet trim the name?'],
-        }),
-        // Every escalation goes to the supervisor first (0063: no recovery limit); this one gives up.
-        recover({ action: 'escalate', reason: 'Only a person can say.' }),
-        turns.task('qa', edgeTest),
-        turns.review('rv'),
-      ],
-    });
+    const { remote, projectId, bindingId } = await start(
+      [{ checkpoint: 'check.acceptance', times: 1, answers: { met: { noul: 0.6 } } }],
+      {
+        turns: [
+          turns.plan(featurePlan()),
+          turns.task('be', greetFiles),
+          // All required TODO and code checks pass; only the product decision needs the author.
+          {
+            when: { prompt_includes: 'Mode: decide' },
+            report: {
+              action: 'escalate',
+              reason: 'Confirm the greeting.',
+              question_for_human: 'Is Hello the requested greeting?',
+              rework_instructions: null,
+              investigate: null,
+            },
+          },
+          turns.task('qa', edgeTest),
+          turns.review('rv'),
+        ],
+      },
+    );
     const issue = await openIssue(bindingId);
     await reach(projectId, issue.externalKey, 'escalated');
     const { item } = await detail(projectId, issue.externalKey);
@@ -217,7 +229,7 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
       ['rv', 'accepted'],
     ]);
     expect(d.decisions.map((x) => [x.ruleId, x.action, x.decidedBy])).toEqual([
-      ['R14', 'escalate', 'supervisor'],
+      ['R8', 'escalate', 'supervisor'],
       ['human_approve', 'accept', 'human'],
       ['R5', 'accept', 'rule'],
       ['R5', 'accept', 'rule'],
@@ -235,13 +247,14 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
   });
 
   it('refuses /factory approve when the escalated task failed, and stays escalated (0021)', async () => {
-    // Docs/decisions/0063: a crash is retried with no count limit; each one costs, so the budget ends it (R1).
+    // A repeated CLI failure is diagnosed independently of its cost.
     const { projectId, bindingId } = await start(
       [],
       {
         turns: [
           turns.plan(featurePlan()),
           { when: { prompt_includes: '# Task be:' }, is_error: true, exit_code: 1, cost_usd: 0.02 },
+          recover({ action: 'escalate', reason: 'Repeated CLI crash needs host repair.' }),
         ],
       },
       { budgets: { per_work_item_usd: 0.07 } },
@@ -249,8 +262,8 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     const issue = await openIssue(bindingId);
     await reach(projectId, issue.externalKey, 'escalated');
     const rules = (await detail(projectId, issue.externalKey)).decisions.map((x) => x.ruleId);
-    expect(rules.filter((r) => r === 'R2').length).toBeGreaterThan(1);
-    expect(rules.at(-1)).toBe('R1');
+    expect(rules).toContain('R2');
+    expect(rules.at(-1)).toBe('R14');
     const { item } = await detail(projectId, issue.externalKey);
     const res = await app!.request('POST', `/api/work-items/${item.id}/commands`, { command: 'approve' });
     expect(res.status).toBe(409);
@@ -332,7 +345,10 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
         turns.task(
           'be',
           greetFiles,
-          {},
+          {
+            status: 'blocked',
+            open_questions: ['The optional tool calls were refused. How should I verify?'],
+          },
           {
             permission_denials: [
               { tool_name: 'Bash', tool_input: { command: 'git push origin HEAD' } },
@@ -342,6 +358,12 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
             ],
           },
         ),
+        recover({
+          action: 'rework',
+          reason: 'Verify with the allowed test command.',
+          rework_instructions: 'Use node --test.',
+        }),
+        turns.task('be', greetFiles),
         turns.task('qa', edgeTest),
         turns.review('rv'),
       ],
@@ -450,7 +472,7 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     );
   });
 
-  it('recovers as often as it takes: no recovery limit (0063)', async () => {
+  it('diagnoses repeated ineffective recovery and continues after an explicit retry (0066)', async () => {
     const blocked = turns.task('be', greetFiles, { status: 'blocked', open_questions: ['Trim?'] });
     const { projectId, bindingId } = await start([], {
       turns: [
@@ -466,18 +488,25 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
       ],
     });
     const issue = await openIssue(bindingId);
+    await reach(projectId, issue.externalKey, 'escalated');
+    const stalled = await detail(projectId, issue.externalKey);
+    expect(stalled.decisions.map((x) => x.ruleId)).toEqual(['R14', 'R14', 'NP2']);
+    expect(
+      (await app!.request('POST', `/api/work-items/${stalled.item.id}/commands`, { command: 'retry' }))
+        .status,
+    ).toBe(200);
     await reach(projectId, issue.externalKey, 'awaiting_approval');
     const d = await detail(projectId, issue.externalKey);
     expect(d.decisions.map((x) => [x.ruleId, x.action])).toEqual([
       ['R14', 'rework'],
       ['R14', 'rework'],
-      ['R14', 'rework'],
+      ['NP2', 'escalate'],
       ['R14', 'rework'],
       ['R5', 'accept'],
       ['R5', 'accept'],
       ['R5', 'accept'],
     ]);
-    expect(d.tasks.find((t) => t.key === 'be')).toMatchObject({ state: 'accepted', cycle: 5 });
+    expect(d.tasks.find((t) => t.key === 'be')).toMatchObject({ state: 'accepted', cycle: 4 });
   });
 
   it('accepts every task on cycle 1 and opens a ready PR', async () => {
@@ -544,7 +573,7 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     const { projectId, bindingId } = await start([], {
       turns: [
         turns.plan(featurePlan()),
-        turns.task('be', brokenGreet),
+        { ...turns.task('be', brokenGreet), times: 2 },
         turns.task('be', greetFiles),
         turns.task('qa', edgeTest),
         turns.review('rv'),
@@ -893,82 +922,49 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
     await reach(projectId, issue.externalKey, 'cancelled');
   });
 
-  it('escalates when a run pushes spend past the budget (R1)', async () => {
+  it('retries an actual blocker above the cost reference without first raising it (0108)', async () => {
     const { projectId, bindingId } = await start(
       [],
-      { turns: [turns.plan(featurePlan()), turns.task('be', greetFiles, {}, { cost_usd: 0.5 })] },
-      { budgets: { per_work_item_usd: 0.2 } },
+      {
+        turns: [
+          turns.plan(featurePlan()),
+          turns.task(
+            'be',
+            greetFiles,
+            { status: 'blocked', open_questions: ['Which greeting?'] },
+            { cost_usd: 0.5 },
+          ),
+          recover({
+            action: 'escalate',
+            reason: 'Choose the requested greeting.',
+            question_for_human: 'Which greeting?',
+          }),
+          turns.task('be', greetFiles),
+          turns.task('qa', edgeTest),
+          turns.review('rv'),
+        ],
+      },
+      { budgets: { per_work_item_usd: 0.2, daily_usd: 0.01 } },
     );
     const issue = await openIssue(bindingId);
     await reach(projectId, issue.externalKey, 'escalated');
-
     const d = await detail(projectId, issue.externalKey);
-    expect(d.decisions.at(-1)).toMatchObject({ ruleId: 'R1', action: 'escalate' });
-    await waitFor(async () => app!.tracker.issues.get(issue.externalId)!.labels.includes('factory:blocked'), {
-      what: 'blocked label',
-    });
-    expect(app!.tracker.commentsOn(issue.externalId).some((c) => c.body.includes('Budget'))).toBe(true);
-
-    // Docs/decisions/0030: the run may spend only what was left, and the escalation says how to go on.
-    const beRun = (d.runs as Array<{ id: string; roleId: string; argv: string[] }>).find(
-      (r) => r.roleId === 'backend',
-    )!;
-    const cap = Number(beRun.argv[beRun.argv.indexOf('--max-budget-usd') + 1]);
-    expect(cap).toBeGreaterThan(0);
-    expect(cap).toBeLessThanOrEqual(0.2);
-    expect(d.decisions.at(-1)!.reason).toContain('/factory budget');
-
-    // A retry with the budget spent would only escalate again, so it is refused with the way out.
-    const early = await app!.request('POST', `/api/work-items/${d.item.id}/commands`, { command: 'retry' });
-    expect(early.status).toBe(409);
-    expect((early.json as { error: string }).error).toContain('/factory budget');
-
-    // Raising the budget from the console is recorded; it does not by itself restart work.
-    const raised = await app!.request('POST', `/api/work-items/${d.item.id}/commands`, {
-      command: 'budget',
-      args: ['5'],
-    });
-    expect(raised.status).toBe(200);
-    expect((await detail(projectId, issue.externalKey)).item.state).toBe('escalated');
-
-    // Limits published for the role reach the pinned task's next run; its prompt and tools stay pinned.
-    type Role = { id: string; current: { version: number; spec: { budget: object }; prompt: string } };
-    const backend = ((await app!.request('GET', '/api/roles')).json as Role[]).find(
-      (r) => r.id === 'backend',
-    )!;
-    const draft = await app!.request('POST', '/api/roles/backend/versions', {
-      spec: {
-        ...backend.current.spec,
-        budget: { ...backend.current.spec.budget, max_cost_usd: 3 },
-      },
-      prompt: backend.current.prompt,
-      note: 'more budget',
-    });
-    const v = (draft.json as { version: number }).version;
-    expect((await app!.request('POST', `/api/roles/backend/versions/${v}/publish`)).status).toBe(200);
-
-    const retried = await app!.request('POST', `/api/work-items/${d.item.id}/commands`, { command: 'retry' });
-    expect(retried.status).toBe(200);
-    const again = await waitFor(
-      async () => {
-        const runs = (await detail(projectId, issue.externalKey)).runs as Array<{
-          id: string;
-          roleId: string;
-          roleVersion: number;
-          argv: string[];
-        }>;
-        return (
-          runs.find(
-            (r) => r.roleId === 'backend' && r.argv.includes('--max-budget-usd') && r.id !== beRun.id,
-          ) ?? null
-        );
-      },
-      { what: 'second backend run' },
-    );
-    expect(again.roleVersion).toBe(backend.current.version);
-    // Docs/decisions/0063: no turn limit; time and cost end a run.
-    expect(again.argv).not.toContain('--max-turns');
-    // Docs/decisions/0064: the role's $3 is its quota for the task, so the run gets what is left after the first $0.50.
-    expect(Number(again.argv[again.argv.indexOf('--max-budget-usd') + 1])).toBe(2.5);
+    expect(d.decisions.at(-1)?.ruleId).toBe('R14');
+    const retry = await app!.request('POST', `/api/work-items/${d.item.id}/commands`, { command: 'retry' });
+    expect(retry.status).toBe(200);
+    await reach(projectId, issue.externalKey, 'awaiting_approval');
+    const finished = await detail(projectId, issue.externalKey);
+    expect(finished.item.budgetUsd).toBe('0.2000');
+    expect(finished.runs.every((run) => !run.argv.includes('--max-budget-usd'))).toBe(true);
+    // Legacy budget commands can adjust a reference in either direction, without restarting anything.
+    expect(
+      (
+        await app!.request('POST', `/api/work-items/${d.item.id}/commands`, {
+          command: 'budget',
+          args: ['0'],
+        })
+      ).status,
+    ).toBe(200);
+    expect((await detail(projectId, issue.externalKey)).item.state).toBe('awaiting_approval');
   });
 });

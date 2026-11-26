@@ -96,11 +96,11 @@ describe('the supervisor delegates commands to agents (0067)', () => {
         one,
       ),
     ).toBe('refused');
-    expect(canAskMore([inv({ costUsd: 0 })])).toBe(false);
+    expect(canAskMore([inv({ costUsd: 0 })])).toBe(true);
     expect(canAskMore([inv({ status: 'skipped', costUsd: 0 })])).toBe(false);
-    expect(nextInvestigation({ role: null, request: 'Anything else' }, [inv({ costUsd: 0 })])).toBe(
-      'refused',
-    );
+    expect(nextInvestigation({ role: null, request: 'Anything else' }, [inv({ costUsd: 0 })])).toMatchObject({
+      request: 'Anything else',
+    });
   });
 
   it('hands the supervisor each answer, and says when it must decide with what it has', () => {

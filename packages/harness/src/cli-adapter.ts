@@ -173,15 +173,6 @@ export abstract class CliAdapter implements HarnessAdapter {
     let firstOutputMissing = false;
     let sessionId: string | null = req.resumeSessionId ?? null;
     let exitCode: number | null = null;
-    const reportRequest = () => {
-      const cap = req.role.budget.max_cost_usd;
-      if (cap === null) return req;
-      const remaining = Math.floor((cap - this.finishUsage(usage).costUsd) * 100) / 100;
-      return remaining >= 0.01
-        ? { ...req, role: { ...req.role, budget: { ...req.role.budget, max_cost_usd: remaining } } }
-        : null;
-    };
-
     const fail = (status: RunResult['status'], error: string | null): RunResult => ({
       status,
       exitCode,
@@ -259,8 +250,6 @@ export abstract class CliAdapter implements HarnessAdapter {
       }
       if (cut && sessionId) {
         wrappedUp = cut;
-        const report = reportRequest();
-        if (!report) return fail('failed', 'run_budget_exceeded');
         const schema = readFileSync(paths.schemaPath, 'utf8');
         writeFileSync(
           paths.promptPath,
@@ -270,7 +259,7 @@ export abstract class CliAdapter implements HarnessAdapter {
           onEvent({ ts: new Date().toISOString(), kind: 'error', text: `wrap-up turn: ${cut}` });
         } catch {}
         turn = await this.turn(
-          report,
+          req,
           paths,
           env,
           sessionId,
@@ -305,7 +294,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         };
       }
       const resultReason = turn.state.final?.reason;
-      if (resultReason === 'error_max_budget_usd') return fail('failed', 'run_budget_exceeded');
+      if (resultReason === 'error_max_budget_usd') return fail('failed', 'provider_budget_exceeded');
       if (
         output === null &&
         (!turn.state.final ||
@@ -330,8 +319,7 @@ export abstract class CliAdapter implements HarnessAdapter {
         return { ok: !errors.length, errors };
       };
       let check = checkOutput(output);
-      const correction = !check.ok ? reportRequest() : null;
-      if (!check.ok && sessionId && Date.now() < deadline && correction) {
+      if (!check.ok && sessionId && Date.now() < deadline) {
         const errors = output === null ? ['/ no structured output was returned'] : check.errors;
         const schema = readFileSync(paths.schemaPath, 'utf8');
         const previous = output === null ? turn.state.final?.text?.trim().slice(0, 8000) : null;
@@ -353,7 +341,7 @@ export abstract class CliAdapter implements HarnessAdapter {
           });
         } catch {}
         turn = await this.turn(
-          correction,
+          req,
           paths,
           env,
           sessionId,
@@ -379,7 +367,7 @@ export abstract class CliAdapter implements HarnessAdapter {
             validationErrors: errors,
           };
         if (turn.state.final?.reason === 'error_max_budget_usd') {
-          return { ...fail('failed', 'run_budget_exceeded'), output };
+          return { ...fail('failed', 'provider_budget_exceeded'), output };
         }
         if (!turn.timedOut && !turn.state.final?.isError) {
           output = stripNul(this.readOutput(paths, turn.state, req)) ?? output;
@@ -601,6 +589,7 @@ export function stripNul<T>(v: T): T {
 
 function addUsage(target: Usage, add: Partial<Usage>): void {
   if (add.incomplete) target.incomplete = true;
+  if (add.costKnown !== undefined) target.costKnown = (target.costKnown ?? true) && add.costKnown;
   target.inputTokens += add.inputTokens ?? 0;
   target.outputTokens += add.outputTokens ?? 0;
   target.costUsd += add.costUsd ?? 0;

@@ -3,6 +3,7 @@
 import {
   events,
   type Database,
+  and,
   appendEvent,
   eq,
   newId,
@@ -282,6 +283,12 @@ describe('what the review leaves alone (0086)', () => {
         { title: 'Newest first', decision: 'Show new projects at the top.' },
       ],
     });
+    // Preserve the scenario's chronology even when the inserts share a millisecond.
+    for (const pref of await allActivePreferences(database.db, project.id))
+      await database.db
+        .update(preferences)
+        .set({ createdAt: new Date(2026, 0, pref.number) })
+        .where(and(eq(preferences.projectId, project.id), eq(preferences.number, pref.number)));
     await reviewPreferences(ctx([merge([1, 2], 'Order', 'Sort the list by name.')]), project);
     const active = await allActivePreferences(database.db, project.id);
     expect(active.map((p) => p.number)).toEqual([4, 3]);

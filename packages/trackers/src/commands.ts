@@ -40,10 +40,10 @@ export function checkCommand(command: string, args: string[]): ParsedCommand {
     return { ok: true, command: c, args: [kind] };
   }
   if (c === 'budget') {
-    // Docs/decisions/0064: `/factory budget unlimited` lifts the work item's budget.
+    // ADR 0108: adjust a cost reference only; legacy unlimited clears it.
     if ((args[0] ?? '').toLowerCase() === 'unlimited') return { ok: true, command: c, args: ['unlimited'] };
     const usd = Number((args[0] ?? '').replace(/^\$/, ''));
-    if (!Number.isFinite(usd) || usd <= 0)
+    if (!args[0]?.trim() || !Number.isFinite(usd) || usd < 0)
       return {
         ok: false,
         command: c,

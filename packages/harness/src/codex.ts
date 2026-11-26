@@ -97,6 +97,7 @@ export function parseCodexLine(line: string): LineInfo {
       info.usage = {
         inputTokens: (u.input_tokens ?? 0) + (u.cached_input_tokens ?? 0),
         outputTokens: u.output_tokens ?? 0,
+        costKnown: typeof u.input_tokens === 'number' && typeof u.output_tokens === 'number',
       };
       info.final = { isError: false, output: null, text: null };
       info.events.push({
@@ -175,7 +176,16 @@ export class CodexAdapter extends CliAdapter {
   }
 
   protected finishUsage(u: Usage): Usage {
-    return { ...u, costUsd: estimateCost(u, this.opts.pricing), costSource: 'estimated' };
+    return {
+      ...u,
+      costUsd: estimateCost(u, this.opts.pricing),
+      costSource: 'estimated',
+      costKnown:
+        u.costKnown === true &&
+        !u.incomplete &&
+        this.opts.pricing?.input != null &&
+        this.opts.pricing?.output != null,
+    };
   }
 }
 

@@ -122,9 +122,9 @@ test('edits a role, tests it on the sample task and publishes it', async () => {
   await page.getByLabel('Change note').fill('Shorter README edits');
   await page.getByLabel('Max minutes per run').fill('12');
   // Docs/decisions/0064: the quota per task starts at $20 and can be made unlimited.
-  await expect(page.getByLabel('Max spend per task (USD)')).toHaveValue('20');
-  await page.getByTestId('role-cost').getByLabel('Unlimited').check();
-  await expect(page.getByLabel('Max spend per task (USD)')).toBeDisabled();
+  await expect(page.getByLabel('Cost reference per task (USD)')).toHaveValue('20');
+  await page.getByTestId('role-cost').getByLabel('No reference').check();
+  await expect(page.getByLabel('Cost reference per task (USD)')).toBeDisabled();
   await page.getByTestId('role-model').fill('claude-sonnet-5-5');
   await expect(page.getByTestId('role-status')).toHaveText('Unsaved changes');
 
@@ -191,8 +191,8 @@ test('changes a Jev threshold and saves the settings', async () => {
   await page.getByTestId('threshold-auto').fill('90');
   await expect(page.getByTestId('auto-value')).toHaveText('0.90');
   await expect(page.getByText('At or above 0.90 the orchestrator routes on its own.')).toBeVisible();
-  await page.getByLabel('Daily spend cap (USD)').fill('75');
-  await page.getByTestId('budget-item').getByLabel('Unlimited').check();
+  await page.getByLabel('Daily cost reference (USD)').fill('75');
+  await page.getByTestId('budget-item').getByLabel('No reference').check();
   // Docs/decisions/0066: there is no change-size limit to set.
   await expect(page.getByText('Max changed lines per task')).toHaveCount(0);
   await page.getByTestId('harness-model-claude_code').fill('claude-haiku-5-5');

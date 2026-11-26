@@ -14,6 +14,8 @@ export function bareRemote(
   execFileSync('git', ['init', '-q', '-b', 'main', seed]);
   git(seed, 'config', 'user.email', 't@t');
   git(seed, 'config', 'user.name', 't');
+  // Keep temporary clones independent of the operator's Git line-ending settings.
+  writeFileSync(join(seed, '.gitattributes'), '* text=auto eol=lf\n');
   for (const [p, c] of Object.entries(files)) {
     execFileSync('mkdir', ['-p', join(seed, p, '..')]);
     writeFileSync(join(seed, p), c);

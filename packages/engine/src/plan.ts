@@ -13,7 +13,7 @@ export type PlanValidationContext = {
   installedHarnesses: Set<'claude_code' | 'codex'>;
   playbook: Playbook | null;
   readiness: number | null;
-  /** Minutes the work item may take; estimates may use at most 80% of it. */
+  /** Legacy effort estimate reference; never an admission check (0108). */
   budgetMinutes: number;
   /**
    * Docs/decisions/0066: a small issue (isSmallIssue). The playbook's required roles and order rules do not apply;
@@ -192,12 +192,6 @@ export function validatePlan(plan: Plan, ctx: PlanValidationContext): string[] {
       );
   } else if (ctx.playbook) errors.push(...playbookViolations(plan, ctx.playbook, ctx.readiness));
 
-  const total = tasks.reduce((n, t) => n + Math.max(0, t.estimate_minutes), 0);
-  if (total > ctx.budgetMinutes * 0.8) {
-    errors.push(
-      `Estimates add up to ${total} minutes, more than 80% of the ${ctx.budgetMinutes}-minute budget.`,
-    );
-  }
   return errors;
 }
 

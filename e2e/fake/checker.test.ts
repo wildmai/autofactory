@@ -72,6 +72,34 @@ async function reach(s: Stack, key: string, state: string) {
 const itemRules = (d: Full) => d.decisions.filter((x) => x.taskId === null).map((x) => x.ruleId);
 
 describe('the work item Check phase (0029)', () => {
+  it('preserves evidence and diagnoses a repeated checker crash even at zero price (0108)', async () => {
+    stack = await startStack(
+      scratch,
+      [],
+      {
+        turns: [
+          turns.plan(featurePlan()),
+          turns.task('be', greetFiles),
+          turns.task('qa', edgeTest),
+          turns.review('rv'),
+          { when: { prompt_includes: '# Check ' }, times: 2, is_error: true, exit_code: 1, cost_usd: 0 },
+        ],
+      },
+      { ...checkerOn, budgets: { daily_usd: 0, per_work_item_usd: 0 } },
+    );
+    const s = stack;
+    const issue = await s.openIssue();
+    await reach(s, issue.externalKey, 'escalated');
+    const d = await full(s, issue.externalKey);
+    expect(itemRules(d)).toEqual(['C0', 'C4']);
+    expect(d.decisions.at(-1)?.reason).toContain('repeated the same failure after recovery');
+    expect(d.tasks.every((task) => task.state === 'accepted')).toBe(true);
+    expect(d.runs.filter((run) => run.kind === 'checker').map((run) => run.status)).toEqual([
+      'failed',
+      'failed',
+    ]);
+  });
+
   it('a checker finding reopens the backend task; the checker passes on recheck, in its own session', async () => {
     const trimmed = { 'src/greet.js': 'export const greet = (name) => `Hello, ${name.trim()}!`;\n' };
     stack = await startStack(
@@ -199,7 +227,7 @@ describe('the work item Check phase (0029)', () => {
           turns.task('qa', readmeTest),
           turns.review('rv'),
           {
-            when: { prompt_includes: '## Findings from checker (checker)' },
+            when: { prompt_includes: '# Task b:' },
             files: { 'src/math.js': 'export const sum = (a, b) => a + b;\nexport const add = sum;\n' },
             report: report({ summary: 'Kept add as an alias of sum', files_changed: ['src/math.js'] }),
           },
@@ -313,12 +341,12 @@ describe('the work item Check phase (0029)', () => {
         ...checkerOn,
         // A check the task worktrees skip (as a CI-only check would), and that fails everywhere else.
         checks: {
-          test: "node --test 'tests/*.test.js'",
+          test: 'node --test tests/*.test.js',
           custom: [
             // Docs/decisions/0074: its result depends on where it runs, so its passes are not cached by tree.
             {
               id: 'ci',
-              command: 'case "$PWD" in */worktrees/*) exit 0;; esac; exit 1',
+              command: `node -e "process.exit(process.cwd().split(require('node:path').sep).includes('worktrees')?0:1)"`,
               required: true,
               cache: false,
             },

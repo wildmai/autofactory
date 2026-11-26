@@ -182,12 +182,12 @@ describe('startGateway', () => {
 
   /** A stand-in for caddy: records how it was started, fails once like a port it may not bind, then keeps running. */
   function fakeCaddy(dir: string): { bin: string; calls: string } {
-    const bin = join(dir, 'caddy');
+    const bin = join(dir, 'caddy.mjs');
     const calls = join(dir, 'calls.jsonl');
     writeFileSync(
       bin,
       `#!/usr/bin/env node
-const fs = require('node:fs');
+import * as fs from 'node:fs';
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ argv: process.argv.slice(2), data: process.env.XDG_DATA_HOME }) + '\\n');
 const once = ${JSON.stringify(join(dir, 'crashed'))};
 if (!fs.existsSync(once)) { fs.writeFileSync(once, ''); console.error('Error: listen tcp :443: bind: permission denied'); process.exit(1); }

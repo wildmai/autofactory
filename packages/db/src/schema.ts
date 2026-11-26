@@ -162,7 +162,7 @@ export const workItems = pgTable(
     size: text('size'),
     parentWorkItemId: uuid('parent_work_item_id').references((): AnyPgColumn => workItems.id),
     triage: jsonb('triage'),
-    // Docs/decisions/0064: null is unlimited.
+    // ADR 0108: historical cost reference, null means unspecified. Never limits execution.
     budgetUsd: money('budget_usd'),
     spentUsd: money('spent_usd').notNull().default('0'),
     pausedFrom: workState('paused_from'),

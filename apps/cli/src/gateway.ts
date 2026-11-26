@@ -6,6 +6,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
+import { cliCommand } from '@factory/harness';
 import type { EnvCheck, Exec } from '@factory/orchestrator/doctor';
 import { execVersion } from '@factory/orchestrator/doctor';
 import { ENV_FILE, readEnvFile, writeEnvValues } from './home';
@@ -242,7 +243,7 @@ export async function startGateway(o: GatewayOptions): Promise<Gateway> {
   const launch = () => {
     const fd = openSync(logFile, 'a');
     const startedAt = Date.now();
-    const c = spawn(o.config.bin, ['run', '--config', file, '--adapter', 'caddyfile'], {
+    const c = spawn(...cliCommand(o.config.bin, ['run', '--config', file, '--adapter', 'caddyfile']), {
       env,
       stdio: ['ignore', fd, fd],
       windowsHide: true,

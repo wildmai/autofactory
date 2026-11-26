@@ -1328,3 +1328,37 @@ The 141 targeted unit tests and five targeted end-to-end cases passed, covering 
 One conflict scenario exceeded the suite's 120-second total test deadline; its isolated rerun passed with every task accepted, and the scenario now has an explicit 180-second total deadline.
 Type checking, lint and npm packaging passed.
 See [decision 0107](decisions/0107-published-review-resources.md).
+
+
+## H00 - Cost observations without execution limits
+
+Status: implemented; live wildcode acceptance is running.
+See [ADR 0108](decisions/0108-observe-cost-without-limiting-work.md) and the [verification record](verification/h00-cost-observation.md).
+
+Project, work-item and role monetary values now remain accounting references across scheduling, planning, worker TODOs, investigation, checker and report recovery.
+Factory does not generate a monetary CLI ceiling or stop a zero-priced or incompletely accounted attempt.
+Legacy cost blockers recover once from verified provenance, in a transaction with their queued work.
+Pauses, stops, held calls, permissions, invalid reports and concrete provider failures retain their own handling.
+Repeated findings and supervisor recoveries use existing evidence-based standstill checks, and child steps retain current recovery instructions and denied-tool feedback.
+
+An earlier complete unit run passed 906 tests before the final recovery refinements.
+Subsequent targeted runs passed 76 Act tests and four recovery database tests, including concurrent recovery and inactive-plan exclusion.
+Thirty-three distinct fake E2E cases passed across the recorded focused runs; this is not a claim that the entire fake suite passed in one final run.
+The console's 13 Playwright tests, additional cost-reference screenshot inspection, installed npm package, type checking, lint and build passed.
+A later unit run exposed a timestamp-sensitive preference fixture; it now assigns the scenario's explicit chronological dates.
+The user then cancelled unit testing and requested direct wildcode testing, so the final complete unit rerun and remaining fake cases were stopped.
+No final all-unit-green result is claimed after that instruction.
+
+Claude Code 2.1.325 completed an isolated clamp implementation with six independently rerun tests passing.
+Its cost reference was $0.0001, recorded cost was $0.3517, and argv contained no Factory monetary ceiling.
+The [saved live receipt](verification/h00-live-claude.json) contains the report, argv and observed verification.
+Codex live authentication returned 401, so no real Codex success is claimed.
+
+At the user's request, the current source CLI started the existing wildcode home at E:/ai/open/wildcode/workspace without changing the globally installed package.
+GH #35 retained its accepted specification and frontend and its existing backend candidate.
+The normal budget command set its work-item reference from $150 to $0, and the normal retry command resumed its actual architecture work.
+At recorded spend $96.7669, it entered in_progress and generated real contract and type corrections.
+The worker log records budget_policy=observe_only and item_reference_usd=0, with no max-budget-usd in its new invocation.
+The whole issue has not completed independent verification or final acceptance yet.
+The old home still explicitly contains a nonempty FACTORY_ADMIN_TOKEN, so its login requirement remains enabled despite new installations defaulting to no login.
+H01 and later candidate iterations have not been implemented.

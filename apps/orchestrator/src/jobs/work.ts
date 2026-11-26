@@ -34,7 +34,6 @@ import {
   type ActInput,
   FIRST_OUTPUT_MISSING,
   type Handoff,
-  ROUND_ACTIONS,
   type SectionHashes,
   type TaskRow,
   type WorkItemRow,
@@ -46,11 +45,12 @@ import {
   fenceUntrusted,
   isRetiredCriterion,
   newNonce,
+  providerBudgetRefused,
   renderBriefing,
   reproduceTaskKeys,
-  runBudgetExhausted,
   sectionHashes,
   specDocumentPath,
+  stopStandstill,
   waitsForPerson,
   workerBriefing,
 } from '@factory/engine';
@@ -93,16 +93,7 @@ import { latestRun } from '../effects';
 import { activePreferences } from '../preferences';
 import { projectPath } from '../project-dir';
 import { projectMap } from '../project-map';
-import {
-  costCapFields,
-  dailyCapReached,
-  quotaUsedUp,
-  refreshSpent,
-  roleSpent,
-  runCostCap,
-  sessionCostBefore,
-  spentSince,
-} from '../spend';
+import { costObservationFields, refreshSpent, runCostObservation, sessionCostBefore } from '../spend';
 import { markResumed, waitOf, waitOnTimer, wakeNote } from '../timers';
 import { checkerOn } from './checker';
 import { CONTRACT_ALIGNMENT, checkContractAlignment, contractGate } from './contract-alignment';
@@ -278,26 +269,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   if (task.state !== 'running' || task.cycle !== data.cycle) return;
   const { project, config } = await loadProject(ctx.db, item.projectId);
   const log = ctx.logger.child({ project: project.slug, work_item: item.id, task: task.id, job: 'harness' });
-
-  // Section 5: check the budget before every run; R1 escalates.
-  const { spent, budget } = await refreshSpent(ctx.db, item.id);
-  if (spent >= budget || (await dailyCapReached(ctx.db, project.id, config))) {
-    await ctx.engine.task(task.id, { type: 'run.failed', error: 'budget_exceeded' });
-    return;
-  }
   if (await resumeContractChecks(ctx, project, item, task)) return;
-  // Docs/decisions/0064: and the agent's own quota on this task; R1 escalates too.
-  const quotaCap = await roleQuotaUsd(ctx.db, task.roleId, task.roleVersion);
-  const quota = await quotaUsedUp(ctx.db, {
-    roleId: task.roleId,
-    capUsd: quotaCap,
-    workItemId: item.id,
-    taskId: task.id,
-  });
-  if (quota.used) {
-    await ctx.engine.task(task.id, { type: 'run.failed', error: 'role_budget_exceeded' });
-    return;
-  }
 
   const ws = await ctx.workspace(project);
   const { path, branch } = await ws.ensureTaskWorktree(item.externalKey, task.key);
@@ -318,12 +290,12 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     defaultModel: tierModel(config),
   });
   // Docs/decisions/0030: the task keeps its pinned prompt and skills, but a run's limits are the current published
-  // ones, and it may not spend more than the work item and the day have left. Its tool rules are the current ones
+  // ones; monetary values are observations only. Its tool rules are the current ones
   // too, so a tool a person allows from the console applies to the next run (docs/decisions/0037).
   const current = await currentRoleVersion(ctx.db, task.roleId);
   const currentSpec = current ? parseRoleSpec(current.spec) : null;
   const limits = currentSpec?.budget ?? pinned.budget;
-  const cost = await runCostCap(ctx.db, {
+  const cost = await runCostObservation(ctx.db, {
     roleId: task.roleId,
     roleCapUsd: limits.max_cost_usd,
     workItemId: item.id,
@@ -335,7 +307,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   const role = {
     ...pinned,
     tools: currentSpec?.tools ?? pinned.tools,
-    budget: { ...limits, max_cost_usd: cost.capUsd },
+    budget: { ...limits, max_cost_usd: cost.roleReferenceUsd },
     ...(item.kind === 'question'
       ? {
           prompt:
@@ -467,7 +439,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       model: role.model ?? null,
       cycle: task.cycle,
       max_minutes: role.budget.max_minutes,
-      ...costCapFields(cost),
+      ...costObservationFields(cost),
     },
     'run started',
   );
@@ -544,7 +516,8 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
             recheck: briefingInput.rework?.recheck,
             failedChecks: [],
             lowAcceptance: [],
-            supervisorNote: null,
+            supervisorNote: briefingInput.rework?.supervisorNote ?? null,
+            deniedTools: briefingInput.rework?.deniedTools,
           },
           dependencies: dependencies.map((d) => ({
             key: d.key,
@@ -585,7 +558,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
 
   const cancelled = result.error === 'cancelled';
   const outputValid = result.status === 'succeeded';
-  if (result.firstOutputMissing && !cancelled && !result.usageLimit && !runBudgetExhausted(result.error)) {
+  if (result.firstOutputMissing && !cancelled && !result.usageLimit && !providerBudgetRefused(result.error)) {
     result = { ...result, status: 'failed', error: FIRST_OUTPUT_MISSING };
   }
   await ctx.db
@@ -600,6 +573,8 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         output_tokens: result.usage.outputTokens,
         cost_usd: result.usage.costUsd,
         cost_source: result.usage.costSource,
+        cost_known: result.usage.costKnown,
+        ...(result.usage.incomplete ? { incomplete: true } : {}),
         ...(result.usage.incomplete ? { incomplete: true } : {}),
         ...(result.usage.sessionCostUsd !== undefined
           ? { session_cost_usd: result.usage.sessionCostUsd }
@@ -941,17 +916,6 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   const since = run?.startedAt ?? new Date(0);
   // Docs/decisions/0066: a retired check (the change-size limit) is history, never a reason to act.
   const current = cycleChecks.filter((c) => c.createdAt >= since && !isRetiredCheck(c.name));
-  // R15 (docs/decisions/0063): the last decision on this task started another round, and that round spent nothing.
-  const [previous] = await ctx.db
-    .select({ action: decisions.action, createdAt: decisions.createdAt })
-    .from(decisions)
-    .where(eq(decisions.taskId, task.id))
-    .orderBy(desc(decisions.createdAt))
-    .limit(1);
-  const freeRound = async () =>
-    !!previous &&
-    (ROUND_ACTIONS as readonly string[]).includes(previous.action) &&
-    (await spentSince(ctx.db, { workItemId: item.id, taskId: task.id, since: previous.createdAt })) <= 0;
   const { spent, budget } = await refreshSpent(ctx.db, item.id);
   const thresholds = thresholdsFor(config, 'check.acceptance');
   const runSucceeded = run?.status === 'succeeded';
@@ -977,9 +941,6 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   const routed = run && runSucceeded ? await recordFindings(ctx.db, task, item, run, isReview) : [];
 
   const input: ActInput = {
-    spentUsd: spent,
-    budgetUsd: budget,
-    dailyCapReached: await dailyCapReached(ctx.db, project.id, config),
     run: {
       status: (run?.status as ActInput['run']['status']) ?? 'failed',
       error: run?.error ?? (run ? null : 'no run'),
@@ -998,8 +959,6 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     acceptance,
     thresholds,
     cycle: task.cycle,
-    quota: await taskQuota(ctx.db, task, item.id),
-    freeRound: await freeRound(),
     routedFindings: routed,
     readOnly: item.kind === 'question' || task.allowedPaths.length === 0,
     outsidePlan:
@@ -1022,12 +981,20 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   let progress = runSucceeded ? await progressMark(task, current, acceptance, thresholds.auto) : null;
   const todoGate = await taskTodoCheck(ctx, task);
   if (
-    run?.status === 'timeout' ||
+    (run && run.status !== 'succeeded') ||
     run?.error?.startsWith('task_todo_') ||
     run?.error === FIRST_OUTPUT_MISSING
   ) {
     progress = await todoProgressMark(ctx, task);
   }
+  if (progress && routed.length)
+    progress = {
+      ...progress,
+      signature: JSON.stringify({
+        ...JSON.parse(progress.signature),
+        findings: routed.map((finding) => [finding.owner, finding.file, finding.title]).sort(),
+      }),
+    };
   input.noProgress = progress ? await standstill(ctx.db, task.id, progress) : null;
 
   const approvedBy = await humanApproval(ctx.db, task, item);
@@ -1066,7 +1033,6 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       .set({ lastFailureClass: top, sameFailureStreak: streak })
       .where(eq(tasks.id, task.id));
     input.failureClass = fc.probs;
-    input.freeRound = await freeRound();
     outcome = decideAct(input);
   }
   const denied = await deniedTools(ctx.db, task.id, task.cycle);
@@ -1086,7 +1052,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     [
       `Task ${task.key}: ${task.title} (cycle ${task.cycle})`,
       `Task worktree: ${task.worktreePath ?? '(not created)'}. Relative candidate paths refer to this directory.`,
-      `Spent so far: $${spent.toFixed(2)} of the work item's $${budget.toFixed(2)} budget${task.lastFailureClass && task.sameFailureStreak > 1 ? `; the last ${task.sameFailureStreak} failures were all ${task.lastFailureClass}` : ''}`,
+      `Spent so far: $${spent.toFixed(2)} (cost reference ${Number.isFinite(budget) ? `$${budget.toFixed(2)}` : 'unspecified'}; observation only)${task.lastFailureClass && task.sameFailureStreak > 1 ? `; the last ${task.sameFailureStreak} failures were all ${task.lastFailureClass}` : ''}`,
       // Docs/decisions/0066: each criterion with Jev's answer and the agent's evidence, so the supervisor judges.
       `Criteria (Jev's probability that each is met, and the agent's evidence):\n${criteriaFacts(task, acceptance, output, answerOnly)}`,
       `Run: ${input.run.status}${input.run.error ? ` (${input.run.error})` : ''}`,
@@ -1121,14 +1087,13 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     if (!(await stillDeciding())) return;
     decisionRunId = d.runId ?? decisionRunId;
     input.supervisorDecision = d.decision;
-    input.freeRound = await freeRound();
     outcome = decideAct(input);
   }
   if (outcome.kind !== 'decision') throw new Error('act: no decision');
 
   let recoveredFromStandstill = false;
   // Docs/decisions/0022: an escalation that does not wait for a person goes to the supervisor to recover (R14). No
-  // count limits it (docs/decisions/0063): each recovery is a supervisor run, which the budget pays for.
+  // count limits it (docs/decisions/0063); repeated ineffective recovery still follows NP2 (0066).
   if (outcome.action === 'escalate' && !waitsForPerson(outcome)) {
     const d = await ctx.supervisor.decide(
       project,
@@ -1140,7 +1105,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     if (!(await stillDeciding())) return;
     decisionRunId = d.runId ?? decisionRunId;
     recoveredFromStandstill = outcome.ruleId === 'NP';
-    outcome = applyRecovery(d.decision, input, outcome);
+    outcome = stopStandstill(applyRecovery(d.decision, input, outcome), input.noProgress);
   }
   // NP (docs/decisions/0066): a supervisor's rework or retry chosen in a standstill is its way out of it; if that
   // round ends the same way again, NP2 asks a person.
@@ -1174,7 +1139,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
         workItemId: item.id,
         taskId: task.id,
         type: 'decision.created',
-        data: { action: 'recheck', rule: outcome.ruleId, reason, owners },
+        data: { action: 'recheck', rule: outcome.ruleId, reason, owners, ...(progress ? { progress } : {}) },
       });
       for (const id of ownerIds)
         if (!(await ctx.engine.task(id, { type: 'findings.reopen' }, { tx, data: { by: task.key } })))
@@ -1407,10 +1372,11 @@ async function standstill(
   const last = r.rows[0]?.data as
     | { action?: string; progress?: ProgressMark; no_progress?: boolean }
     | undefined;
-  if (!last?.progress || !['rework', 'retry'].includes(last.action ?? '')) return null;
-  type Evidence = { failed: string[]; unmet: string[]; proved?: string[] };
+  if (!last?.progress || !['rework', 'retry', 'recheck'].includes(last.action ?? '')) return null;
+  type Evidence = { failed: string[]; unmet: string[]; proved?: string[]; findings?: string[][] };
   const s = JSON.parse(now.signature) as Evidence;
   const before = JSON.parse(last.progress.signature) as Evidence;
+  if (JSON.stringify(s.findings) !== JSON.stringify(before.findings)) return null;
   const reducedBlockers = (a: string[], b: string[]) =>
     b.length < a.length && b.every((id) => a.includes(id));
   const retainedProof = (before.proved ?? []).every((id) => s.proved?.includes(id));
@@ -1477,24 +1443,6 @@ function reviewAsReport(r: Review | null): WorkReport | null {
 }
 
 export { allRequiredOk, tail };
-
-/**
- * Docs/decisions/0064: the role's quota per task (or per work item for a role without tasks): the current published
- * version's, as 0030 takes a run's limits, or the given version's when none is published. Null is unlimited.
- */
-export async function roleQuotaUsd(db: Db, roleId: string, version?: number): Promise<number | null> {
-  const current = await currentRoleVersion(db, roleId);
-  const row = current ?? (version === undefined ? null : await getRoleVersion(db, roleId, version));
-  return row ? parseRoleSpec(row.spec).budget.max_cost_usd : null;
-}
-
-/** The task's agent quota for Act (docs/decisions/0064). */
-async function taskQuota(db: Db, task: TaskRow, workItemId: string): Promise<ActInput['quota']> {
-  const capUsd = await roleQuotaUsd(db, task.roleId, task.roleVersion);
-  const spentUsd =
-    capUsd === null ? 0 : await roleSpent(db, { roleId: task.roleId, workItemId, taskId: task.id });
-  return { role: task.roleId, capUsd, spentUsd };
-}
 
 /**
  * Docs/decisions/0073: the section hashes of the briefing behind a session: those its latest run stored. Null when no

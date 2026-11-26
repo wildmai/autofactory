@@ -62,6 +62,9 @@ importers:
 
   apps/cli:
     dependencies:
+      '@factory/harness':
+        specifier: workspace:^
+        version: link:../../packages/harness
       '@factory/orchestrator':
         specifier: workspace:^
         version: link:../orchestrator

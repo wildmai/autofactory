@@ -1,5 +1,4 @@
-// Section 6.3 (normative): Act rules, first match wins. Docs/decisions/0063: no count ends a task's loop (cycles,
-// retries, reopens, a repeated failure class); the budget does (R1), and R15 stops a round that spent nothing.
+// Section 6.3, amended by ADR 0108: cost references and missing usage never decide execution.
 import type { Decision, Review, WorkReport } from '@factory/contracts';
 import type { ActAction } from './task-machine';
 
@@ -13,9 +12,10 @@ export const FAILURE_CLASSES = [
 export type FailureClass = (typeof FAILURE_CLASSES)[number];
 
 export type ActInput = {
-  spentUsd: number;
-  budgetUsd: number;
-  dailyCapReached: boolean;
+  /** Legacy observation fields, ignored by execution decisions (0108). */
+  spentUsd?: number;
+  budgetUsd?: number;
+  dailyCapReached?: boolean;
   run: { status: 'succeeded' | 'failed' | 'timeout' | 'invalid_output' | 'cancelled'; error: string | null };
   report: WorkReport | null;
   review: Review | null;
@@ -26,13 +26,11 @@ export type ActInput = {
   thresholds: { auto: number; supervisor: number };
   cycle: number;
   /**
-   * Docs/decisions/0064: the task's agent quota: what its role has spent on this task, against the role's
-   * `budget.max_cost_usd` (null: unlimited). Used up, it ends the task's next round with R1.
+   * Legacy observation, ignored by execution decisions (0108).
    */
   quota?: { role: string; spentUsd: number; capUsd: number | null };
   /**
-   * R15 (docs/decisions/0063): the previous decision on this task started another round (retry, rework, recheck,
-   * replan) and nothing was spent since. Cost cannot end such a loop, so it stops here.
+   * Legacy zero-cost observation, ignored by execution decisions (0108).
    */
   freeRound?: boolean;
   /** act.failure_class probabilities, once the caller has run that checkpoint. */
@@ -104,43 +102,14 @@ export function topClass(probs: Partial<Record<FailureClass, number>>): { cls: F
   return best;
 }
 
-/** Decisions that start another round of work on a task, which R15 stops when the last one spent nothing. */
-export const ROUND_ACTIONS: readonly ActAction[] = ['retry', 'rework', 'recheck', 'replan'];
-
-/** R15 (docs/decisions/0063): a round that spent nothing goes to a person instead of round again. */
-export function stopFreeRound(o: ActOutcome, freeRound: boolean | undefined): ActOutcome {
-  if (!freeRound || o.kind !== 'decision' || !ROUND_ACTIONS.includes(o.action) || o.ruleId === 'R2L')
-    return o;
-  return decide(
-    'escalate',
-    'R15',
-    `The last round of this task spent nothing, so the budget cannot stop it going round again (it would ${o.action}: ${o.reason}). Check that the agent CLI is signed in and that factory.yaml prices its runs (pricing.codex, pricing.jev), then \`/factory retry\`.`,
-  );
-}
-
-/**
- * R1 for the agent's quota (docs/decisions/0064): the task's agent has spent its quota, so another round (or the run
- * the quota already stopped) waits for a person. Work that passes is still accepted.
- */
-export function stopAtQuota(o: ActOutcome, i: Pick<ActInput, 'quota' | 'run'>): ActOutcome {
-  const q = i.quota;
-  if (!q || q.capUsd === null || q.spentUsd < q.capUsd || o.kind !== 'decision') return o;
-  if (!ROUND_ACTIONS.includes(o.action) && i.run.error !== 'role_budget_exceeded') return o;
-  return decide(
-    'escalate',
-    'R1',
-    `Budget: the ${q.role} agent has spent $${q.spentUsd.toFixed(2)} of its $${q.capUsd.toFixed(2)} for this task. Raise the role's spend per task (or make it unlimited) in Agent roles and publish, then \`/factory retry\`.`,
-  );
-}
-
 /**
  * NP and NP2 (docs/decisions/0066): the last round changed nothing, and the rules would start the same kind of round
  * again (rework, retry). Jev's or the supervisor's other answers (replan, accept, escalate) stand: only an identical
  * round is stopped. A rule's round goes to the supervisor for a different way (NP, recovered by R14); the supervisor's
  * own rework in a standstill is its way out once, and when that did not move either, a person decides (NP2).
  */
-export function stopStandstill(o: ActOutcome, np: ActInput['noProgress']): ActOutcome {
-  if (!np || o.kind !== 'decision' || !['rework', 'retry'].includes(o.action) || o.ruleId === 'R2L') return o;
+export function stopStandstill(o: ActDecision, np: ActInput['noProgress']): ActDecision {
+  if (!np || !['rework', 'retry', 'recheck'].includes(o.action) || o.ruleId === 'R2L') return o;
   if (np.repeated)
     return decide(
       'escalate',
@@ -156,24 +125,17 @@ export function stopStandstill(o: ActOutcome, np: ActInput['noProgress']): ActOu
 }
 
 export function decideAct(i: ActInput): ActOutcome {
-  return stopFreeRound(stopAtQuota(stopStandstill(decideRules(i), i.noProgress), i), i.freeRound);
+  const outcome = decideRules(i);
+  return outcome.kind === 'decision' ? stopStandstill(outcome, i.noProgress) : outcome;
 }
 
-export const runBudgetExhausted = (error: string | null): boolean =>
-  error === 'run_budget_exceeded' || !!error?.endsWith(': error_max_budget_usd');
+export const providerBudgetRefused = (error: string | null): boolean => error === 'provider_budget_exceeded';
 
 export const FIRST_OUTPUT_MISSING = 'first_output_missing';
 
 function decideRules(i: ActInput): ActOutcome {
   const { auto, supervisor } = i.thresholds;
 
-  // R1 budget
-  if (i.spentUsd >= i.budgetUsd || i.dailyCapReached) {
-    const why = i.dailyCapReached
-      ? 'the daily spending cap is reached; `/factory retry` after midnight or raise `budgets.daily_usd`'
-      : `spent $${i.spentUsd.toFixed(2)} of the $${i.budgetUsd.toFixed(2)} budget; raise it with \`/factory budget <usd>\`, then \`/factory retry\``;
-    return decide('escalate', 'R1', `Budget: ${why}.`);
-  }
   // R2L usage limit (decision 0019): nothing crashed, so it does not use R2's retry. The task is ready again
   // and the scheduler starts it once the harness's limit resets.
   if (i.run.status === 'failed' && i.run.error?.startsWith('harness_api_unavailable'))
@@ -198,11 +160,11 @@ function decideRules(i: ActInput): ActOutcome {
       'The report is invalid after its repair. Review the saved evidence and report before retrying.',
     );
   }
-  if (i.run.status === 'failed' && runBudgetExhausted(i.run.error)) {
+  if (i.run.status === 'failed' && providerBudgetRefused(i.run.error)) {
     return decide(
       'escalate',
-      'R2B',
-      'The CLI stopped at its run budget. Review the saved work and available budget before retrying.',
+      'ENV',
+      'The CLI provider refused the request with error_max_budget_usd. Check its account or external configuration before retrying; Factory cost references do not limit execution.',
     );
   }
 
@@ -214,14 +176,6 @@ function decideRules(i: ActInput): ActOutcome {
   if (i.run.error?.startsWith('task_todo_invalid') || i.run.error?.startsWith('task_todo_blocked')) {
     if (!i.supervisorDecision) return { kind: 'need', need: 'supervisor' };
     return applySupervisorDecision(i.supervisorDecision, false);
-  }
-
-  if (i.freeRound && ['orchestrator_restart', 'run_lost', 'cancelled'].includes(i.run.error ?? '')) {
-    return decide(
-      'escalate',
-      'R2I',
-      'The last attempt was interrupted and its usage was not recorded. Review the saved work and usage before retrying.',
-    );
   }
 
   // R2 timeout or crash
@@ -341,7 +295,7 @@ function decideRules(i: ActInput): ActOutcome {
       `All checks passed, the agent gives evidence for every criterion and Jev's answers are all at or above ${supervisor}; the checker verifies the merged work.`,
     );
   }
-  // R6 (a repeated failure class) is gone (docs/decisions/0063): the budget ends a loop, not a count.
+  // A repeated failure class alone does not decide progress.
   // Nothing failed (checks, report and review are fine), only acceptance answers fall short: there is no failure to
   // classify, so the supervisor decides as in R8 instead of R7 escalating an unclear class (docs/decisions/0013).
   if (checksOk && i.report?.status === 'done' && reviewOk) {
@@ -435,18 +389,13 @@ const withInstructions = (d: Decision): string =>
   d.rework_instructions ? `${d.reason} Instructions: ${d.rework_instructions}` : d.reason;
 
 /**
- * Docs/decisions/0022: escalations that wait for a person. The budget (R1) is a limit a person sets, and a round that
- * spent nothing (R15, docs/decisions/0063) would round again for free; a supervisor
- * question for the issue's author (R8) is the one thing the factory cannot answer itself. An agent's own questions
+ * Escalations requiring a decision or environment repair wait for a person. A supervisor
+ * question for the issue's author (R8) cannot be answered by the factory. An agent's own questions
  * (R4, R11) and every failure go to the supervisor to recover first.
  */
 export function waitsForPerson(o: ActDecision): boolean {
   return (
-    o.ruleId === 'R1' ||
-    o.ruleId === 'R2B' ||
-    o.ruleId === 'R2I' ||
     o.ruleId === 'R3' ||
-    o.ruleId === 'R15' ||
     // Docs/decisions/0066: the host or settings (ENV), and a standstill the supervisor could not end (NP2).
     o.ruleId === 'ENV' ||
     o.ruleId === 'CONTRACT' ||

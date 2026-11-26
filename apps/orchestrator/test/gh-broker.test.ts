@@ -80,10 +80,15 @@ describe('which gh commands only read', () => {
  */
 function stubGh(): string {
   const dir = mkdtempSync(join(tmpdir(), 'gh-stub-'));
-  const bin = join(dir, 'gh');
+  const bin = join(dir, 'gh.mjs');
   writeFileSync(
     bin,
-    `#!/bin/sh\necho "args=$*"\necho "cwd=$(pwd)"\necho "repo=\${GH_REPO}"\necho "token=\${GH_TOKEN:+set}"\necho "factory=\${FACTORY_ADMIN_TOKEN:+set}"\nexit \${GH_STUB_EXIT:-0}\n`,
+    `console.log('args=' + process.argv.slice(2).join(' '));
+console.log('cwd=' + process.cwd());
+console.log('repo=' + (process.env.GH_REPO ?? ''));
+console.log('token=' + (process.env.GH_TOKEN ? 'set' : ''));
+console.log('factory=' + (process.env.FACTORY_ADMIN_TOKEN ? 'set' : ''));
+process.exit(Number(process.env.GH_STUB_EXIT ?? 0));`,
   );
   chmodSync(bin, 0o755);
   return bin;
@@ -146,7 +151,7 @@ describe('the shim, through the HTTP server', () => {
   it("prints what the factory's gh printed, refuses writes, and answers only this computer with a capability", async () => {
     const { createTestApp } = await import('../src/testing');
     const { writeGhShim } = await import('@factory/harness');
-    const { execFile } = await import('node:child_process');
+    const { execa } = await import('execa');
     const app = await createTestApp({ ghBin: stubGh() });
     try {
       await app.start('api');
@@ -154,12 +159,12 @@ describe('the shim, through the HTTP server', () => {
       const grant = app.ctx.ghBroker!.open('run-http', cwd)!;
       expect(grant.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/internal\/gh$/);
       const bin = writeGhShim(mkdtempSync(join(tmpdir(), 'run-')), grant);
-      const gh = (...args: string[]) =>
-        new Promise<{ code: number; stdout: string; stderr: string }>((resolve) =>
-          execFile(join(bin, 'gh'), args, (err, stdout, stderr) =>
-            resolve({ code: err ? Number(err.code ?? 1) : 0, stdout, stderr }),
-          ),
-        );
+      const gh = async (...args: string[]) => {
+        const result = await execa(join(bin, process.platform === 'win32' ? 'gh.cmd' : 'gh'), args, {
+          reject: false,
+        });
+        return { code: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+      };
       const read = await gh('pr', 'view', '7', '--json', 'title');
       expect(read.code).toBe(0);
       expect(read.stdout).toContain('args=pr view 7 --json title');

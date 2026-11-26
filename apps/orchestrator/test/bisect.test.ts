@@ -58,7 +58,11 @@ describe('bisectCheck on a scripted history', () => {
       ws,
       externalKey: 'GH #1',
       baseRef: 'origin/main',
-      check: { name: 'test', command: '! test -f broken.txt', required: true },
+      check: {
+        name: 'test',
+        command: `node -e "process.exit(require('node:fs').existsSync('broken.txt')?1:0)"`,
+        required: true,
+      },
       checkout,
       logDir: logDir(),
     });
@@ -73,7 +77,11 @@ describe('bisectCheck on a scripted history', () => {
       ws,
       externalKey: 'GH #2',
       baseRef: 'origin/main',
-      check: { name: 'test', command: 'test -f nowhere.txt', required: true },
+      check: {
+        name: 'test',
+        command: `node -e "process.exit(require('node:fs').existsSync('nowhere.txt')?0:1)"`,
+        required: true,
+      },
       checkout,
       logDir: logDir(),
     });
@@ -88,7 +96,11 @@ describe('bisectCheck on a scripted history', () => {
       ws,
       externalKey: 'GH #3',
       baseRef: 'origin/main',
-      check: { name: 'test', command: `test -f ${marker}`, required: true },
+      check: {
+        name: 'test',
+        command: `node -e "process.exit(require('node:fs').existsSync(process.argv[1])?0:1)" "${marker}"`,
+        required: true,
+      },
       checkout,
       logDir: logDir(),
     });

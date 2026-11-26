@@ -198,7 +198,7 @@ create table work_items (
   url text not null, title text not null, body text not null, author text not null,
   labels text[] not null default '{}', kind work_kind, state work_state not null default 'received',
   risk_flags text[] not null default '{}', size text, parent_work_item_id uuid references work_items,
-  triage jsonb, budget_usd numeric(10,4) not null, spent_usd numeric(10,4) not null default 0,
+  triage jsonb, budget_usd numeric(10,4), spent_usd numeric(10,4) not null default 0,
   paused_from work_state, created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
   unique (project_id, provider, external_id));
 create index on work_items (project_id, state);
@@ -313,7 +313,7 @@ Two nested state machines run the factory: one per work item (the issue-level PD
 
 | PDCA phase | Work item level | Task level |
 | --- | --- | --- |
-| Plan | `triaging` → `planning`: supervisor writes `plan.json` | Acceptance criteria and budget fixed by the plan |
+| Plan | `triaging` → `planning`: supervisor writes `plan.json` | Acceptance criteria fixed by the plan; cost and effort are references (0108) |
 | Do | `in_progress` | `ready` → `running`: one harness run |
 | Check | `accepting`: integrated diff, preview, approval | `checking`: deterministic checks, then `check.acceptance` |
 | Act | Accept, replan or escalate the whole item | `deciding`: Act rules below |
@@ -341,7 +341,7 @@ The picture shows the main path and where people step in; the table below is the
 | replanning | `plan.valid` | — | in\_progress | old plan inactive; unfinished tasks superseded |
 | accepting | `pr.ready` | — | awaiting\_approval | approval comment; attention item |
 | awaiting\_approval | `command.approve` or `pr.merged` | actor has write access | done | close sub-issues; final comment |
-| any open state | `budget.exceeded` | — | escalated | pause runs; attention item |
+| any open state | `budget.exceeded` (retired, 0108) | - | unchanged | legacy cost events do not control work |
 | any open state | `command.pause` | — | paused | save `paused_from`; stop scheduling |
 | paused | `command.resume` | — | `paused_from` | resume scheduling |
 | any open state | `command.stop` or `issue.closed` | — | cancelled | kill runs; keep worktrees 7 days |
@@ -367,9 +367,9 @@ The picture shows the main path and where people step in; the table below is the
 
 | Rule | Condition | Action |
 | --- | --- | --- |
-| R1 | Work item `spent_usd` ≥ `budget_usd`, or daily cap reached | escalate |
+| R1 (retired, 0108) | Cost references and recorded spend | observation only |
 | R2 | Run timed out or crashed | retry once per cycle with a fresh session; then escalate |
-| R2B | The CLI reached its run budget | escalate with the saved work (0088) |
+| ENV (0108) | Provider refuses with `error_max_budget_usd`; Factory sends no monetary cap | preserve evidence and repair the external configuration |
 | R3 | Output invalid after bounded in-session report repair | escalate with the saved evidence (0088) |
 | R4 | Report status `blocked` with open questions | escalate with the questions as a comment |
 | R5 | All checks ok, every acceptance answer ≥ auto threshold, report status `done`, no blocker or major finding | accept |
@@ -477,7 +477,7 @@ People steer the factory from the tracker. A comment line starting with `/factor
 | `/factory pause` / `/factory resume` | Pause or resume scheduling for the work item |
 | `/factory stop` | Cancel the work item and kill its runs |
 | `/factory type <kind>` | Override the triage type |
-| `/factory budget <usd>` | Raise the work item budget |
+| `/factory budget <usd>` | Adjust the work item cost reference; no execution effect (0108) |
 
 GitHub permission: `gh api repos/o/r/collaborators/<login>/permission --jq .permission` is `admin`, `maintain` or `write`. Linear permission: the user is a non-guest member of the bound team.
 
@@ -600,7 +600,7 @@ tools:
   deny:  ["Bash(git push:*)", "Bash(curl:*)", WebFetch]
 skills: [api-contracts, db-migrations, house-testing, error-handling]
 mcp_servers: [postgres-readonly, docs-search]
-budget: { max_minutes: 30, max_cycles: 3, max_cost_usd: 5, max_turns: 80 }
+budget: { max_minutes: 30, max_cost_usd: 5 } # recoverable invocation timeout; cost reference only (0108)
 output_schema: work_report    # work_report | review | plan | decision | triage
 ```
 
@@ -725,7 +725,8 @@ A plan is rejected, with errors fed back for one repair turn, when any of these 
 - A role is unknown or has no published version, or a harness override names a harness that is not installed.
 - A task has no acceptance criteria, or a writing role has empty `allowed_paths`.
 - Two tasks that can run at the same time have overlapping `allowed_paths`.
-- A playbook requirement is missing (11.2), or the sum of estimates exceeds 80% of the work item budget in minutes.
+- A playbook requirement is missing (11.2).
+Estimates are observations and never reject a plan for exceeding an effort reference (0108).
 
 ### 11.2 Playbooks
 
@@ -904,7 +905,7 @@ Issue text is untrusted input to agents that run shell commands, so every hard b
 | Agent reads secrets | Secrets never in the worktree; `settings.json` denies `.env*` and key files; per-run MCP config deleted after the run | `packages/harness/materialize.ts` |
 | Agent pushes or merges | `git push` denied in every role; only the orchestrator pushes, from the integration branch | Roles, `packages/workspace` |
 | Agent edits outside its scope | `forbidden_paths` check fails the task if a file outside `allowed_paths` changed | `packages/checks` |
-| Runaway cost or loops | Per-run turn and minute limits; per-task cycles; per-item and daily USD caps; Act rule R6 on repeated failures | Engine, adapters |
+| Repeated ineffective work | Evidence-based progress checks, supervisor recovery and explicit blockers; invocation timeouts preserve work; the user can pause or stop (0108) | Engine, adapters |
 | Production damage | Deployer may only run preview scripts; production needs a human approval that cannot be disabled | Roles, Settings |
 | Forged webhooks | HMAC signature checks; Linear timestamp window 60 s; delivery-id dedupe | Webhook routes |
 | Command spoofing in comments | Permission lookup per command author; commands from bots ignored | `packages/trackers/commands.ts` |
@@ -920,7 +921,8 @@ The ledger already holds every fact; observability is a set of queries over it p
 
 **Logs.** pino JSON to stdout, with `project`, `work_item`, `task`, `run` and `job` fields on every line. Log level `info` by default; `debug` adds harness event lines.
 
-**Cost.** Claude Code runs record the cost the CLI reports. Codex runs and Jev calls are priced from the `pricing` table in `factory.yaml` and marked `estimated`. A work item's spend is checked before every run (Act rule R1), and the daily cap is checked before the scheduler starts any run.
+**Cost.** Claude Code runs record the cost the CLI reports. Codex runs and Jev calls are priced from the `pricing` table in `factory.yaml` and marked `estimated`. Cost references and recorded spend never decide scheduling, execution, retries, verification or stopping (0108).
+Missing accounting is visible and never stands in for lack of progress.
 
 **Metrics** (SQL views in `packages/db/views.sql`, served by `/api/metrics`)
 

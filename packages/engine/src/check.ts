@@ -1,8 +1,8 @@
-// no count ends it (a retried checker, reopens); the budget does, and a round that spent nothing stops (C4).
+// ADR 0108: cost observations never decide execution or evidence validity.
 import type { WorkReport } from '@factory/contracts';
-import { runBudgetExhausted } from './act';
+import { providerBudgetRefused } from './act';
 import { isRetiredCriterion } from './retired';
-// Docs/decisions/0029: the work item's Act after its Check phase (rules C1–C4, first match wins). Docs/decisions/0063:
+// Docs/decisions/0029: the work item's Act after its Check phase (rules C1–C4, first match wins).
 
 export type ItemCheckInput = {
   /** The full command checks on the integration branch passed. */
@@ -25,8 +25,7 @@ export type ItemCheckInput = {
   /** Blocker or major findings no task owns. */
   unrouted: Array<{ file: string; title: string }>;
   /**
-   * Docs/decisions/0063: the previous Check-phase decision started another round (a checker retry, a reopen, a
-   * replan) and the work item spent nothing since, so cost cannot end the loop.
+   * Legacy observation, ignored by execution decisions (0108).
    */
   freeRound?: boolean;
 };
@@ -73,19 +72,13 @@ export function itemCriteria(
 }
 
 export function decideItemCheck(i: ItemCheckInput): ItemCheckOutcome {
-  const o = decideItemRules(i);
-  if (!i.freeRound || o.rule === 'C0L' || !['retry', 'reopen', 'replan'].includes(o.action)) return o;
-  return {
-    rule: 'C4',
-    action: 'escalate',
-    reason: `The last round of checks spent nothing, so the budget cannot stop another (${o.reason}). Check that the agent CLI is signed in and that factory.yaml prices its runs (pricing.codex, pricing.jev).`,
-  };
+  return decideItemRules(i);
 }
 
 function decideItemRules(i: ItemCheckInput): ItemCheckOutcome {
   const { auto, supervisor } = i.thresholds;
   const run = i.checker;
-  // C0: recover a crash, but keep the evidence from an exhausted report repair or run budget (0088).
+  // C0: recover a crash, preserving invalid-report and provider-refusal evidence.
   // C0L (docs/decisions/0055, like R2L): the account's usage limit is not a crash, so it does not spend C0's retry;
   // the checker runs again once the limit resets.
   if (run?.status === 'failed' && run.error?.startsWith('usage_limit')) {
@@ -96,7 +89,12 @@ function decideItemRules(i: ItemCheckInput): ItemCheckOutcome {
       reason: `The agent's usage limit is reached; the checker runs again when it resets${at ? ` (${at})` : ''}.`,
     };
   }
-  if (run && (run.status === 'invalid_output' || runBudgetExhausted(run.error))) {
+  if (
+    run &&
+    (run.status === 'invalid_output' ||
+      providerBudgetRefused(run.error) ||
+      run.error?.startsWith('harness_api_unavailable'))
+  ) {
     return {
       rule: 'C0',
       action: 'escalate',

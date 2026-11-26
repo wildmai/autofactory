@@ -1,9 +1,9 @@
 // M4 acceptance (section 17), fake mode: a feature with frontend and backend tasks runs them at the same time on
 // different harnesses and merges cleanly; the same scenario passes when the issue comes from Linear.
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { and, checks, eq } from '@factory/db';
+import { events, and, checks, eq, tasks as taskRows } from '@factory/db';
 import { waitFor } from '@factory/orchestrator/testing';
 import { FakeTracker } from '@factory/trackers';
 import { integrationBranch } from '@factory/workspace';
@@ -105,6 +105,72 @@ async function expectParallelRun(s: Stack, key: string) {
 }
 
 describe('M4 multi-agent, Codex and Linear (fake)', () => {
+  it.each([false, true])(
+    'reviews the complete large contract and retries its gate without rewriting an unchanged candidate (dirty %s)',
+    async (dirty) => {
+      const large =
+        '# Contract\n\n' +
+        'Context for the agreement.\n'.repeat(2400) +
+        '\nEND-OF-CONTRACT: greet returns Hello.\n';
+      const scenario = parallelTurns();
+      scenario.turns[1] = turns.task('ar', { 'docs/contracts/greet.md': large });
+      stack = await startStack(scratch, [], scenario);
+      const s = stack;
+      const adapter = s.app.ctx.harnesses.claude_code;
+      const run = adapter.run.bind(adapter);
+      let reviews = 0;
+      let architectCalls = 0;
+      adapter.run = async (req, publish, signal) => {
+        if (req.role.id === 'architect') architectCalls++;
+        if (!req.prompt.includes('Mode: contract alignment')) return run(req, publish, signal);
+        reviews++;
+        expect(req.briefingOnly).toBe(false);
+        expect(req.role.group).toBe('control');
+        const file = req.prompt.match(/Evidence artifact: ([^\r\n]+)/)?.[1];
+        expect(file).toBeTruthy();
+        expect(file!.startsWith(req.memoryDir!)).toBe(true);
+        expect(readFileSync(file!, 'utf8')).toContain('END-OF-CONTRACT: greet returns Hello.');
+        if (dirty && reviews === 2)
+          expect(readFileSync(file!, 'utf8')).toContain('# Additional contract context');
+        expect(req.prompt).not.toContain(large);
+        const result = await run(req, publish, signal);
+        return reviews === 1
+          ? { ...result, status: 'timeout', error: 'review interrupted', output: null }
+          : result;
+      };
+      const issue = await s.openIssue();
+      await s.reach(issue.externalKey, 'escalated');
+      expect(reviews).toBe(1);
+      const before = architectCalls;
+      const detail = await s.detail(issue.externalKey);
+      const architect = detail.tasks.find((task) => task.key === 'ar')!;
+      if (dirty) {
+        const [task] = await s.app.ctx.db.select().from(taskRows).where(eq(taskRows.id, architect.id));
+        writeFileSync(
+          join(task!.worktreePath!, 'docs/contracts/notes.md'),
+          '# Additional contract context\n',
+        );
+      }
+      await s.app.request('POST', `/api/work-items/${detail.item.id}/commands`, {
+        command: 'retry',
+        args: [],
+      });
+      await s.reach(issue.externalKey, 'awaiting_approval');
+      expect(reviews).toBe(2);
+      if (!dirty) expect(architectCalls).toBe(before);
+      const reused = await s.app.ctx.db
+        .select()
+        .from(events)
+        .where(and(eq(events.taskId, architect.id), eq(events.type, 'run.reused')));
+      expect(reused).toHaveLength(dirty ? 0 : 1);
+      const gates = await s.app.ctx.db
+        .select()
+        .from(checks)
+        .where(and(eq(checks.taskId, architect.id), eq(checks.name, 'contract_alignment')));
+      expect(gates.map((gate) => gate.ok)).toEqual([false, true]);
+    },
+  );
+
   it('runs frontend and backend at the same time on different harnesses and merges cleanly (GitHub)', async () => {
     stack = await startStack(scratch, [], parallelTurns(), { checks: {} });
     const issue = await stack.openIssue();
@@ -121,87 +187,96 @@ describe('M4 multi-agent, Codex and Linear (fake)', () => {
     await waitFor(async () => stack!.app.tracker.prs.size === 1, { what: 'PR' });
   });
 
-  it('holds both developers until the architect fixes a contract that contradicts the approved spec', async () => {
-    const tasks = parallelPlan();
-    tasks.tasks[0]!.depends_on = ['spec'];
-    const spec = { 'docs/specs/greet.md': '# Greet\n\nREQ-1: Return `Hello, <name>!`.\n' };
-    const scenario = parallelTurns();
-    scenario.turns.splice(
-      0,
-      3,
-      turns.plan({
-        ...tasks,
-        tasks: [
-          ...plan([
-            {
-              key: 'spec',
-              role: 'analyst',
-              title: 'Write the spec',
-              depends_on: [],
-              allowed_paths: ['docs/specs/**'],
-            },
-          ]).tasks,
-          ...tasks.tasks,
-        ],
-      }),
-      turns.task('spec', spec),
-      turns.task('ar', { 'docs/contracts/greet.md': '# Greet\n\nREQ-1: Return `Hi <name>`.\n' }),
-      contractReview('The required greeting differs.', [
-        {
-          severity: 'major',
-          file: 'docs/contracts/greet.md',
-          line: 3,
-          title: 'REQ-1 conflicts',
-          detail: 'docs/specs/greet.md requires Hello with punctuation.',
-          criterion_id: 'REQ-1',
+  it.each([false, true])(
+    'holds developers until the architect fixes a conflicting contract (large %s)',
+    async (large) => {
+      const tasks = parallelPlan();
+      tasks.tasks[0]!.depends_on = ['spec'];
+      const spec = { 'docs/specs/greet.md': '# Greet\n\nREQ-1: Return `Hello, <name>!`.\n' };
+      const padding = large ? '\nReference context.\n'.repeat(3200) : '';
+      const scenario = parallelTurns();
+      scenario.turns.splice(
+        0,
+        3,
+        turns.plan({
+          ...tasks,
+          tasks: [
+            ...plan([
+              {
+                key: 'spec',
+                role: 'analyst',
+                title: 'Write the spec',
+                depends_on: [],
+                allowed_paths: ['docs/specs/**'],
+              },
+            ]).tasks,
+            ...tasks.tasks,
+          ],
+        }),
+        turns.task('spec', spec),
+        turns.task('ar', { 'docs/contracts/greet.md': padding + '# Greet\n\nREQ-1: Return `Hi <name>`.\n' }),
+        contractReview('The required greeting differs.', [
+          {
+            severity: 'major',
+            file: 'docs/contracts/greet.md',
+            line: 3,
+            title: 'REQ-1 conflicts',
+            detail: 'docs/specs/greet.md requires Hello with punctuation.',
+            criterion_id: 'REQ-1',
+          },
+        ]),
+        turns.task(
+          'ar',
+          { 'docs/contracts/greet.md': padding + contract['docs/contracts/greet.md'] },
+          {},
+          { sleep_ms: 2500 },
+        ),
+        contractReview('REQ-1 now matches docs/specs/greet.md.'),
+      );
+      stack = await startStack(scratch, [], scenario);
+      const s = stack;
+      const issue = await s.openIssue();
+      const blocked = await waitFor(
+        async () => {
+          const d = await s.detail(issue.externalKey);
+          const reworkStarted = d.tasks.some((t) => t.key === 'ar' && t.cycle === 2);
+          const developersStarted = d.runs.some((r) => ['frontend', 'backend'].includes(r.roleId));
+          return reworkStarted || developersStarted ? d : false;
         },
-      ]),
-      turns.task('ar', contract, {}, { sleep_ms: 2500 }),
-      contractReview('REQ-1 now matches docs/specs/greet.md.'),
-    );
-    stack = await startStack(scratch, [], scenario);
-    const s = stack;
-    const issue = await s.openIssue();
-    const blocked = await waitFor(
-      async () => {
-        const d = await s.detail(issue.externalKey);
-        const reworkStarted = d.tasks.some((t) => t.key === 'ar' && t.cycle === 2);
-        const developersStarted = d.runs.some((r) => ['frontend', 'backend'].includes(r.roleId));
-        return reworkStarted || developersStarted ? d : false;
-      },
-      { timeoutMs: 45_000, what: 'architect receives contract corrections before implementation' },
-    );
-    expect(blocked.tasks.filter((t) => ['fe', 'be'].includes(t.key)).map((t) => t.state)).toEqual([
-      'pending',
-      'pending',
-    ]);
-    expect(blocked.runs.some((r) => ['frontend', 'backend'].includes(r.roleId))).toBe(false);
-    expect(
-      blocked.decisions.find((d) => d.taskId === blocked.tasks.find((t) => t.key === 'ar')?.id)?.reason,
-    ).toContain('REQ-1');
-    await s.reach(issue.externalKey, 'awaiting_approval');
-    const architect = (await s.detail(issue.externalKey)).tasks.find((t) => t.key === 'ar')!;
-    expect(architect).toMatchObject({
-      state: 'accepted',
-      cycle: 2,
-    });
-    const ledger = await s.app.ctx.db
-      .select()
-      .from(checks)
-      .where(and(eq(checks.taskId, architect.id), eq(checks.name, 'contract_alignment')));
-    expect(ledger.sort((a, b) => a.cycle - b.cycle)).toMatchObject([
-      {
-        cycle: 1,
-        ok: false,
-        detail: { required: true, status: 'changes_required', specs: ['docs/specs/greet.md'] },
-      },
-      {
+        { timeoutMs: 45_000, what: 'architect receives contract corrections before implementation' },
+      );
+      expect(blocked.tasks.filter((t) => ['fe', 'be'].includes(t.key)).map((t) => t.state)).toEqual([
+        'pending',
+        'pending',
+      ]);
+      expect(blocked.runs.some((r) => ['frontend', 'backend'].includes(r.roleId))).toBe(false);
+      expect(
+        blocked.decisions.find((d) => d.taskId === blocked.tasks.find((t) => t.key === 'ar')?.id)?.reason,
+      ).toContain('REQ-1');
+      await s.reach(issue.externalKey, 'awaiting_approval');
+      const architect = (await s.detail(issue.externalKey)).tasks.find((t) => t.key === 'ar')!;
+      expect(architect).toMatchObject({
+        state: 'accepted',
         cycle: 2,
-        ok: true,
-        detail: { required: true, status: 'approved', head: expect.stringMatching(/^[0-9a-f]{40}$/) },
-      },
-    ]);
-  });
+      });
+      const ledger = await s.app.ctx.db
+        .select()
+        .from(checks)
+        .where(and(eq(checks.taskId, architect.id), eq(checks.name, 'contract_alignment')));
+      expect(ledger.sort((a, b) => a.cycle - b.cycle)).toMatchObject([
+        {
+          cycle: 1,
+          ok: false,
+          detail: { required: true, status: 'changes_required', specs: ['docs/specs/greet.md'] },
+        },
+        {
+          cycle: 2,
+          ok: true,
+          detail: { required: true, status: 'approved', head: expect.stringMatching(/^[0-9a-f]{40}$/) },
+        },
+      ]);
+    },
+  );
 
   it('fails a Codex task that runs a command its role denies, then reworks it (0025)', async () => {
     const scenario = parallelTurns();

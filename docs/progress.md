@@ -1286,3 +1286,20 @@ These are Factory and CLI records, not an independent reconciliation with provid
 The live run demonstrates preserved execution context and actual implementation progress, while token efficiency remains unresolved.
 The existing assignment still uses an older published role version, and its configured ceiling is 300 minutes and $500.
 Passing fake scenarios must not be presented as proof that these live convergence problems are solved.
+
+## autofactory 0.11.18
+
+GH #35 escalated after the architect completed its corrections because contract alignment rejected evidence above 48,000 bytes before invoking a reviewer.
+The architect's engineering checks had passed; the rejection came from the Factory evidence-delivery limit.
+Large specifications and contracts now reach the reviewer in full through a read-only committed evidence artifact.
+Original paths and source line numbers remain available, and the existing review schema, budget and acceptance rules still apply.
+
+Retrying an unavailable contract review can reuse a successful unchanged candidate and its report.
+The recovery checks the task cycle, role version, harness, commit and clean working tree, and records a zero-cost attempt with its source run.
+Normal engineering checks, alignment review and acceptance execute against that attempt without another architect invocation.
+Dirty or changed candidates continue through normal validation.
+
+The old size rejection was reproduced in two end-to-end cases before the fix.
+All seven multi-agent scenarios passed, including large-document recovery, dirty-candidate handling, small and large contract conflicts, Codex restrictions and Linear.
+The 133 targeted unit tests, type checking, lint and npm packaging passed.
+See [decision 0105](decisions/0105-large-contract-review-recovery.md).

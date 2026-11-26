@@ -285,6 +285,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     await ctx.engine.task(task.id, { type: 'run.failed', error: 'budget_exceeded' });
     return;
   }
+  if (await resumeContractChecks(ctx, project, item, task)) return;
   // Docs/decisions/0064: and the agent's own quota on this task; R1 escalates too.
   const quotaCap = await roleQuotaUsd(ctx.db, task.roleId, task.roleVersion);
   const quota = await quotaUsedUp(ctx.db, {
@@ -680,6 +681,99 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         } as const);
   await ctx.engine.task(task.id, event, { data: { run_id: runId } });
   ctx.notify();
+}
+
+/** Retry an interrupted review of an unchanged, already successful candidate without another worker. */
+async function resumeContractChecks(
+  ctx: AppContext,
+  project: Awaited<ReturnType<typeof loadProject>>['project'],
+  item: WorkItemRow,
+  task: TaskRow,
+): Promise<boolean> {
+  if (!task.worktreePath || !(await contractGate(ctx, project, item, task))) return false;
+  const source = await latestRun(ctx, task.id);
+  if (
+    !source ||
+    source.status !== 'succeeded' ||
+    source.cycle !== task.cycle ||
+    source.roleVersion !== task.roleVersion ||
+    source.harness !== task.harness ||
+    !validateAgainst(getSchema(source.kind === 'reviewer' ? 'review' : 'work_report'), source.output).ok
+  )
+    return false;
+  const ledger = await ctx.db
+    .select()
+    .from(checks)
+    .where(and(eq(checks.taskId, task.id), eq(checks.cycle, task.cycle)))
+    .orderBy(asc(checks.createdAt));
+  const current = new Map(
+    ledger.filter((check) => check.createdAt >= source.startedAt!).map((check) => [check.name, check]),
+  );
+  const alignment = current.get(CONTRACT_ALIGNMENT);
+  const detail = alignment?.detail as { status?: string; head?: string } | undefined;
+  if (
+    !alignment ||
+    alignment.ok ||
+    detail?.status !== 'unavailable' ||
+    [...current.values()].some(
+      (check) =>
+        check.name !== CONTRACT_ALIGNMENT &&
+        !check.ok &&
+        (check.detail as { required?: boolean } | null)?.required !== false &&
+        !isRetiredCheck(check.name),
+    )
+  )
+    return false;
+  const git = promisify(execFile);
+  const head = (await git('git', ['rev-parse', 'HEAD'], { cwd: task.worktreePath })).stdout.trim();
+  if (
+    head !== detail.head ||
+    (await git('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: task.worktreePath })).stdout
+  )
+    return false;
+  const runId = newId();
+  const now = new Date();
+  await withTx(ctx.database.pool, async (tx) => {
+    await tx.db.insert(runs).values({
+      id: runId,
+      workItemId: item.id,
+      taskId: task.id,
+      kind: source.kind,
+      roleId: source.roleId,
+      roleVersion: source.roleVersion,
+      harness: source.harness,
+      harnessVersion: source.harnessVersion,
+      cycle: task.cycle,
+      status: 'succeeded',
+      startedAt: now,
+      endedAt: now,
+      argv: [],
+      exitCode: source.exitCode,
+      output: source.output,
+      outputValid: true,
+      transcriptPath: source.transcriptPath,
+      usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0, cost_source: 'reported' },
+    });
+    await appendEvent(tx.db, {
+      projectId: project.id,
+      workItemId: item.id,
+      taskId: task.id,
+      runId,
+      type: 'run.reused',
+      data: {
+        sourceRunId: source.id,
+        head,
+        reason: 'Retry unavailable contract review on the unchanged candidate.',
+      },
+    });
+    await ctx.engine.task(
+      task.id,
+      { type: 'run.succeeded' },
+      { tx, data: { run_id: runId, source_run_id: source.id } },
+    );
+  });
+  ctx.notify();
+  return true;
 }
 
 export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: number }): Promise<void> {

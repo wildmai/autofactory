@@ -1266,3 +1266,23 @@ All 18 task execution scenarios passed across the full run and targeted reruns a
 The five approval scenarios, provider-admission scenario and two browser monitor scenarios passed.
 Type checking, lint and npm packaging passed.
 See [decision 0104](decisions/0104-adaptive-execution.md).
+
+### Live GH #35 observation on 0.11.17
+
+The globally installed bundle matched the staged package and reported version 0.11.17 with a healthy database.
+The official retry command resumed the existing issue without editing its application files or assignment manually.
+The first direct attempt ran from 11:00:13 to 11:13:30 on November 26 and still produced no repository changes.
+Its recorded usage was 146,622 input tokens, 15,290 output tokens and $0.7928, marked incomplete.
+The supervisor returned rework instructions at a recorded cost of $0.3949.
+
+Cycle 4 resumed the same native execution session, b6820207-e540-4d5e-9dc2-90e39eb16180.
+It created its first implementation file at 11:22:30 and completed its report at 11:37:04.
+Observed tool results established 60 passing tests and exit code zero for tests, type checking and build.
+The Factory committed the candidate and routed two contract findings back to the architect through F1.
+The backend entered pending cycle 5 while the architect reworked the contract; the issue had not completed acceptance.
+
+The second worker recorded 12,502,502 input tokens, 173,618 output tokens and $11.0616.
+These are Factory and CLI records, not an independent reconciliation with provider billing.
+The live run demonstrates preserved execution context and actual implementation progress, while token efficiency remains unresolved.
+The existing assignment still uses an older published role version, and its configured ceiling is 300 minutes and $500.
+Passing fake scenarios must not be presented as proof that these live convergence problems are solved.

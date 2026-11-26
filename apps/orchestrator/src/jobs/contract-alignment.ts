@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { CheckOutcome } from '@factory/checks';
 import { type Plan, type Review, getSchema } from '@factory/contracts';
@@ -173,6 +173,8 @@ export async function checkContractAlignment(
     mkdirSync(directory, { recursive: true });
     artifact = join(directory, 'documents.md');
     writeFileSync(artifact, documents, { mode: 0o600 });
+    // A separate evidence repository keeps code review out of this document-only operation and supports Codex.
+    await git('git', ['init', '-q'], { cwd: directory });
   }
   const tracker = await ctx.trackers.forProject(project.id, item.provider as Provider);
   const issue = await tracker?.getIssue(item.externalId).catch(() => null);
@@ -193,7 +195,10 @@ export async function checkContractAlignment(
     kind: 'supervisor',
     schema: getSchema('review'),
     label: 'contract alignment',
-    cwd,
+    cwd: artifact ? dirname(artifact) : cwd,
+    memoryContext: false,
+    instructions:
+      "This operation reviews consistency among the original issue, approved specification and committed contract only. Apply the configured review methods within that scope. Implementation, code quality, test coverage and other task deliverables belong to separate checks; do not inspect implementation files or the producing agent's TODO. Finish with the Review schema once the complete document evidence establishes alignment or a concrete contradiction.",
     scope: artifact ? 'judge' : 'briefing',
     profile: { tier: 'standard', effort: 'low', maxMinutes: 3 },
     prompt: [

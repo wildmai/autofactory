@@ -1303,3 +1303,15 @@ The old size rejection was reproduced in two end-to-end cases before the fix.
 All seven multi-agent scenarios passed, including large-document recovery, dirty-candidate handling, small and large contract conflicts, Codex restrictions and Linear.
 The 133 targeted unit tests, type checking, lint and npm packaging passed.
 See [decision 0105](decisions/0105-large-contract-review-recovery.md).
+
+## autofactory 0.11.19
+
+The first live 0.11.18 retry reused the architect's candidate at zero worker cost and read the entire 75,703-byte, 1,117-line evidence artifact.
+Its reviewer then inspected implementation files and timed out, exposing scope expansion from the generic role and producing task's context.
+Independent contract review now receives explicit operation instructions and a matching report-continuation scope.
+Producer task memory is excluded from its prompt, and large-document review runs in a separate read-only evidence repository with its own Git root.
+The existing review budget and requirement-alignment rules remain unchanged.
+
+The five targeted end-to-end cases passed across Claude Code, Codex, unchanged and dirty candidates, and small and large requirement conflicts.
+The 141 targeted unit tests, type checking, lint and npm packaging passed.
+See [decision 0106](decisions/0106-independent-review-context.md).

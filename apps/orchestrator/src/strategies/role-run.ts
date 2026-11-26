@@ -50,6 +50,10 @@ export async function runRole(
     schema: object;
     prompt: string;
     label: string;
+    /** Operation-specific entry and exit rules supplement the configured role. */
+    instructions?: string;
+    /** Independent evidence checks do not inherit the producing agent's task context. */
+    memoryContext?: boolean;
     /** Task decisions read the candidate worktree; other control runs use the project's repository checkout. */
     cwd?: string;
     /**
@@ -73,6 +77,7 @@ export async function runRole(
     defaultModel: tierModel(config),
     ...(a.profile ? { profile: a.profile } : {}),
   });
+  if (a.instructions) role.prompt = `${role.prompt}\n\n# Current operation\n${a.instructions}`;
   // Outside a worktree nothing may change: force the read-only shape for every role run here. Every role keeps the
   // rules it was configured with (docs/decisions/0035, 0037); as a control run, write tools are denied on top.
   const readOnly = {
@@ -142,7 +147,7 @@ export async function runRole(
           `Candidate working directory ${a.cwd ?? ws.repoDir}. Resolve repository-relative paths from this directory.`,
           `Invocation time limit ${readOnly.budget.max_minutes * 60} seconds, including the final report.`,
           a.prompt,
-          ...(memory
+          ...(memory && a.memoryContext !== false
             ? [
                 fenceUntrusted(
                   {
@@ -160,6 +165,7 @@ export async function runRole(
             : []),
         ].join('\n\n'),
         memoryDir: memory?.directory,
+        reportScope: a.instructions,
         outputSchema: a.schema,
         timeoutMs: readOnly.budget.max_minutes * 60_000,
         briefingOnly: a.scope === 'briefing',

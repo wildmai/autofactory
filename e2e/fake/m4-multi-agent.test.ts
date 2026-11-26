@@ -105,9 +105,13 @@ async function expectParallelRun(s: Stack, key: string) {
 }
 
 describe('M4 multi-agent, Codex and Linear (fake)', () => {
-  it.each([false, true])(
-    'reviews the complete large contract and retries its gate without rewriting an unchanged candidate (dirty %s)',
-    async (dirty) => {
+  it.each([
+    [false, 'claude_code'],
+    [true, 'claude_code'],
+    [false, 'codex'],
+  ] as const)(
+    'reviews the complete large contract and retries its gate without rewriting an unchanged candidate (dirty %s, reviewer %s)',
+    async (dirty, reviewerHarness) => {
       const large =
         '# Contract\n\n' +
         'Context for the agreement.\n'.repeat(2400) +
@@ -116,28 +120,47 @@ describe('M4 multi-agent, Codex and Linear (fake)', () => {
       scenario.turns[1] = turns.task('ar', { 'docs/contracts/greet.md': large });
       stack = await startStack(scratch, [], scenario);
       const s = stack;
-      const adapter = s.app.ctx.harnesses.claude_code;
-      const run = adapter.run.bind(adapter);
+      if (reviewerHarness === 'codex') {
+        const roles = (await s.app.request('GET', '/api/roles')).json as Array<{
+          id: string;
+          current: { spec: Record<string, unknown>; prompt: string };
+        }>;
+        const reviewer = roles.find((role) => role.id === 'reviewer')!;
+        const draft = await s.app.request('POST', '/api/roles/reviewer/versions', {
+          spec: { ...reviewer.current.spec, harness: 'codex', model: null },
+          prompt: reviewer.current.prompt,
+        });
+        const version = (draft.json as { version: number }).version;
+        await s.app.request('POST', `/api/roles/reviewer/versions/${version}/publish`);
+      }
       let reviews = 0;
       let architectCalls = 0;
-      adapter.run = async (req, publish, signal) => {
-        if (req.role.id === 'architect') architectCalls++;
-        if (!req.prompt.includes('Mode: contract alignment')) return run(req, publish, signal);
-        reviews++;
-        expect(req.briefingOnly).toBe(false);
-        expect(req.role.group).toBe('control');
-        const file = req.prompt.match(/Evidence artifact: ([^\r\n]+)/)?.[1];
-        expect(file).toBeTruthy();
-        expect(file!.startsWith(req.memoryDir!)).toBe(true);
-        expect(readFileSync(file!, 'utf8')).toContain('END-OF-CONTRACT: greet returns Hello.');
-        if (dirty && reviews === 2)
-          expect(readFileSync(file!, 'utf8')).toContain('# Additional contract context');
-        expect(req.prompt).not.toContain(large);
-        const result = await run(req, publish, signal);
-        return reviews === 1
-          ? { ...result, status: 'timeout', error: 'review interrupted', output: null }
-          : result;
-      };
+      for (const adapter of Object.values(s.app.ctx.harnesses)) {
+        const run = adapter.run.bind(adapter);
+        adapter.run = async (req, publish, signal) => {
+          if (req.role.id === 'architect') architectCalls++;
+          if (!req.prompt.includes('Mode: contract alignment')) return run(req, publish, signal);
+          reviews++;
+          expect(req.briefingOnly).toBe(false);
+          expect(req.role.group).toBe('control');
+          expect(req.role.prompt).toContain('This operation reviews consistency');
+          expect(req.reportScope).toContain('Implementation, code quality, test coverage');
+          expect(req.prompt).not.toContain('Shared task JSON memory:');
+          const file = req.prompt.match(/Evidence artifact: ([^\r\n]+)/)?.[1];
+          expect(file).toBeTruthy();
+          expect(file!.startsWith(req.memoryDir!)).toBe(true);
+          expect(join(file!, '..')).toBe(req.cwd);
+          expect(readFileSync(join(req.cwd, '.git', 'HEAD'), 'utf8')).toContain('ref:');
+          expect(readFileSync(file!, 'utf8')).toContain('END-OF-CONTRACT: greet returns Hello.');
+          if (dirty && reviews === 2)
+            expect(readFileSync(file!, 'utf8')).toContain('# Additional contract context');
+          expect(req.prompt).not.toContain(large);
+          const result = await run(req, publish, signal);
+          return reviews === 1
+            ? { ...result, status: 'timeout', error: 'review interrupted', output: null }
+            : result;
+        };
+      }
       const issue = await s.openIssue();
       await s.reach(issue.externalKey, 'escalated');
       expect(reviews).toBe(1);

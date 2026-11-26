@@ -120,14 +120,20 @@ describe('M4 multi-agent, Codex and Linear (fake)', () => {
       scenario.turns[1] = turns.task('ar', { 'docs/contracts/greet.md': large });
       stack = await startStack(scratch, [], scenario);
       const s = stack;
-      if (reviewerHarness === 'codex') {
+      {
         const roles = (await s.app.request('GET', '/api/roles')).json as Array<{
           id: string;
           current: { spec: Record<string, unknown>; prompt: string };
         }>;
         const reviewer = roles.find((role) => role.id === 'reviewer')!;
         const draft = await s.app.request('POST', '/api/roles/reviewer/versions', {
-          spec: { ...reviewer.current.spec, harness: 'codex', model: null },
+          spec: {
+            ...reviewer.current.spec,
+            harness: reviewerHarness,
+            model: null,
+            effort: 'medium',
+            budget: { ...(reviewer.current.spec.budget as object), max_minutes: 17 },
+          },
           prompt: reviewer.current.prompt,
         });
         const version = (draft.json as { version: number }).version;
@@ -135,12 +141,15 @@ describe('M4 multi-agent, Codex and Linear (fake)', () => {
       }
       let reviews = 0;
       let architectCalls = 0;
+      const reviewBudgets: number[] = [];
       for (const adapter of Object.values(s.app.ctx.harnesses)) {
         const run = adapter.run.bind(adapter);
         adapter.run = async (req, publish, signal) => {
           if (req.role.id === 'architect') architectCalls++;
           if (!req.prompt.includes('Mode: contract alignment')) return run(req, publish, signal);
           reviews++;
+          reviewBudgets.push(req.timeoutMs);
+          expect(req.role.effort).toBe('medium');
           expect(req.briefingOnly).toBe(false);
           expect(req.role.group).toBe('control');
           expect(req.role.prompt).toContain('This operation reviews consistency');
@@ -164,6 +173,7 @@ describe('M4 multi-agent, Codex and Linear (fake)', () => {
       const issue = await s.openIssue();
       await s.reach(issue.externalKey, 'escalated');
       expect(reviews).toBe(1);
+      expect(reviewBudgets).toEqual([17 * 60_000]);
       const before = architectCalls;
       const detail = await s.detail(issue.externalKey);
       const architect = detail.tasks.find((task) => task.key === 'ar')!;
@@ -299,6 +309,7 @@ describe('M4 multi-agent, Codex and Linear (fake)', () => {
         },
       ]);
     },
+    180_000,
   );
 
   it('fails a Codex task that runs a command its role denies, then reworks it (0025)', async () => {

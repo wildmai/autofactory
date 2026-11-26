@@ -1315,3 +1315,16 @@ The existing review budget and requirement-alignment rules remain unchanged.
 The five targeted end-to-end cases passed across Claude Code, Codex, unchanged and dirty candidates, and small and large requirement conflicts.
 The 141 targeted unit tests, type checking, lint and npm packaging passed.
 See [decision 0106](decisions/0106-independent-review-context.md).
+
+## autofactory 0.11.20
+
+The live isolated contract reviewer read only the committed document evidence but was still interrupted by a hidden 180-second classification profile.
+Contract alignment now honors the reviewer's published model tier, effort, time and cost resources within the existing work-item and daily caps.
+Its operation instructions treat that budget as a ceiling and require a verdict as soon as the evidence supports one.
+Retries retain the unchanged architect candidate and repeat its checks rather than buying another implementation run.
+
+The budget regression first reproduced a 180,000ms request instead of the published 1,020,000ms.
+The 141 targeted unit tests and five targeted end-to-end cases passed, covering both harnesses, unchanged and dirty candidates, and small and large semantic conflicts.
+One conflict scenario exceeded the suite's 120-second total test deadline; its isolated rerun passed with every task accepted, and the scenario now has an explicit 180-second total deadline.
+Type checking, lint and npm packaging passed.
+See [decision 0107](decisions/0107-published-review-resources.md).

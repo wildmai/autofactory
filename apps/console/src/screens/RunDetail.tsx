@@ -129,7 +129,9 @@ const FINDING_STATUS: Record<Finding['status'], string> = {
 function TaskTodos({ task, detail }: { task: Task; detail: WorkItemDetail }) {
   const history = (detail.taskTodos ?? []).filter(
     (event) =>
-      event.taskId === task.id && (event.data.cycle === undefined || event.data.cycle === task.cycle),
+      event.taskId === task.id &&
+      event.data.strategy === 'agent' &&
+      (event.data.cycle === undefined || event.data.cycle === task.cycle),
   );
   const planned = history.findLastIndex((event) => event.type === 'task.todo.planned');
   const plan = history[planned]?.data.plan;

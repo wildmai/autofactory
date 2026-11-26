@@ -16,7 +16,7 @@ tools:
   # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
   allow: ["Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
   deny:  ["Edit(src/**)", "Bash(git push:*)"]
-skills: ["test-evidence", "e2e-playwright", "flaky-triage"]
+skills: []
 # Suggested in the console design: browser-preview, postgres-readonly. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []
 budget: { max_minutes: 20, max_cost_usd: 20 }       # spend per task; `unlimited` for none (docs/decisions/0064)

@@ -1,6 +1,13 @@
-import { type Plan, type WorkReport, reviewOutputErrors } from '@factory/contracts';
+import {
+  type Plan,
+  type WorkReport,
+  getSchema,
+  reviewOutputErrors,
+  strictModeViolations,
+  validateAgainst,
+} from '@factory/contracts';
 import { expect, it } from 'vitest';
-import { stepReportErrors, todoErrors } from '../src/jobs/task-todos';
+import { stepReportErrors, taskExecutionSchema, todoErrors } from '../src/jobs/task-todos';
 
 const task = {
   roleId: 'backend',
@@ -27,6 +34,14 @@ const plan: Plan = {
     estimate_minutes: 10,
   })),
 };
+
+it('accepts either an execution report or an optional plan without mixing their contracts', () => {
+  const schema = taskExecutionSchema(getSchema('work_report'));
+  expect(strictModeViolations(schema)).toEqual([]);
+  expect(validateAgainst(schema, { result: plan }).ok).toBe(true);
+  expect(validateAgainst(schema, { result: { ...plan, no_change: { reason: 'skip' } } }).ok).toBe(false);
+  expect(validateAgainst(schema, { result: { status: 'done', summary: 'No evidence' } }).ok).toBe(false);
+});
 
 it('requires complete coverage and an executable dependency order', () => {
   expect(todoErrors(plan, task)).toEqual([]);

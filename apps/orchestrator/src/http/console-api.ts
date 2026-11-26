@@ -23,7 +23,7 @@ import {
 import { WAITING_ON_PERSON } from '@factory/engine';
 import { claudeSettingsFiles, claudeSettingsRules, isToolRule } from '@factory/harness';
 import { loadCatalog } from '@factory/jev';
-import { createDraft, parseRoleSpec, publishVersion } from '@factory/registry';
+import { createDraft, loadSkills, parseRoleSpec, publishVersion } from '@factory/registry';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { stringify } from 'yaml';
 import { z } from 'zod';
@@ -364,7 +364,8 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
     } catch (err) {
       return bad(reply, (err as Error).message);
     }
-    for (const s of spec.skills) if (!ctx.registry.skills.has(s)) return bad(reply, `unknown skill ${s}`);
+    const skills = loadSkills(ctx.registry.configDir);
+    for (const s of spec.skills) if (!skills.has(s)) return bad(reply, `unknown skill ${s}`);
     for (const m of spec.mcp_servers)
       if (!ctx.registry.mcp.has(m)) return bad(reply, `unknown MCP server ${m}`);
     const [latest] = await ctx.db
@@ -593,7 +594,7 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
   });
 
   app.get('/api/skills', async () =>
-    [...ctx.registry.skills.values()].map((s) => ({
+    [...loadSkills(ctx.registry.configDir).values()].map((s) => ({
       name: s.name,
       description: s.description,
       source: s.source,

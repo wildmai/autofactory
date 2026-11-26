@@ -1243,3 +1243,26 @@ Existing tokens and explicit empty settings survive initialization and restart.
 The 46 focused environment, HTTP and CLI tests and both browser login regressions passed.
 Type checking and lint passed.
 See [decision 0103](decisions/0103-optional-console-login.md).
+
+## autofactory 0.11.17
+
+Agents can execute an assignment directly or choose a persistent execution plan through one tool-enabled entry turn.
+Direct execution keeps original-criterion validation, Factory checks and acceptance without mandatory TODO or internal review calls.
+Chosen plans retain coverage validation, semantic review and independently verified checkpoints.
+Default role skill bindings are empty, user-selected names remain unrestricted, and the console discovers newly supplied skills without restarting.
+Existing published user configurations remain authoritative.
+Default prompts use concise EARS requirements, outcome-based specs and executable test cases without prescribing application filenames or layouts.
+
+Execution sessions resume for unchanged contracts and steps, including across supervised rework, with their cumulative cost used as the billing baseline.
+Uncharged missing-session lookups can fall back to fresh execution while preserving recorded work and evidence.
+Stable semantic hashing avoids JSON property-order differences after a database round trip.
+Independent reviews remain isolated and explicit approvals resume the held authorized session.
+Historical verification facts remain in JSON memory without satisfying a new cycle's completion gates.
+Legacy mandatory TODOs remain historical records and no longer appear as an active execution requirement.
+
+The reproduced stall regression now rejects TODO removal as progress without new verified candidate contents.
+The 165 focused unit cases passed across the harness, registry, engine, API and task execution groups.
+All 18 task execution scenarios passed across the full run and targeted reruns after fixing session identity.
+The five approval scenarios, provider-admission scenario and two browser monitor scenarios passed.
+Type checking, lint and npm packaging passed.
+See [decision 0104](decisions/0104-adaptive-execution.md).

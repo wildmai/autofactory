@@ -96,6 +96,22 @@ Caddyfile and sets `FACTORY_PUBLIC_URL`; start the factory with `--host` on an a
 
 Each run's agent transcript is in the console's Run detail, and is also stored under `~/.factory/artifacts`.
 
+## Agent instructions and skills
+
+Default roles start with an empty skill list.
+Users supply skill folders containing `SKILL.md` in their configured `skills/` library or the project's `.factory/skills/` directory.
+Project skills override library skills with the same name.
+Select the desired names in the role's `skills` list and publish that role version.
+The example library is available for explicit selection; no example skill is attached automatically.
+For a custom role and skill library, set `FACTORY_CONFIG_DIR` to the configuration directory containing `roles/`, `playbooks/` and `skills/`.
+Published user role configurations survive upgrades.
+
+The role prompt and selected skills guide how much planning the agent needs.
+An agent can directly implement a bounded assignment or return a persistent execution plan when checkpoints help.
+Direct execution retains scope, permissions, budget limits, checks and acceptance evidence.
+Default prompts guide requirements with EARS, development with concise specs, and verification with explicit cases and observed results.
+These instructions can be replaced in Agent roles.
+
 ## Settings
 
 The CLI reads `~/.factory/factory.env` and `FACTORY_*` environment variables. It never reads `.env` in the

@@ -153,6 +153,28 @@ describe('seed content', () => {
     }
   });
 
+  it('starts roles with no skill bindings and resolves the user-selected set', () => {
+    for (const role of roles) expect(role.spec.skills, role.spec.id).toEqual([]);
+    const backend = roles.find((role) => role.spec.id === 'backend')!;
+    const userSkill = {
+      name: 'my-method',
+      sha256: 'a'.repeat(64),
+      files: [{ path: 'SKILL.md', content: '# My method' }],
+      description: '',
+      source: 'project' as const,
+    };
+    const resolved = resolveRole(
+      {
+        roleId: 'backend',
+        version: 1,
+        prompt: backend.prompt,
+        spec: { ...backend.spec, skills: ['my-method'] },
+      },
+      { skills: new Map([['my-method', userSkill]]), mcp },
+    );
+    expect(resolved.skills.map((skill) => skill.name)).toEqual(['my-method']);
+  });
+
   it('skills are content-addressed', () => {
     const a = loadSkills(configDir).get('house-testing')!;
     expect(a.sha256).toBe(skills.get('house-testing')!.sha256);

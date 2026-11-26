@@ -227,7 +227,11 @@ function decideRules(i: ActInput): ActOutcome {
   // R2 timeout or crash
   if (i.run.status === 'timeout' || i.run.status === 'failed' || i.run.status === 'cancelled') {
     const what = i.run.status === 'timeout' ? 'timed out' : `crashed (${i.run.error ?? 'no error text'})`;
-    return decide('retry', 'R2', `The run ${what}; retrying with a fresh session.`);
+    return decide(
+      'retry',
+      'R2',
+      `The run ${what}; retrying from the preserved execution context and evidence.`,
+    );
   }
   // ENV (docs/decisions/0066): a required check could not run at all on this host (the shell could not find or run
   // its command). That is the host's or the settings' problem, not the work's: another round cannot fix it.

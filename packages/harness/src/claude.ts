@@ -442,6 +442,24 @@ export class ClaudeCodeAdapter extends CliAdapter {
   protected override readOutput(paths: RunPaths, turn: TurnState, req: RunRequest): unknown {
     const output = super.readOutput(paths, turn, req);
     if (
+      (req.outputSchema as { title?: string }).title === 'TaskExecution' &&
+      output &&
+      typeof output === 'object' &&
+      'result' in output
+    ) {
+      const report = output.result;
+      if (
+        report &&
+        typeof report === 'object' &&
+        'wait' in report &&
+        report.wait &&
+        typeof report.wait === 'object' &&
+        !Array.isArray(report.wait) &&
+        !Object.keys(report.wait).length
+      )
+        return { ...output, result: { ...report, wait: null } };
+    }
+    if (
       (req.outputSchema as { title?: string }).title !== 'WorkReport' ||
       !output ||
       typeof output !== 'object' ||

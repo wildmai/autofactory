@@ -16,7 +16,7 @@ tools:
   # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
   allow: ["Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
   deny:  ["Bash(./scripts/deploy-prod.sh:*)", "Bash(git push:*)"]
-skills: ["preview-deploy", "smoke-tests", "release-notes"]
+skills: []
 # Suggested in the console design: preview-env, tracker-readonly. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []
 budget: { max_minutes: 15, max_cost_usd: 20 }       # spend per task; `unlimited` for none (docs/decisions/0064)

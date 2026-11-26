@@ -4,7 +4,16 @@ import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { type CheckOutcome, allRequiredOk, pathViolations, runChecks } from '@factory/checks';
-import { type Plan, type Review, type WorkReport, getSchema, validateAgainst } from '@factory/contracts';
+import {
+  type Plan,
+  type Review,
+  type WorkReport,
+  dereference,
+  getSchema,
+  harnessSchema,
+  reviewOutputErrors,
+  validateAgainst,
+} from '@factory/contracts';
 import { events, and, appendEvent, asc, eq, inArray, newId, runs, sql, tasks } from '@factory/db';
 import { type TaskRow, type WorkItemRow, fenceUntrusted, newNonce, reproduceTaskKeys } from '@factory/engine';
 import {
@@ -30,11 +39,28 @@ type VerifiedStep = {
   checks: unknown;
   review: Review;
 };
-type SavedPlan = { signature: string; cycle: number; plan: Plan };
+type SavedPlan = { signature: string; cycle: number; plan: Plan; strategy?: 'agent' };
 const git = promisify(execFile);
 const STEP_MS = 12 * 60_000;
 export const TODO_INVALID = 'task_todo_invalid';
 export const TODO_BLOCKED = 'task_todo_blocked';
+
+/** One executable turn may finish the assignment or choose a persistent execution plan. */
+export function taskExecutionSchema(report: Record<string, unknown>) {
+  const plan = getSchema('plan');
+  plan.properties = {
+    ...(plan.properties as Record<string, unknown>),
+    no_change: { type: 'null' },
+    investigate: { type: 'null' },
+  };
+  return {
+    title: 'TaskExecution',
+    type: 'object',
+    additionalProperties: false,
+    required: ['result'],
+    properties: { result: { anyOf: [harnessSchema(dereference(report)), harnessSchema(dereference(plan))] } },
+  };
+}
 
 function scopedTodoPath(path: string, parent: string[]): boolean {
   if (parent.includes(path)) return true;
@@ -92,12 +118,29 @@ export async function taskTodoCheck(ctx: AppContext, task: TaskRow): Promise<Che
   const ledger = await ctx.db
     .select()
     .from(events)
-    .where(and(eq(events.taskId, task.id), inArray(events.type, ['task.todo.planned', 'task.todo.verified'])))
+    .where(
+      and(
+        eq(events.taskId, task.id),
+        inArray(events.type, ['task.todo.planned', 'task.todo.verified', 'task.execution.direct']),
+      ),
+    )
     .orderBy(asc(events.id));
   const planned = ledger.findLast(
-    (event) => event.type === 'task.todo.planned' && (event.data as SavedPlan).cycle === task.cycle,
+    (event) =>
+      event.type === 'task.todo.planned' &&
+      (event.data as SavedPlan).cycle === task.cycle &&
+      (event.data as SavedPlan).strategy === 'agent',
   );
   if (!planned) return null;
+  if (
+    ledger.some(
+      (event) =>
+        event.type === 'task.execution.direct' &&
+        event.id > planned.id &&
+        (event.data as { cycle: number }).cycle === task.cycle,
+    )
+  )
+    return null;
   const plan = (planned.data as SavedPlan).plan;
   const verified = new Set(
     ledger
@@ -138,13 +181,8 @@ export function todoErrors(
       errors.push(`${step.key} has a dependency that is not an earlier step.`);
     if (step.role !== task.roleId || step.harness !== null)
       errors.push(`${step.key} must use the parent role with harness null.`);
-    if (
-      !step.goal.trim() ||
-      !step.acceptance.length ||
-      step.estimate_minutes <= 0 ||
-      step.estimate_minutes > 12
-    )
-      errors.push(`${step.key} needs an objective, criteria and an estimate of at most 12 minutes.`);
+    if (!step.goal.trim() || !step.acceptance.length || step.estimate_minutes <= 0)
+      errors.push(`${step.key} needs an objective, criteria and a positive time estimate.`);
     if (step.allowed_paths.some((path) => !scopedTodoPath(path, task.allowedPaths)))
       errors.push(
         `${step.key} paths must stay within the parent's allowed paths. Use parent patterns, contained files or simple subtrees, or [] for read-only.`,
@@ -160,7 +198,7 @@ export function todoErrors(
   return errors;
 }
 
-/** Run the task's plan, one evidenced TODO at a time. Events retain checkpoints across process restarts. */
+/** Execute directly or follow the agent's chosen plan with persistent verified checkpoints. */
 export async function runTaskTodos(
   ctx: AppContext,
   task: TaskRow,
@@ -186,7 +224,7 @@ export async function runTaskTodos(
       taskId: task.id,
       runId: req.runId,
       type,
-      data: { cycle: task.cycle, ...data },
+      data: { cycle: task.cycle, strategy: 'agent', ...data },
     });
     if (['task.todo.planned', 'task.todo.started', 'task.todo.verified', 'task.todo.blocked'].includes(type))
       await taskMemory(ctx, { taskId: task.id, workItemId: item.id });
@@ -199,7 +237,12 @@ export async function runTaskTodos(
     .orderBy(asc(events.id));
   const saved = rows.at(-1);
   const state = saved?.data as SavedPlan | undefined;
-  let plan = state?.signature === signature && state.cycle === task.cycle ? state.plan : null;
+  let plan =
+    state?.signature === signature &&
+    state.cycle === task.cycle &&
+    (state.strategy === 'agent' || req.approvals)
+      ? state.plan
+      : null;
   const verified: VerifiedStep[] =
     saved && plan
       ? (
@@ -313,24 +356,48 @@ export async function runTaskTodos(
           ]
         : []),
     ].join('\n');
-    const result = await adapter.run(
-      {
-        ...req,
-        runId: newId(),
-        prompt: prompt
-          ? [
-              entry,
-              prompt,
-              ...(memory ? [evidence('Shared plan and execution memory', memory.briefing)] : []),
-              ...(!reportOnly && memory?.checkpoint
-                ? [evidence('Current TODO recovery checkpoint', memory.checkpoint)]
-                : []),
-            ].join('\n\n')
-          : prompt,
-        memoryDir: memory?.directory,
-        outputSchema,
-        validateOutput,
-        reportScope: step
+    const scope = createHash('sha256')
+      .update(
+        JSON.stringify([
+          outputSchema,
+          step && {
+            key: step.key,
+            goal: step.goal,
+            acceptance: step.acceptance.map((criterion) => [criterion.id, criterion.text, criterion.verify]),
+            allowedPaths: step.allowed_paths,
+          },
+        ]),
+      )
+      .digest('hex');
+    const previous =
+      !reportOnly && !resume
+        ? (
+            await ctx.db.execute<{ session: string; cost: number }>(sql`
+          select data->>'sessionId' as session, (data->>'sessionCostUsd')::float as cost
+          from events where task_id=${task.id} and type='task.todo.invocation'
+            and data->>'signature'=${signature} and data->>'scope'=${scope}
+            and data->>'reportOnly'='false' and data->>'sessionId' is not null
+          order by id desc limit 1`)
+          ).rows[0]
+        : undefined;
+    const invocation: RunRequest = {
+      ...req,
+      runId: newId(),
+      prompt: prompt
+        ? [
+            entry,
+            prompt,
+            ...(memory ? [evidence('Shared plan and execution memory', memory.briefing)] : []),
+            ...(!reportOnly && memory?.checkpoint
+              ? [evidence('Current TODO recovery checkpoint', memory.checkpoint)]
+              : []),
+          ].join('\n\n')
+        : prompt,
+      memoryDir: memory?.directory,
+      outputSchema,
+      validateOutput,
+      reportScope:
+        step && outputSchema.title !== 'TaskExecution'
           ? [
               'Return as soon as this step has evidence. Only the following current-step criteria determine this report. Later work belongs to separate invocations.',
               evidence(
@@ -339,22 +406,49 @@ export async function runTaskTodos(
               ),
             ].join('\n')
           : undefined,
-        resumeSessionId: resume ? req.resumeSessionId : undefined,
-        resumeSessionCostUsd: resume ? req.resumeSessionCostUsd : undefined,
-        approvals: resume ? req.approvals : undefined,
-        canDefer: !reportOnly && req.canDefer,
-        briefingOnly: reportOnly,
-        firstOutput,
-        timeoutMs,
-        role: {
-          ...req.role,
-          ...(reportOnly ? { effort: 'medium' as const } : {}),
-          budget: { ...req.role.budget, max_cost_usd: remaining },
-        },
+      resumeSessionId: resume ? req.resumeSessionId : previous?.session,
+      resumeSessionCostUsd: resume ? req.resumeSessionCostUsd : previous?.cost,
+      approvals: resume ? req.approvals : undefined,
+      canDefer: !reportOnly && req.canDefer,
+      briefingOnly: reportOnly,
+      firstOutput,
+      timeoutMs,
+      role: {
+        ...req.role,
+        ...(reportOnly ? { effort: 'medium' as const } : {}),
+        budget: { ...req.role.budget, max_cost_usd: remaining },
       },
-      publish,
-      signal,
-    );
+    };
+    let result = await adapter.run(invocation, publish, signal);
+    if (
+      previous &&
+      result.status === 'failed' &&
+      !signal.aborted &&
+      result.usage.costUsd === 0 &&
+      result.usage.inputTokens === 0 &&
+      result.usage.outputTokens === 0 &&
+      /no (?:conversation|session|thread).*found|(?:conversation|session|thread).*not found/i.test(
+        result.error ?? '',
+      ) &&
+      (await stillRunning())
+    ) {
+      await log('task.execution.session_unavailable', {
+        sessionId: previous.session,
+        error: result.error,
+        transcript: result.transcriptPath,
+      });
+      result = await adapter.run(
+        {
+          ...invocation,
+          runId: newId(),
+          resumeSessionId: undefined,
+          resumeSessionCostUsd: undefined,
+          timeoutMs: Math.max(1, Math.min(timeoutMs, deadline - Date.now())),
+        },
+        publish,
+        signal,
+      );
+    }
     last = result;
     usage.inputTokens += result.usage.inputTokens;
     usage.outputTokens += result.usage.outputTokens;
@@ -390,12 +484,69 @@ export async function runTaskTodos(
       usage: result.usage,
       transcript: result.transcriptPath,
       reportOnly,
+      signature,
+      scope,
+      sessionId: result.sessionId,
+      sessionCostUsd: result.usage.sessionCostUsd ?? result.usage.costUsd,
     });
     await refreshSpent(ctx.db, item.id);
     return result;
   };
   const evidence = (title: string, body: string) =>
     fenceUntrusted({ key: task.key, title, body, comments: [] }, newNonce());
+  // An approval can hold the initial execution turn before it has chosen a plan.
+  const initial: RunResult | null = !plan
+    ? await invoke(
+        req.approvals
+          ? ''
+          : [
+              `Mode: task execution ${task.key}`,
+              req.prompt,
+              'Choose how to reach the assigned outcome using your role instructions and user-provided skills. For a bounded task, do the work now and return its report inside result. No TODO or separate planning turn is required. If persistent checkpoints would help, return a complete ordered Plan inside result instead. Plan only as much as the objective needs; steps describe outcomes and verification, leaving implementation choices to the executing agent. A plan must retain the original acceptance IDs and scope, use this role with harness null, and set no_change and investigate to null.',
+            ].join('\n\n'),
+        taskExecutionSchema(req.outputSchema as Record<string, unknown>),
+        false,
+        req.timeoutMs / 60_000,
+        !!req.approvals,
+        (output) => {
+          const value = (output as { result: unknown }).result;
+          if (!validateAgainst(req.outputSchema, value).ok) return [];
+          return req.role.outputSchema === 'review'
+            ? reviewOutputErrors(value as Review)
+            : stepReportErrors(value as WorkReport, task.acceptance as Array<{ id: string }>);
+        },
+        {
+          key: task.key,
+          title: task.title,
+          goal: task.title,
+          role: task.roleId,
+          harness: null,
+          depends_on: [],
+          allowed_paths: task.allowedPaths,
+          acceptance: task.acceptance as Plan['tasks'][number]['acceptance'],
+          estimate_minutes: req.timeoutMs / 60_000,
+        },
+      )
+    : null;
+  if (initial) {
+    if (initial.status !== 'succeeded') return { ...initial, usage, argv, transcriptPath };
+    const output = (initial.output as { result: unknown }).result;
+    if (validateAgainst(req.outputSchema, output).ok) {
+      await log('task.execution.direct', { status: initial.status });
+      return { ...initial, output, usage, argv, transcriptPath };
+    }
+    if (initial.firstOutputMissing)
+      return {
+        ...initial,
+        status: 'failed',
+        error: 'first_output_missing',
+        output: null,
+        usage,
+        argv,
+        transcriptPath,
+      };
+    initial.output = output;
+  }
   const resumedPlan = plan && saved ? saved : null;
   if (!plan) {
     const todoSchema = getSchema('plan');
@@ -407,23 +558,26 @@ export async function runTaskTodos(
     let feedback: { proposed: unknown; errors: string[]; review?: Review | null } | null = null;
     const failures = new Set<string>();
     for (let attempt = 0; attempt < 3; attempt++) {
-      const result = await invoke(
-        [
-          `Mode: task TODO plan ${task.key}`,
-          'Entry gate: the parent assignment supplies the objective, scope and acceptance criteria. Create a complete ordered execution TODO using the Plan schema. Each step uses the parent role, harness null, and paths restricted to parent patterns, contained literal files or simple subtrees ending in /**. Use [] for read-only steps. Never widen the parent scope. Use only the parent acceptance IDs. Cover every acceptance ID. Break independent behaviors into separate steps, each feasible in at most 12 minutes, with observable verification. Dependencies refer only to earlier step keys. A small task can have one step. Set no_change and investigate to null. This turn has no tools and performs no implementation.',
-          'Exit gate: structural validation and independent semantic review must both pass before any execution. Required probes belong in executable steps with a blocking question and observable exit condition. Preserve the original requirements and do not hide unresolved conflicts.',
-          evidence('Parent task and feedback', req.prompt),
-          ...(feedback
-            ? [
-                'Correct the rejected execution plan. Address every validation error and review finding below. Preserve valid steps and their evidence requirements. Return the complete corrected plan; do not implement or delegate.',
-                evidence('Rejected plan and exit-gate feedback', JSON.stringify(feedback)),
-              ]
-            : []),
-        ].join('\n\n'),
-        todoSchema,
-        true,
-        3,
-      );
+      const result: RunResult =
+        attempt === 0 && initial
+          ? initial
+          : await invoke(
+              [
+                `Mode: task TODO plan ${task.key}`,
+                'Correct the chosen Plan within the original objective, scope and time allocation. Use the parent role, harness null, original acceptance IDs, and permitted paths. Cover every criterion with outcome-based steps and observable verification. Dependencies refer only to earlier steps. Set no_change and investigate to null. This correction turn has no tools.',
+                'Exit gate: structural validation and independent semantic review must both pass before any execution. Required probes belong in executable steps with a blocking question and observable exit condition. Preserve the original requirements and do not hide unresolved conflicts.',
+                evidence('Parent task and feedback', req.prompt),
+                ...(feedback
+                  ? [
+                      'Correct the rejected execution plan. Address every validation error and review finding below. Preserve valid steps and their evidence requirements. Return the complete corrected plan; do not implement or delegate.',
+                      evidence('Rejected plan and exit-gate feedback', JSON.stringify(feedback)),
+                    ]
+                  : []),
+              ].join('\n\n'),
+              todoSchema,
+              true,
+              3,
+            );
       if (result.status !== 'succeeded') return { ...result, usage, argv, transcriptPath };
       const validation = validateAgainst(todoSchema, result.output);
       const errors = validation.ok ? todoErrors(result.output as Plan, task) : validation.errors;
@@ -458,7 +612,7 @@ export async function runTaskTodos(
       }
       if (!errors.length) {
         plan = result.output as Plan;
-        await log('task.todo.planned', { signature, plan });
+        await log('task.todo.planned', { signature, plan, strategy: 'agent' });
         break;
       }
       feedback = { proposed: result.output, errors, review };
@@ -670,7 +824,7 @@ export async function runTaskTodos(
                     ].join('\n\n'),
                 req.outputSchema,
                 false,
-                Math.min(12, step.estimate_minutes),
+                step.estimate_minutes,
                 !!req.approvals && attempt === 0,
                 req.role.outputSchema === 'work_report'
                   ? (output) => stepReportErrors(output as WorkReport, step.acceptance)

@@ -29,6 +29,7 @@ type MemoryRow = {
   allowed_paths: string[];
   todo: Plan | null;
   verified: Array<{ eventId: string; key: string; commit: string; report: WorkReport | Review }>;
+  history: Array<{ sourceEvent: string; cycle: number; key: string; commit: string; summary: string }>;
   blocked: {
     key?: string;
     error?: string;
@@ -66,6 +67,9 @@ export async function taskMemory(
         t.id as task_id,t.key,t.role_id as role,t.title,t.state,t.cycle,t.depends_on,t.acceptance,t.allowed_paths,
         (select step->>'goal' from jsonb_array_elements(pl.body->'tasks') step where step->>'key'=t.key limit 1) as goal,
         todo.data->'plan' as todo,
+        coalesce((select jsonb_agg(jsonb_build_object('sourceEvent',v.id::text,'cycle',v.data->'cycle',
+          'key',v.data->>'key','commit',v.data->>'commit','summary',left(v.data->'report'->>'summary',1600)) order by v.id)
+          from events v where v.task_id=t.id and v.type='task.todo.verified'),'[]'::jsonb) as history,
         coalesce((select jsonb_agg(jsonb_build_object('eventId',v.id::text,'key',v.data->>'key',
           'commit',v.data->>'commit','report',v.data->'report')) from events v
           where v.task_id=t.id and v.id>todo.id and v.type='task.todo.verified'
@@ -77,7 +81,9 @@ export async function taskMemory(
       join projects p on p.id=w.project_id join plans pl on pl.work_item_id=w.id and pl.active
       join tasks t on t.plan_id=pl.id
       left join lateral (select e.id,e.data from events e where e.task_id=t.id
-        and e.type='task.todo.planned' and e.data->>'cycle'=t.cycle::text order by e.id desc limit 1) todo on true
+        and e.type='task.todo.planned' and e.data->>'cycle'=t.cycle::text and e.data->>'strategy'='agent'
+        and not exists (select 1 from events d where d.task_id=t.id and d.type='task.execution.direct'
+          and d.data->>'cycle'=t.cycle::text and d.id>e.id) order by e.id desc limit 1) todo on true
       where w.id=${itemId} order by t.created_at,t.key`)
     ).rows;
     const first = rows[0];
@@ -117,6 +123,7 @@ export async function taskMemory(
           state: verified.has(step.key) ? 'verified' : step.key === current?.key ? 'current' : 'pending',
         })),
         current: current?.key ?? null,
+        historicalEvidence: row.history,
         verifiedEvidence: row.verified.map((record) => ({
           sourceEvent: record.eventId,
           key: record.key,
@@ -199,8 +206,8 @@ export async function taskMemory(
       briefing: [
         teamSection(team),
         `Shared task JSON memory: ${shared}`,
-        ...(own ? [`Your execution TODO JSON memory: ${own.memory}`] : []),
-        `Memory revision ${metadata.revision}. Read these Factory-generated documents when more detail is needed. Use the approved shared plan for coordination and your current TODO for execution. Reuse verifiedEvidence for completed probes and rerun checks affected by candidate changes. Propose plan corrections through the Factory report contracts. Completion requires the existing checks and independent verification.`,
+        ...(own ? [`Your execution JSON memory: ${own.memory}`] : []),
+        `Memory revision ${metadata.revision}. Use the shared goal and state for coordination and, when present, the approved local plan for checkpoints. Historical evidence retains its source and candidate; it does not establish current completion. Reuse applicable observations and rerun checks affected by changes. Propose necessary corrections through the report contracts. Completion requires current checks and acceptance evidence.`,
       ].join('\n\n'),
     };
   });

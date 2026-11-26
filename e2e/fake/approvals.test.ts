@@ -97,28 +97,34 @@ async function beRuns(s: Stack) {
 }
 
 describe('approval rules (0080)', () => {
-  it('holds the publish for a person, and the same session publishes once someone allows it on the issue', async () => {
-    stack = await startStack(scratch, [], scenario());
-    await askBeforePublish(stack);
-    const issue = await stack.openIssue();
-    await held(stack, issue);
-    // A held task waits on a person: nothing else of the item moves past it.
-    expect(await taskState(stack, issue.externalKey, 'qa')).toBe('pending');
+  it.each([false, true])(
+    'resumes the authorized publish in the same session (direct execution %s)',
+    async (direct) => {
+      const script = scenario();
+      if (direct)
+        script.turns[1] = { ...script.turns[1]!, when: { prompt_includes: 'Mode: task execution be\n' } };
+      stack = await startStack(scratch, [], script);
+      await askBeforePublish(stack);
+      const issue = await stack.openIssue();
+      await held(stack, issue);
+      // A held task waits on a person: nothing else of the item moves past it.
+      expect(await taskState(stack, issue.externalKey, 'qa')).toBe('pending');
 
-    stack.app.tracker.comment(issue.externalId, '/factory allow be', 'alice');
-    await stack.reconcile();
-    await stack.reach(issue.externalKey, 'awaiting_approval');
+      stack.app.tracker.comment(issue.externalId, '/factory allow be', 'alice');
+      await stack.reconcile();
+      await stack.reach(issue.externalKey, 'awaiting_approval');
 
-    const { approval, be } = await beRuns(stack);
-    expect(approval).toMatchObject({ status: 'allowed', decidedBy: 'alice', tool: 'Bash' });
-    expect(be.map((r) => r.status)).toEqual(['deferred', 'succeeded']);
-    // The second run resumed the first run's session.
-    expect(be[1]!.argv[be[1]!.argv.indexOf('--resume') + 1]).toBe(be[0]!.sessionId);
-    expect(readFileSync(be[1]!.transcriptPath!, 'utf8')).toContain('"tool_result"');
-    expect((await stack.app.request('GET', `/api/tool-approvals?project=${stack.projectId}`)).json).toEqual(
-      [],
-    );
-  });
+      const { approval, be } = await beRuns(stack);
+      expect(approval).toMatchObject({ status: 'allowed', decidedBy: 'alice', tool: 'Bash' });
+      expect(be.map((r) => r.status)).toEqual(['deferred', 'succeeded']);
+      // The second run resumed the first run's session.
+      expect(be[1]!.argv[be[1]!.argv.indexOf('--resume') + 1]).toBe(be[0]!.sessionId);
+      expect(readFileSync(be[1]!.transcriptPath!, 'utf8')).toContain('"tool_result"');
+      expect((await stack.app.request('GET', `/api/tool-approvals?project=${stack.projectId}`)).json).toEqual(
+        [],
+      );
+    },
+  );
 
   it('a decline from the console reaches the agent, which carries on without the call', async () => {
     stack = await startStack(scratch, [], scenario());

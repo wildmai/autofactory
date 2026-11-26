@@ -1,11 +1,16 @@
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { newId, outbox } from '@factory/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type TestApp, createTestApp, skeleton } from '../src/testing';
 
 let app: TestApp;
 let projectId: string;
+const configDir = mkdtempSync(join(tmpdir(), 'factory-user-config-'));
 beforeAll(async () => {
-  app = await createTestApp(skeleton);
+  cpSync(join(__dirname, '../../../config'), configDir, { recursive: true });
+  app = await createTestApp({ ...skeleton, configDir });
   await app.start('api');
   projectId = (
     (await app.request('POST', '/api/projects', { config: { project: { slug: 'c', name: 'C' } } })).json as {
@@ -15,6 +20,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await app.stop();
+  rmSync(configDir, { recursive: true, force: true });
 });
 
 type RoleRow = {
@@ -115,6 +121,26 @@ describe('console API', () => {
     expect(
       ((await app.request('GET', `/api/events?project=${projectId}`)).json as unknown[]).length,
     ).toBeGreaterThan(0);
+  });
+
+  it('discovers and binds a user skill added after startup without a restart', async () => {
+    expect(app.ctx.registry.skills.has('my-process')).toBe(false);
+    const folder = join(configDir, 'skills', 'my-process');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'SKILL.md'), '---\ndescription: User supplied workflow\n---\n# My process\n');
+    const catalog = (await app.request('GET', '/api/skills')).json as Array<{ name: string }>;
+    expect(catalog.map((skill) => skill.name)).toContain('my-process');
+    const analyst = ((await app.request('GET', '/api/roles')).json as RoleRow[]).find(
+      (role) => role.id === 'analyst',
+    )!;
+    const draft = await app.request('POST', '/api/roles/analyst/versions', {
+      spec: { ...analyst.current.spec, skills: ['my-process'] },
+      prompt: analyst.current.prompt,
+    });
+    expect(draft.status).toBe(201);
+    expect(draft.json).toMatchObject({ spec: { skills: ['my-process'] } });
+    const version = (draft.json as { version: number }).version;
+    await app.request('DELETE', `/api/roles/analyst/versions/${version}`);
   });
 
   // Docs/decisions/0084

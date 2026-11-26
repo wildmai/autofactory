@@ -18,7 +18,7 @@ tools:
   # It also gets the project's check commands (docs/decisions/0014 and 0023). It reports; it does not change code.
   allow: ["Read", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
   deny:  ["Edit", "Write", "Bash(git push:*)", "Bash(git commit:*)"]
-skills: ["test-evidence", "smoke-tests"]
+skills: []
 mcp_servers: []
 budget: { max_minutes: 20, max_cost_usd: 20 }       # spend per task; `unlimited` for none (docs/decisions/0064)
 output_schema: work_report

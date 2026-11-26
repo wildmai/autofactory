@@ -400,7 +400,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
     },
   };
   const briefing = workerBriefing(briefingInput);
-  // TODO steps use fresh contexts with persisted evidence. Only a deferred tool call resumes a session.
+  // A deferred call resumes the authorized session; ordinary work receives the current assignment.
   const held = task.sessionId ? await briefingOf(ctx.db, task.id, task.sessionId) : null;
   // Docs/decisions/0080: after a person decided a held call, the session goes on from that call: no prompt, the
   // decisions for the approval hook, and the briefing the session already holds.
@@ -932,15 +932,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     run?.error?.startsWith('task_todo_') ||
     run?.error === FIRST_OUTPUT_MISSING
   ) {
-    const steps = todoGate?.detail as { remaining: string[]; verified: string[] } | undefined;
-    progress = {
-      tree: null,
-      signature: JSON.stringify({
-        failed: [steps ? 'task TODO verification' : 'task TODO planning'],
-        unmet: steps?.remaining ?? [],
-        proved: steps?.verified.map((key) => `TODO:${key}`) ?? [],
-      }),
-    };
+    progress = await todoProgressMark(ctx, task);
   }
   input.noProgress = progress ? await standstill(ctx.db, task.id, progress) : null;
 
@@ -1236,6 +1228,38 @@ export async function headCommit(cwd: string): Promise<string | null> {
 
 /** The candidate tree is recorded for diagnosis. Only evidence of acceptance advances the loop. */
 export type ProgressMark = { tree: string | null; signature: string };
+
+/** Only independently verified candidate contents advance a stalled TODO assignment. */
+export async function todoProgressMark(
+  ctx: AppContext,
+  task: Pick<TaskRow, 'id' | 'acceptance' | 'worktreePath'>,
+): Promise<ProgressMark> {
+  const history = await ctx.db.execute<{ commit: string }>(sql`
+    select distinct data->>'commit' as commit from events
+    where task_id=${task.id} and type='task.todo.verified'`);
+  const commits = history.rows
+    .map((row) => row.commit)
+    .filter((commit) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit));
+  const trees = task.worktreePath
+    ? await promisify(execFile)(
+        'git',
+        ['rev-parse', ...commits.map((commit) => `${commit}^{tree}`), 'HEAD^{tree}'],
+        { cwd: task.worktreePath },
+      ).then(
+        (result) => result.stdout.trim().split(/\r?\n/),
+        () => [],
+      )
+    : [];
+  const tree = trees.pop() ?? null;
+  return {
+    tree,
+    signature: JSON.stringify({
+      failed: ['task_todos'],
+      unmet: [...new Set((task.acceptance as Array<{ id: string }>).map((criterion) => criterion.id))].sort(),
+      proved: [...new Set(trees)].sort().map((hash) => `verified-tree:${hash}`),
+    }),
+  };
+}
 
 async function progressMark(
   task: TaskRow,

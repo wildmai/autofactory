@@ -10,7 +10,7 @@ it('reports an unavailable provider without running work or asking the same prov
     turns: [
       turns.plan(plan),
       {
-        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        when: { prompt_includes: 'Mode: task execution be\n' },
         events: [1, 2, 3].map((attempt) => ({ type: 'api_retry', attempt, retry_delay_ms: 1000 })),
         sleep_ms: 3000,
         report: plan,

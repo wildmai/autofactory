@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateAgainst } from '@factory/contracts';
 import { sql } from '@factory/db';
+import { choice } from '@factory/fake-jev';
 import { afterEach, expect, it } from 'vitest';
 import { taskMemory } from '../../apps/orchestrator/src/task-memory';
 import { greetFiles, report } from './helpers';
@@ -36,6 +37,70 @@ const stop = {
   },
 };
 
+it.each(['claude_code', 'codex'] as const)(
+  'executes a small issue directly through %s without a TODO plan or internal review',
+  async (harness) => {
+    const one = { ...parent, tasks: [{ ...parent.tasks[0]!, harness }] };
+    stack = await startStack(
+      scratch,
+      [
+        {
+          checkpoint: 'intake.triage',
+          answers: { high_risk: { noul: 0.05 }, size: choice(['XS', 'S', 'M', 'L', 'XL'], 'S', 0.9) },
+        },
+      ],
+      {
+        turns: [
+          { when: { prompt_includes: '## Small issue (size S)' }, report: one },
+          {
+            when: { prompt_includes: 'Mode: task execution be\n' },
+            files: greetFiles,
+            report: {
+              result: report({
+                files_changed: Object.keys(greetFiles),
+                wait: harness === 'claude_code' ? {} : null,
+                ...(harness === 'claude_code'
+                  ? { acceptance: [{ id: 'AC-other', met: true, evidence: 'Behavioral test passes.' }] }
+                  : {}),
+              }),
+            },
+          },
+          {
+            when: { resume: true, prompt_includes: 'Allowed IDs:' },
+            report: { result: report({ files_changed: Object.keys(greetFiles) }) },
+          },
+          {
+            when: { prompt_includes: 'already ran the full checks on this merged commit' },
+            report: report({ acceptance: [{ id: 'ISSUE', met: true, evidence: 'Behavioral test passes.' }] }),
+          },
+        ],
+      },
+      { policies: { checker: true } },
+    );
+    const adapter = stack.app.ctx.harnesses[harness];
+    const run = adapter.run.bind(adapter);
+    let workerCalls = 0;
+    adapter.run = async (req, publish, signal) => {
+      if (req.role.id === 'backend') {
+        workerCalls++;
+        expect(req.briefingOnly).toBe(false);
+        expect(req.role.skills).toEqual([]);
+        expect(req.outputSchema).toMatchObject({ title: 'TaskExecution', type: 'object' });
+      }
+      return run(req, publish, signal);
+    };
+    const issue = await stack.openIssue();
+    await stack.reach(issue.externalKey, 'awaiting_approval');
+    const detail = await stack.detail(issue.externalKey);
+    expect(detail.tasks.map((task) => [task.key, task.state])).toEqual([['be', 'accepted']]);
+    const todo =
+      await stack.app.ctx.db.execute(sql`select type from events where work_item_id=${detail.item.id}
+    and type in ('task.todo.planned','task.todo.started','task.todo.verified')`);
+    expect(todo.rows).toEqual([]);
+    expect(workerCalls).toBe(1);
+  },
+);
+
 it('recovers a malformed completed probe from its own observed command and still requires independent review', async () => {
   const probe = {
     ...step('probe'),
@@ -51,7 +116,7 @@ it('recovers a malformed completed probe from its own observed command and still
     turns: [
       turns.plan(parent),
       {
-        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        when: { prompt_includes: 'Mode: task execution be\n' },
         report: { ...parent, tasks: [probe, step('implement', ['probe'])] },
       },
       execution(
@@ -120,7 +185,7 @@ it('compares step checkpoints on timeout and recovers an older report across an 
     turns: [
       turns.plan(parent),
       {
-        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        when: { prompt_includes: 'Mode: task execution be\n' },
         report: { ...parent, tasks: [step('implement')] },
       },
       { ...execution('implement', {}), times: 2 },
@@ -180,84 +245,182 @@ it('compares step checkpoints on timeout and recovers an older report across an 
   ]);
 });
 
-it('plans before work and resumes the first unverified TODO without repeating its verified predecessor', async () => {
+it('keeps an unchanged goal stalled when a supervised replan merely removes a TODO', async () => {
   stack = await startStack(scratch, [], {
     turns: [
       turns.plan(parent),
       {
-        when: { prompt_includes: 'Mode: task TODO plan be\n' },
-        report: { ...parent, tasks: [step('parse'), step('edge', ['parse'])] },
+        when: { prompt_includes: 'Mode: task execution be\n' },
+        report: { ...parent, tasks: [step('a'), step('b', ['a'])] },
       },
-      execution('parse', greetFiles),
-      execution('edge', {}, { exit_code: 1, is_error: true, report: null }),
-      execution('edge', edgeTest),
-      turns.task('qa', edgeTest),
-      turns.review('rv'),
+      { when: { prompt_includes: 'Mode: task execution be\n' }, report: { ...parent, tasks: [step('a')] } },
+      { ...execution('a', {}), times: 8 },
+      {
+        when: { prompt_includes: 'Mode: recover' },
+        times: 8,
+        report: {
+          action: 'rework',
+          reason: 'Focus on the first behavior.',
+          rework_instructions: 'Use a single implementation step.',
+          question_for_human: null,
+          investigate: null,
+        },
+      },
     ],
   });
   const adapter = stack.app.ctx.harnesses.claude_code;
   const run = adapter.run.bind(adapter);
-  let edgeSnapshots = 0;
-  let sharedFile = '';
-  const contexts: Array<{ prompt: string; cwd: string }> = [];
   adapter.run = async (req, publish, signal) => {
-    if (req.prompt.includes('Execute only step edge.')) {
-      contexts.push({ prompt: req.prompt, cwd: req.cwd });
-      sharedFile = join(req.memoryDir!, 'plan.json');
-      const shared = JSON.parse(readFileSync(sharedFile, 'utf8'));
-      const backend = shared.tasks.find((t: { key: string }) => t.key === 'be');
-      const own = JSON.parse(readFileSync(backend.memory, 'utf8'));
-      expect(backend.progress).toEqual({ verified: 1, total: 2, current: 'edge' });
-      expect(shared.tasks.find((t: { key: string }) => t.key === 'qa').dependsOn).toEqual(['be']);
-      expect(own.steps.map((s: { key: string; state: string }) => [s.key, s.state])).toEqual([
-        ['parse', 'verified'],
-        ['edge', 'current'],
-      ]);
-      expect(own.planId).toBe(shared.planId);
-      expect(own.executionPlan.tasks.map((s: { key: string }) => s.key)).toEqual(['parse', 'edge']);
-      expect(own.revision).toBe(shared.revision);
-      expect(own.verifiedEvidence[0]).toMatchObject({ key: 'parse', acceptance: [{ id: 'AC1', met: true }] });
-      expect(sharedFile.startsWith(req.cwd)).toBe(false);
-      expect(req.prompt.match(/## The team/g)).toHaveLength(1);
-      edgeSnapshots++;
-    }
-    return run(req, publish, signal);
+    const result = await run(req, publish, signal);
+    return req.prompt.includes('Execute only step a.')
+      ? { ...result, status: 'timeout', error: 'timed out without implementation', output: null }
+      : result;
   };
   const issue = await stack.openIssue();
-  await stack.reach(issue.externalKey, 'awaiting_approval');
-  const detail = (
-    await stack.app.request('GET', `/api/work-items/${(await stack.detail(issue.externalKey)).item.id}`)
-  ).json as {
-    taskTodos: Array<{ taskId: string; type: string; data: { key?: string; plan?: object } }>;
-  };
-  const backend = (await stack.detail(issue.externalKey)).tasks.find((t) => t.key === 'be')!;
-  const ledger = detail.taskTodos.filter((e) => e.taskId === backend.id);
-  expect(ledger.filter((e) => e.type === 'task.todo.planned')).toHaveLength(1);
-  expect(ledger.filter((e) => e.type === 'task.todo.verified').map((e) => e.data.key)).toEqual([
-    'parse',
-    'edge',
-  ]);
-  expect(ledger.filter((e) => e.type === 'task.todo.started').map((e) => e.data.key)).toEqual([
-    'parse',
-    'edge',
-    'edge',
-  ]);
-  expect(edgeSnapshots).toBe(2);
-  expect(contexts[0]!.prompt).toContain(`Candidate working directory ${contexts[0]!.cwd}`);
-  expect(contexts[0]!.prompt).toContain('First output checkpoint');
-  expect(contexts[1]!.prompt).toContain('Last attempt for your current TODO');
   await expect
-    .poll(() => JSON.parse(readFileSync(sharedFile, 'utf8')).workItem.state, { timeout: 10_000 })
-    .toBe('awaiting_approval');
-  const final = JSON.parse(readFileSync(sharedFile, 'utf8'));
-  expect(final.tasks.map((t: { state: string }) => t.state)).toEqual(['accepted', 'accepted', 'accepted']);
-  await Promise.all(final.tasks.map((t: { id: string }) => taskMemory(stack!.app.ctx, { taskId: t.id })));
-  rmSync(sharedFile);
-  await taskMemory(stack.app.ctx, { workItemId: final.workItem.id });
+    .poll(
+      async () => {
+        const d = await stack!.detail(issue.externalKey);
+        const backend = d.tasks.find((task) => task.key === 'be');
+        return d.decisions.filter((decision) => decision.taskId === backend?.id).length;
+      },
+      { timeout: 90_000 },
+    )
+    .toBeGreaterThanOrEqual(3);
+  const d = await stack.detail(issue.externalKey);
+  const backend = d.tasks.find((task) => task.key === 'be')!;
   expect(
-    JSON.parse(readFileSync(sharedFile, 'utf8')).tasks.find((t: { key: string }) => t.key === 'be').progress,
-  ).toEqual({ verified: 2, total: 2, current: null });
+    d.decisions
+      .filter((decision) => decision.taskId === backend.id)
+      .slice(0, 3)
+      .map((decision) => decision.ruleId),
+  ).toEqual(['R2', 'R14', 'NP2']);
 });
+
+it.each([false, true])(
+  'resumes the first unverified TODO and preserves its predecessor (missing session %s)',
+  async (missingSession) => {
+    stack = await startStack(scratch, [], {
+      turns: [
+        turns.plan(parent),
+        {
+          when: { prompt_includes: 'Mode: task execution be\n' },
+          report: { ...parent, tasks: [step('parse'), step('edge', ['parse'])] },
+        },
+        execution('parse', greetFiles),
+        execution('edge', {}, { exit_code: 1, is_error: true, report: null }),
+        execution('edge', edgeTest),
+        turns.task('qa', edgeTest),
+        turns.review('rv'),
+      ],
+    });
+    const adapter = stack.app.ctx.harnesses.claude_code;
+    const run = adapter.run.bind(adapter);
+    let edgeSnapshots = 0;
+    let missingLookups = 0;
+    let sharedFile = '';
+    const contexts: Array<{ prompt: string; cwd: string; session?: string; cost?: number }> = [];
+    adapter.run = async (req, publish, signal) => {
+      if (req.briefingOnly) expect(req.resumeSessionId).toBeUndefined();
+      if (
+        missingSession &&
+        req.prompt.includes('Execute only step edge.') &&
+        req.resumeSessionId &&
+        missingLookups++ === 0
+      ) {
+        expect(req.resumeSessionCostUsd).toBe(0.01);
+        return {
+          status: 'failed',
+          error: 'No conversation found with session ID',
+          output: null,
+          sessionId: req.resumeSessionId,
+          exitCode: 1,
+          validationErrors: [],
+          argv: [],
+          transcriptPath: '',
+          usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, costSource: 'reported' },
+        };
+      }
+      if (req.prompt.includes('Execute only step edge.')) {
+        contexts.push({
+          prompt: req.prompt,
+          cwd: req.cwd,
+          session: req.resumeSessionId,
+          cost: req.resumeSessionCostUsd,
+        });
+        sharedFile = join(req.memoryDir!, 'plan.json');
+        const shared = JSON.parse(readFileSync(sharedFile, 'utf8'));
+        const backend = shared.tasks.find((t: { key: string }) => t.key === 'be');
+        const own = JSON.parse(readFileSync(backend.memory, 'utf8'));
+        expect(backend.progress).toEqual({ verified: 1, total: 2, current: 'edge' });
+        expect(shared.tasks.find((t: { key: string }) => t.key === 'qa').dependsOn).toEqual(['be']);
+        expect(own.steps.map((s: { key: string; state: string }) => [s.key, s.state])).toEqual([
+          ['parse', 'verified'],
+          ['edge', 'current'],
+        ]);
+        expect(own.planId).toBe(shared.planId);
+        expect(own.executionPlan.tasks.map((s: { key: string }) => s.key)).toEqual(['parse', 'edge']);
+        expect(own.revision).toBe(shared.revision);
+        expect(own.verifiedEvidence[0]).toMatchObject({
+          key: 'parse',
+          acceptance: [{ id: 'AC1', met: true }],
+        });
+        expect(sharedFile.startsWith(req.cwd)).toBe(false);
+        expect(req.prompt.match(/## The team/g)).toHaveLength(1);
+        edgeSnapshots++;
+      }
+      return run(req, publish, signal);
+    };
+    const issue = await stack.openIssue();
+    await stack.reach(issue.externalKey, 'awaiting_approval');
+    const detail = (
+      await stack.app.request('GET', `/api/work-items/${(await stack.detail(issue.externalKey)).item.id}`)
+    ).json as {
+      taskTodos: Array<{ taskId: string; type: string; data: { key?: string; plan?: object } }>;
+    };
+    const backend = (await stack.detail(issue.externalKey)).tasks.find((t) => t.key === 'be')!;
+    const ledger = detail.taskTodos.filter((e) => e.taskId === backend.id);
+    expect(ledger.filter((e) => e.type === 'task.todo.planned')).toHaveLength(1);
+    expect(ledger.filter((e) => e.type === 'task.todo.verified').map((e) => e.data.key)).toEqual([
+      'parse',
+      'edge',
+    ]);
+    expect(ledger.filter((e) => e.type === 'task.todo.started').map((e) => e.data.key)).toEqual([
+      'parse',
+      'edge',
+      'edge',
+    ]);
+    expect(edgeSnapshots).toBe(2);
+    expect(contexts[0]!.session).toBeUndefined();
+    if (missingSession) {
+      expect(missingLookups).toBe(1);
+      expect(contexts[1]!.session).toBeUndefined();
+    } else {
+      expect(contexts[1]!.session).toBeTruthy();
+      expect(contexts[1]!.cost).toBe(0.01);
+    }
+    expect(contexts[0]!.prompt).toContain(`Candidate working directory ${contexts[0]!.cwd}`);
+    expect(contexts[0]!.prompt).toContain('First output checkpoint');
+    expect(contexts[1]!.prompt).toContain('Last attempt for your current TODO');
+    await expect
+      .poll(() => JSON.parse(readFileSync(sharedFile, 'utf8')).workItem.state, { timeout: 10_000 })
+      .toBe('awaiting_approval');
+    const final = JSON.parse(readFileSync(sharedFile, 'utf8'));
+    expect(final.tasks.map((t: { state: string }) => t.state)).toEqual(['accepted', 'accepted', 'accepted']);
+    await Promise.all(final.tasks.map((t: { id: string }) => taskMemory(stack!.app.ctx, { taskId: t.id })));
+    rmSync(sharedFile);
+    await taskMemory(stack.app.ctx, { workItemId: final.workItem.id });
+    expect(
+      JSON.parse(readFileSync(sharedFile, 'utf8')).tasks.find((t: { key: string }) => t.key === 'be')
+        .progress,
+    ).toEqual({ verified: 2, total: 2, current: null });
+    await stack.app.ctx.db.execute(sql`update tasks set cycle=cycle+1 where id=${backend.id}`);
+    const memory = await taskMemory(stack.app.ctx, { taskId: backend.id });
+    const next = JSON.parse(readFileSync(memory!.own!, 'utf8'));
+    expect(next.verifiedEvidence).toEqual([]);
+    expect(next.historicalEvidence.map((e: { key: string }) => e.key)).toEqual(['parse', 'edge']);
+  },
+);
 
 it('retries interrupted independent verification on the unchanged candidate without redoing implementation', async () => {
   stack = await startStack(scratch, [], {
@@ -289,7 +452,7 @@ it('rejects incomplete acceptance coverage before any implementation turn', asyn
     turns: [
       turns.plan(parent),
       {
-        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        when: { prompt_includes: 'Mode: task execution be\n' },
         times: 100,
         report: { ...parent, tasks: [{ ...step('parse'), acceptance: [] }] },
       },
@@ -365,7 +528,7 @@ it('repairs a conflicting investigation branch inside the same run before implem
     turns: [
       turns.plan(parent),
       {
-        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        when: { prompt_includes: 'Mode: task execution be\n' },
         report: {
           ...parent,
           tasks: [step('parse')],
@@ -374,7 +537,7 @@ it('repairs a conflicting investigation branch inside the same run before implem
       },
       {
         when: { resume: true, prompt_includes: '/investigate must be null' },
-        report: { ...parent, tasks: [step('parse')] },
+        report: { result: { ...parent, tasks: [step('parse')] } },
       },
       execution('parse', greetFiles),
       turns.task('qa', edgeTest),
@@ -499,7 +662,7 @@ it('keeps zero tests informational for a command-only probe and requires real te
       turns: [
         turns.plan(parent),
         {
-          when: { prompt_includes: 'Mode: task TODO plan be\n' },
+          when: { prompt_includes: 'Mode: task execution be\n' },
           report: {
             ...parent,
             tasks: [
@@ -563,7 +726,7 @@ it('repairs failing execution evidence internally before advancing the TODO', as
     turns: [
       turns.plan(parent),
       {
-        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        when: { prompt_includes: 'Mode: task execution be\n' },
         report: { ...parent, tasks: [step('parse')] },
       },
       execution('parse', {
@@ -594,7 +757,7 @@ it('repairs a rejected evidence review internally and reruns independent verific
     turns: [
       turns.plan(parent),
       {
-        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        when: { prompt_includes: 'Mode: task execution be\n' },
         report: { ...parent, tasks: [step('parse')] },
       },
       {
@@ -631,7 +794,7 @@ it('keeps a claimed-complete step blocked when independent verification rejects 
     turns: [
       turns.plan(parent),
       {
-        when: { prompt_includes: 'Mode: task TODO plan be\n' },
+        when: { prompt_includes: 'Mode: task execution be\n' },
         report: { ...parent, tasks: [step('parse'), step('edge', ['parse'])] },
       },
       {

@@ -77,7 +77,7 @@ export function useScenario(dir: string, s: FakeScenario): string {
     });
   const taskPlans = parentPlans.flatMap((plan) =>
     plan.tasks.map((task) => ({
-      when: { prompt_includes: `Mode: task TODO plan ${task.key}\n` },
+      when: { prompt_includes: `Mode: task execution ${task.key}\n` },
       times: 100,
       report: {
         ...plan,
@@ -90,14 +90,31 @@ export function useScenario(dir: string, s: FakeScenario): string {
   const explicit = s.turns.filter(
     (turn) =>
       turn.when?.prompt_includes?.startsWith('Mode: task TODO') ||
+      turn.when?.prompt_includes?.startsWith('Mode: task execution ') ||
       turn.when?.prompt_includes?.startsWith('Correct the rejected execution plan.'),
   );
   const rest = s.turns.filter((turn) => !explicit.includes(turn));
+  const corrections = [...explicit, ...taskPlans].flatMap((turn) => {
+    const match = turn.when?.prompt_includes;
+    const report = turn.report as Plan | undefined;
+    return match?.startsWith('Mode: task execution ') && Array.isArray(report?.tasks)
+      ? [
+          {
+            ...turn,
+            when: {
+              ...turn.when,
+              prompt_includes: match.replace('Mode: task execution ', 'Mode: task TODO plan '),
+            },
+          },
+        ]
+      : [];
+  });
   writeFileSync(
     p,
     JSON.stringify({
       turns: [
         ...explicit,
+        ...corrections,
         ...taskPlans,
         {
           when: { prompt_includes: 'Mode: task TODO plan verification' },
@@ -118,7 +135,15 @@ export function useScenario(dir: string, s: FakeScenario): string {
           },
         },
         ...rest,
-      ],
+      ].map((turn) => {
+        const report = turn.report;
+        return turn.when?.prompt_includes?.startsWith('Mode: task execution ') &&
+          report &&
+          typeof report === 'object' &&
+          !('result' in report)
+          ? { ...turn, report: { result: report } }
+          : turn;
+      }),
     }),
   );
   process.env.FAKE_SCENARIO = p;

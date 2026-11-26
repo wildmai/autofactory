@@ -180,6 +180,7 @@ export type WorkItemDetail = {
     type: string;
     data: {
       cycle?: number;
+      strategy?: string;
       attempt?: number;
       correcting?: boolean;
       errors?: string[];

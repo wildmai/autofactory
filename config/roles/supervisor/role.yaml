@@ -17,7 +17,7 @@ tools:
   # A control role: write tools are always denied, whatever this list says (docs/decisions/0035).
   allow: ["Read", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
   deny:  ["Edit", "Write", "Bash(git push:*)"]
-skills: ["task-decomposition", "pdca-briefing", "api-contract-first"]
+skills: []
 # Suggested in the console design: tracker-readonly, docs-search. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []
 budget: { max_minutes: 10, max_cost_usd: 20 }       # spend per task; `unlimited` for none (docs/decisions/0064)

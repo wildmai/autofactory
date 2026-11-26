@@ -162,6 +162,13 @@ export function responseContract(schema: string): string {
 export function claudeSchema(schema: Record<string, unknown>): Record<string, unknown> {
   const wire = harnessSchema(schema);
   const properties = wire.properties as Record<string, unknown> | undefined;
+  if (wire.title === 'TaskExecution' && properties?.result) {
+    const result = properties.result as { anyOf: Record<string, unknown>[] };
+    return {
+      ...wire,
+      properties: { ...properties, result: { ...result, anyOf: result.anyOf.map(claudeSchema) } },
+    };
+  }
   if (wire.title !== 'WorkReport' || !properties?.wait) return wire;
   return {
     ...wire,

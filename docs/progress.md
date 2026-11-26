@@ -1359,6 +1359,7 @@ GH #35 retained its accepted specification and frontend and its existing backend
 The normal budget command set its work-item reference from $150 to $0, and the normal retry command resumed its actual architecture work.
 At recorded spend $96.7669, it entered in_progress and generated real contract and type corrections.
 The worker log records budget_policy=observe_only and item_reference_usd=0, with no max-budget-usd in its new invocation.
-The whole issue has not completed independent verification or final acceptance yet.
+At 22:48 the actual tool result recorded typecheck, build and test exit codes of zero, with 33 tests passing across seven files.
+The architecture worker continues its executable contract checks; the whole issue has not completed independent verification or final acceptance yet.
 The old home still explicitly contains a nonempty FACTORY_ADMIN_TOKEN, so its login requirement remains enabled despite new installations defaulting to no login.
 H01 and later candidate iterations have not been implemented.

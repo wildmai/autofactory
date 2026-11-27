@@ -20,14 +20,7 @@ import {
 import { TERMINAL_WORK_STATES, newNonce } from '@factory/engine';
 import { throttleEvents } from '@factory/harness';
 import type { FactoryConfig } from '@factory/registry';
-import {
-  createDraft,
-  currentRoleVersion,
-  listRoleVersions,
-  loadSkills,
-  resolveRole,
-  tierModel,
-} from '@factory/registry';
+import { createDraft, currentRoleVersion, listRoleVersions, resolveRole, tierModel } from '@factory/registry';
 import { pruneCheckCache } from './check-cache';
 import { type AppContext, type ProjectRow, configOf, loadProject } from './context';
 import { agentEnv } from './jobs/work';
@@ -558,8 +551,8 @@ async function runRetro(
   const ws = await ctx.workspace(project);
   await ws.ensureRepo();
   const sup = resolveRole(row, {
-    skills: loadSkills(ctx.registry.configDir, ws.repoDir),
-    mcp: ctx.registry.mcp,
+    configDir: ctx.registry.configDir,
+    repoDir: ws.repoDir,
     defaultModel: tierModel(config),
   });
   if (!ctx.harnessAvailable(sup.harness, config)) throw new Error(`harness ${sup.harness} is not available`);

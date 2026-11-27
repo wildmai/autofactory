@@ -2,14 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendEvent, eq, newId, runs } from '@factory/db';
 import { type WorkItemRow, fenceUntrusted, newNonce } from '@factory/engine';
 import { type RunResult, supervisorWriteConfigured, throttleEvents } from '@factory/harness';
-import {
-  type Effort,
-  type ModelTier,
-  currentRoleVersion,
-  loadSkills,
-  resolveRole,
-  tierModel,
-} from '@factory/registry';
+import { type Effort, type ModelTier, currentRoleVersion, resolveRole, tierModel } from '@factory/registry';
 import {
   type AppContext,
   type ProjectRow,
@@ -74,8 +67,8 @@ export async function runRole(
   const ws = await ctx.workspace(a.project);
   await ws.ensureRepo();
   const role = resolveRole(row, {
-    skills: loadSkills(ctx.registry.configDir, ws.repoDir),
-    mcp: ctx.registry.mcp,
+    configDir: ctx.registry.configDir,
+    repoDir: ws.repoDir,
     defaultModel: tierModel(config),
     ...(a.profile ? { profile: a.profile } : {}),
   });

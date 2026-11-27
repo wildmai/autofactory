@@ -1,6 +1,6 @@
 // The fake stack behind the console Playwright specs: orchestrator on :7399 serving apps/console/dist, fake Jev,
 // fake harness and fake tracker. A small control server on :7398 lets a spec open an issue in the fake tracker.
-import { mkdtempSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,18 @@ export const CONTROL_PORT = 7398;
 
 const scratch = mkdtempSync(join(tmpdir(), 'e2e-console-'));
 const consoleDir = join(import.meta.dirname, '../../apps/console/dist');
+const configDir = join(scratch, 'config');
+cpSync(join(import.meta.dirname, '../../config'), configDir, { recursive: true });
+process.env.CLAUDE_CONFIG_DIR = join(scratch, 'claude');
+process.env.CODEX_HOME = join(scratch, 'codex');
+for (const [home, name] of [
+  [process.env.CLAUDE_CONFIG_DIR, 'fixture-claude-skill'],
+  [process.env.CODEX_HOME, 'fixture-codex-skill'],
+] as const) {
+  const dir = join(home, 'skills', name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'SKILL.md'), `---\ndescription: ${name} description\n---\n`);
+}
 const logs = new LogBuffer();
 const stack = await startStack(
   scratch,
@@ -60,6 +72,7 @@ const stack = await startStack(
   // The Logs screen reads this buffer (docs/decisions/0016).
   {
     port: APP_PORT,
+    configDir,
     env: { FACTORY_CONSOLE_DIR: consoleDir },
     logs,
     logger: createLogger('info', { stdout: false, buffer: logs }),

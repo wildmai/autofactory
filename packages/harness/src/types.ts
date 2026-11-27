@@ -6,7 +6,11 @@ import type { ToolRefusal } from './tool-rules';
 
 export type HarnessKind = 'claude_code' | 'codex';
 
-export type SkillBundle = { name: string; sha256: string; files: Array<{ path: string; content: string }> };
+export type SkillBundle = {
+  name: string;
+  sha256: string;
+  files: Array<{ path: string; content: string; encoding?: 'base64' }>;
+};
 export type McpServerSpec = { name: string; command: string; args: string[]; env: Record<string, string> };
 
 /** A role version with its prompt, skills and MCP servers loaded, ready to materialize for one run. */

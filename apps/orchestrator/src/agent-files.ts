@@ -1,7 +1,7 @@
 // Docs/decisions/0072: every published role as an agent file in the operator's Claude config (~/.claude/agents).
 import { and, eq, roleVersions, roles } from '@factory/db';
 import { type ResolvedRole, syncAgentFiles } from '@factory/harness';
-import { FactoryConfigSchema, loadSkills, resolveRole, tierModel } from '@factory/registry';
+import { FactoryConfigSchema, resolveRole, tierModel } from '@factory/registry';
 import type { AppContext } from './context';
 
 /**
@@ -29,14 +29,12 @@ export async function syncClaudeAgents(
       )
       .where(and(eq(roles.archived, false), eq(roleVersions.published, true)));
     const defaults = FactoryConfigSchema.shape.harnesses.parse(undefined);
-    const skills = loadSkills(ctx.registry.configDir);
     const resolved: ResolvedRole[] = [];
     for (const row of rows) {
       try {
         resolved.push(
           resolveRole(row, {
-            skills,
-            mcp: ctx.registry.mcp,
+            configDir: ctx.registry.configDir,
             defaultModel: tierModel({ harnesses: defaults }),
           }),
         );

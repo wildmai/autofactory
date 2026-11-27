@@ -130,7 +130,7 @@ describe('seed content', () => {
 
   it('lets every role use the common tools; a role that writes nothing lists no write tool (0037)', () => {
     for (const { spec } of roles) {
-      const writes = !spec.tools.deny.includes('Edit');
+      const writes = spec.workspace !== 'readonly_checkout' && !spec.tools.deny.includes('Edit');
       expect(spec.tools.allow, spec.id).toEqual(
         writes
           ? [...COMMON_TOOLS]

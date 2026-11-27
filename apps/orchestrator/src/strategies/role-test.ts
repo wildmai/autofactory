@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { getSchema } from '@factory/contracts';
 import { appendEvent } from '@factory/db';
 import { supervisorWriteConfigured, throttleEvents } from '@factory/harness';
-import { getRoleVersion, loadSkills, resolveRole, tierModel } from '@factory/registry';
+import { getRoleVersion, resolveRole, tierModel } from '@factory/registry';
 import { type AppContext, loadProject, sandboxFor, storeRunLog } from '../context';
 import { agentEnv } from '../jobs/work';
 import { projectPath } from '../project-dir';
@@ -41,8 +41,8 @@ export async function roleTestJob(
   const dir = projectPath(ctx, project, 'test-runs', data.testId);
   execFileSync('git', ['clone', '--quiet', ws.repoDir, dir]);
   const role = resolveRole(row, {
-    skills: loadSkills(ctx.registry.configDir, dir),
-    mcp: ctx.registry.mcp,
+    configDir: ctx.registry.configDir,
+    repoDir: dir,
     defaultModel: tierModel(config),
   });
   const started = Date.now();

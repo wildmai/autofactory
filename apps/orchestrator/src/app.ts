@@ -19,7 +19,7 @@ import {
 } from '@factory/db';
 import { Engine } from '@factory/engine';
 import { ClaudeCodeAdapter, CodexAdapter, type HarnessAdapter, type HarnessKind } from '@factory/harness';
-import { type FactoryConfig, loadMcpServers, loadPlaybooks, loadSkills, seedRoles } from '@factory/registry';
+import { type FactoryConfig, loadPlaybooks, seedRoles } from '@factory/registry';
 import {
   CachedTracker,
   GithubClient,
@@ -251,8 +251,6 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     secrets,
     registry: {
       configDir,
-      skills: loadSkills(configDir),
-      mcp: loadMcpServers(configDir),
       playbooks: loadPlaybooks(configDir),
     },
     harnesses,

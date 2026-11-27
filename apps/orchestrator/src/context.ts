@@ -11,14 +11,7 @@ import {
 } from '@factory/db';
 import type { Engine, TaskRow, WorkItemRow } from '@factory/engine';
 import type { ContainerOptions, HarnessAdapter, HarnessEvent, HarnessKind } from '@factory/harness';
-import {
-  type FactoryConfig,
-  type McpLibrary,
-  type Playbook,
-  type SkillLibrary,
-  isSmallIssue,
-  parseFactoryConfig,
-} from '@factory/registry';
+import { type FactoryConfig, type Playbook, isSmallIssue, parseFactoryConfig } from '@factory/registry';
 import type { NormalizedComment, Provider, TrackerClient } from '@factory/trackers';
 import type { WorkspaceManager } from '@factory/workspace';
 import type { Channel } from './channels/channel';
@@ -205,8 +198,6 @@ export class RunRegistry {
 
 export type Registry = {
   configDir: string;
-  skills: SkillLibrary;
-  mcp: McpLibrary;
   playbooks: Map<string, Playbook>;
 };
 

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { SCHEMA_NAMES } from '@factory/contracts';
 import { COMMON_TOOLS, type McpServerSpec, type SkillBundle } from '@factory/harness';
@@ -79,10 +79,23 @@ export function loadRoles(configDir: string): Array<{ spec: RoleSpec; prompt: st
 }
 
 function walk(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const p = join(dir, name);
-    return statSync(p).isDirectory() ? walk(p) : [p];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.name === '.git') return [];
+    if (entry.isDirectory()) return walk(path);
+    return entry.isFile() ? [path] : [];
   });
+}
+
+export function skillDescription(markdown: string): string {
+  const frontmatter = markdown.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/)?.[1];
+  if (!frontmatter) return '';
+  try {
+    const data = parseYaml(frontmatter) as { description?: unknown } | null;
+    return typeof data?.description === 'string' ? data.description.trim() : '';
+  } catch {
+    return '';
+  }
 }
 
 /** A skill folder, content-addressed by SHA-256 over its sorted files (section 9). */
@@ -91,25 +104,53 @@ export function loadSkillDir(
   name: string,
 ): SkillBundle & { description: string; source: 'library' | 'project' } {
   const files = walk(dir)
-    .map((p) => ({ path: relative(dir, p), content: readFileSync(p, 'utf8') }))
+    .map((p) => {
+      const bytes = readFileSync(p);
+      const path = relative(dir, p).replaceAll('\\', '/');
+      const content = bytes.toString('utf8');
+      return path === 'SKILL.md' || Buffer.from(content).equals(bytes)
+        ? { path, content }
+        : { path, content: bytes.toString('base64'), encoding: 'base64' as const };
+    })
     .sort((a, b) => a.path.localeCompare(b.path));
   const hash = createHash('sha256');
-  for (const f of files) hash.update(`${f.path}\0${f.content}\0`);
+  for (const f of files) {
+    hash.update(`${f.path}\0`);
+    hash.update(f.content, f.encoding ?? 'utf8');
+    hash.update('\0');
+  }
   const main = files.find((f) => f.path === 'SKILL.md')?.content ?? '';
-  const description = main.match(/^description:\s*(.+)$/m)?.[1]?.trim() ?? '';
-  return { name, sha256: hash.digest('hex'), files, description, source: 'library' };
+  return { name, sha256: hash.digest('hex'), files, description: skillDescription(main), source: 'library' };
 }
 
 export type SkillLibrary = Map<string, ReturnType<typeof loadSkillDir>>;
+
+export function skillFolders(root: string, nested = false): Map<string, string> {
+  const folders = new Map<string, string>();
+  const visit = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    )) {
+      if (entry.name.startsWith('.') && !(nested && entry.name === '.system')) continue;
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const path = join(dir, entry.name);
+      const file = join(path, 'SKILL.md');
+      const main = existsSync(file) ? lstatSync(file, { throwIfNoEntry: false }) : undefined;
+      if (main?.isFile()) {
+        if (!folders.has(entry.name)) folders.set(entry.name, path);
+      } else if (nested && entry.isDirectory()) visit(path);
+    }
+  };
+  if (existsSync(root)) visit(root);
+  return folders;
+}
 
 /** Library skills from config/skills, overridden by project skills in <repo>/.factory/skills. */
 export function loadSkills(configDir: string, repoDir?: string): SkillLibrary {
   const lib: SkillLibrary = new Map();
   const add = (root: string, source: 'library' | 'project') => {
-    if (!existsSync(root)) return;
-    for (const name of readdirSync(root).sort()) {
-      if (existsSync(join(root, name, 'SKILL.md')))
-        lib.set(name, { ...loadSkillDir(join(root, name), name), source });
+    for (const [name, dir] of skillFolders(root)) {
+      lib.set(name, { ...loadSkillDir(dir, name), source });
     }
   };
   add(join(configDir, 'skills'), 'library');
@@ -117,14 +158,18 @@ export function loadSkills(configDir: string, repoDir?: string): SkillLibrary {
   return lib;
 }
 
-const McpFileSchema = z.object({
-  command: z.string(),
+export const McpFileSchema = z.object({
+  command: z.string().trim().min(1),
   args: z.array(z.string()).default([]),
   env: z.record(z.string(), z.string()).default({}),
   description: z.string().default(''),
 });
 
 export type McpLibrary = Map<string, McpServerSpec & { description: string }>;
+
+export function readMcpServer(path: string) {
+  return McpFileSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+}
 
 export function loadMcpServers(configDir: string): McpLibrary {
   const root = join(configDir, 'mcp');
@@ -134,7 +179,7 @@ export function loadMcpServers(configDir: string): McpLibrary {
     .filter((f) => f.endsWith('.json'))
     .sort()) {
     const name = file.replace(/\.json$/, '');
-    const spec = McpFileSchema.parse(JSON.parse(readFileSync(join(root, file), 'utf8')));
+    const spec = readMcpServer(join(root, file));
     lib.set(name, { name, ...spec });
   }
   return lib;

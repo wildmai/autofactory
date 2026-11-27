@@ -20,6 +20,7 @@ import {
 import { useProject } from '../components/Layout';
 import { act } from '../components/Toast';
 import { CostField } from '../components/ui';
+import { AgentResources } from './AgentResources';
 
 // Docs/decisions/0080: ask rules sit between allow and deny.
 const RULE_KINDS = ['allow', 'ask', 'deny'] as const;
@@ -121,7 +122,6 @@ function TestRuns({ roleId }: { roleId: string }) {
 
 function Editor({ role }: { role: Role }) {
   const { project } = useProject();
-  const skills = useSkills();
   const mcp = useMcp();
   const versions = useRoleVersions(role.id);
   const base: RoleVersion = role.draft ?? role.current;
@@ -130,6 +130,8 @@ function Editor({ role }: { role: Role }) {
     [base, role.draft],
   );
   const [d, setD] = useState<Draft>(initial);
+  const harness = d.spec.harness;
+  const skills = useSkills(harness);
   const [rule, setRule] = useState('');
   const [diffOf, setDiffOf] = useState<number | null>(null);
   useEffect(() => setD(initial), [initial]);
@@ -149,7 +151,6 @@ function Editor({ role }: { role: Role }) {
     return v;
   };
   const nextVersion = role.draft?.version ?? (versions.data?.[0]?.version ?? role.currentVersion) + 1;
-  const harness = d.spec.harness;
   const defaultModel: string | null = project?.config?.harnesses?.[harness]?.model ?? null;
   const control = d.spec.group === 'control';
   const configurableSupervisor = role.id === 'supervisor' && harness === 'claude_code';
@@ -419,26 +420,16 @@ function Editor({ role }: { role: Role }) {
         </label>
       </div>
 
-      <div className="card" style={{ gap: 10 }}>
-        <h3 style={{ fontSize: 15 }}>Skills</h3>
-        <div>
-          {(skills.data ?? []).map((s) => (
-            <div key={s.name} className="check">
-              <input
-                type="checkbox"
-                id={`skill-${s.name}`}
-                checked={d.spec.skills.includes(s.name)}
-                onChange={() => set({ skills: toggle(d.spec.skills, s.name) })}
-              />
-              <label htmlFor={`skill-${s.name}`}>
-                <span className="mono s13 strong">{s.name}</span>
-                <span className="s13 ink-2">{s.description}</span>
-              </label>
-              <span className="tag tone-idle">{s.source === 'project' ? 'Project' : 'Library'}</span>
-            </div>
-          ))}
-        </div>
-      </div>
+      <AgentResources
+        key={harness}
+        kind="skills"
+        harness={harness}
+        items={skills.data ?? []}
+        loading={skills.isPending}
+        error={skills.error}
+        selected={d.spec.skills}
+        onToggle={(name) => set({ skills: toggle(d.spec.skills, name) })}
+      />
 
       <div className="card">
         <div className="spread">
@@ -506,27 +497,15 @@ function Editor({ role }: { role: Role }) {
         </div>
       </div>
 
-      <div className="card" style={{ gap: 6 }}>
-        <h3 style={{ fontSize: 15, marginBottom: 4 }}>MCP servers</h3>
-        {(mcp.data ?? []).map((m) => (
-          <div key={m.name} className="check" style={{ alignItems: 'center' }}>
-            <input
-              type="checkbox"
-              id={`mcp-${m.name}`}
-              checked={d.spec.mcp_servers.includes(m.name)}
-              onChange={() => set({ mcp_servers: toggle(d.spec.mcp_servers, m.name) })}
-              style={{ marginTop: 0 }}
-            />
-            <label
-              htmlFor={`mcp-${m.name}`}
-              style={{ flexDirection: 'row', flexWrap: 'wrap', gap: '4px 12px' }}
-            >
-              <span className="mono s13 strong">{m.name}</span>
-              <span className="s13 ink-2">{m.description}</span>
-            </label>
-          </div>
-        ))}
-      </div>
+      <AgentResources
+        kind="mcp"
+        harness={harness}
+        items={mcp.data ?? []}
+        loading={mcp.isPending}
+        error={mcp.error}
+        selected={d.spec.mcp_servers}
+        onToggle={(name) => set({ mcp_servers: toggle(d.spec.mcp_servers, name) })}
+      />
 
       <div className="card">
         <h3 style={{ fontSize: 15 }}>Budget and output</h3>

@@ -70,7 +70,6 @@ import {
   type FactoryConfig,
   currentRoleVersion,
   getRoleVersion,
-  loadSkills,
   parseRoleSpec,
   resolveRole,
   thresholdsFor,
@@ -297,8 +296,8 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
   const roleRow = await getRoleVersion(ctx.db, task.roleId, task.roleVersion);
   if (!roleRow) throw new Error(`role ${task.roleId} v${task.roleVersion} missing`);
   const pinned = resolveRole(roleRow, {
-    skills: loadSkills(ctx.registry.configDir, ws.repoDir),
-    mcp: ctx.registry.mcp,
+    configDir: ctx.registry.configDir,
+    repoDir: ws.repoDir,
     harness: task.harness,
     defaultModel: tierModel(config),
   });

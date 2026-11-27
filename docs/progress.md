@@ -1508,3 +1508,13 @@ The console showed the published Plan mode and its native plan-file behavior.
 GH #54 resumed with the same six tasks.
 The interrupted bootstrap attempt entered recovery and a new backend invocation started for the same task.
 See the [GH #54 verification receipt](verification/issue54-supervisor-2026-11-27.json).
+
+## Manage skills and MCP servers from Agents
+
+The Agents screen discovers skills for the selected harness and gives the Factory skill and MCP libraries separate managers.
+Users can create or import resources, bind them in role drafts, and delete them after removing active references.
+Older role versions retain access to their retired resources.
+See [ADR 0117](decisions/0117-agent-resource-management.md).
+
+The browser scenarios cover both harnesses, library import and deletion, draft persistence, sample runs, publishing and the narrow-screen skill manager.
+Registry, harness and console API tests cover runtime resolution, binary skill assets and deletion of resources referenced by role versions.

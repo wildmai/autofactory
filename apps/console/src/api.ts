@@ -299,8 +299,8 @@ export type Role = {
   draft: RoleVersion | null;
   versions: number;
 };
-export type Skill = { name: string; description: string; source: 'library' | 'project' };
-export type McpServer = { name: string; description: string };
+export type Skill = { name: string; description: string; source: 'library' | 'harness' };
+export type McpServer = { name: string; description: string; command: string };
 export type Harness = {
   kind: 'claude_code' | 'codex';
   version: string | null;
@@ -405,8 +405,11 @@ export const useRoleVersions = (id: string) =>
     queryKey: ['role-versions', id],
     queryFn: () => api<RoleVersion[]>('GET', `/api/roles/${id}/versions`),
   });
-export const useSkills = () =>
-  useQuery({ queryKey: ['skills'], queryFn: () => api<Skill[]>('GET', '/api/skills') });
+export const useSkills = (harness: RoleSpec['harness']) =>
+  useQuery({
+    queryKey: ['skills', harness],
+    queryFn: () => api<Skill[]>('GET', `/api/skills?harness=${harness}`),
+  });
 export const useMcp = () =>
   useQuery({ queryKey: ['mcp'], queryFn: () => api<McpServer[]>('GET', '/api/mcp-servers') });
 export const useHarnesses = (projectId: string | undefined) =>

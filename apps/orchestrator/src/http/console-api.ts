@@ -23,7 +23,13 @@ import {
 import { WAITING_ON_PERSON } from '@factory/engine';
 import { claudeSettingsFiles, claudeSettingsRules, isToolRule } from '@factory/harness';
 import { loadCatalog } from '@factory/jev';
-import { createDraft, loadSkills, parseRoleSpec, publishVersion } from '@factory/registry';
+import {
+  availableSkills,
+  createDraft,
+  loadMcpServers,
+  parseRoleSpec,
+  publishVersion,
+} from '@factory/registry';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { stringify } from 'yaml';
 import { z } from 'zod';
@@ -37,6 +43,7 @@ import { restorePreference } from '../preference-review';
 import { forgetPreference } from '../preferences';
 import { spendToday } from '../spend';
 import { allowTool, dismissTool, pendingToolRequests } from '../tool-requests';
+import { registerAgentResources, withAgentResources } from './agent-resources';
 
 const TERMINAL = ['done', 'rejected', 'cancelled', 'failed'] as const;
 const HARNESSES = ['claude_code', 'codex'] as const;
@@ -364,32 +371,39 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
     } catch (err) {
       return bad(reply, (err as Error).message);
     }
-    const skills = loadSkills(ctx.registry.configDir);
-    for (const s of spec.skills) if (!skills.has(s)) return bad(reply, `unknown skill ${s}`);
-    for (const m of spec.mcp_servers)
-      if (!ctx.registry.mcp.has(m)) return bad(reply, `unknown MCP server ${m}`);
-    const [latest] = await ctx.db
-      .select()
-      .from(roleVersions)
-      .where(eq(roleVersions.roleId, id))
-      .orderBy(desc(roleVersions.version))
-      .limit(1);
-    if (latest && !latest.published) {
-      const [row] = await ctx.db
-        .update(roleVersions)
-        .set({ spec, prompt: body.data.prompt, note: body.data.note || latest.note })
-        .where(and(eq(roleVersions.roleId, id), eq(roleVersions.version, latest.version)))
-        .returning();
-      return row;
-    }
-    return reply.code(201).send(
-      await createDraft(ctx.db, id, {
+    const result = await withAgentResources(ctx, async (db) => {
+      const configDir = ctx.registry.configDir;
+      if (spec.skills.length) {
+        const skills = availableSkills(configDir, spec.harness);
+        for (const s of spec.skills) if (!skills.has(s)) return { error: `unknown skill ${s}` };
+      }
+      if (spec.mcp_servers.length) {
+        const mcp = loadMcpServers(configDir);
+        for (const m of spec.mcp_servers) if (!mcp.has(m)) return { error: `unknown MCP server ${m}` };
+      }
+      const [latest] = await db
+        .select()
+        .from(roleVersions)
+        .where(eq(roleVersions.roleId, id))
+        .orderBy(desc(roleVersions.version))
+        .limit(1);
+      if (latest && !latest.published) {
+        const [row] = await db
+          .update(roleVersions)
+          .set({ spec, prompt: body.data.prompt, note: body.data.note || latest.note })
+          .where(and(eq(roleVersions.roleId, id), eq(roleVersions.version, latest.version)))
+          .returning();
+        return { status: 200, row };
+      }
+      const row = await createDraft(db, id, {
         spec,
         prompt: body.data.prompt,
         note: body.data.note,
         createdBy: 'console',
-      }),
-    );
+      });
+      return { status: 201, row };
+    });
+    return result.error ? bad(reply, result.error) : reply.code(result.status!).send(result.row);
   });
 
   app.delete('/api/roles/:id/versions/:v', async (req, reply) => {
@@ -410,7 +424,7 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
   app.post('/api/roles/:id/versions/:v/publish', async (req, reply) => {
     const { id, v } = req.params as { id: string; v: string };
     try {
-      await publishVersion(ctx.db, id, Number(v));
+      await withAgentResources(ctx, (db) => publishVersion(db, id, Number(v)));
     } catch (err) {
       return bad(reply, (err as Error).message, 404);
     }
@@ -593,22 +607,7 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
     return { written };
   });
 
-  app.get('/api/skills', async () =>
-    [...loadSkills(ctx.registry.configDir).values()].map((s) => ({
-      name: s.name,
-      description: s.description,
-      source: s.source,
-      sha256: s.sha256,
-    })),
-  );
-
-  app.get('/api/mcp-servers', async () =>
-    [...ctx.registry.mcp.values()].map((m) => ({
-      name: m.name,
-      description: m.description,
-      command: m.command,
-    })),
-  );
+  registerAgentResources(app, ctx);
 
   app.get('/api/judgments/catalog', async (req) => {
     const q = req.query as { project?: string };

@@ -32,7 +32,7 @@ import {
   sectionHashes,
 } from '@factory/engine';
 import { throttleEvents } from '@factory/harness';
-import { currentRoleVersion, loadSkills, resolveRole, thresholdsFor, tierModel } from '@factory/registry';
+import { currentRoleVersion, resolveRole, thresholdsFor, tierModel } from '@factory/registry';
 import { type WorkspaceManager, diffStat } from '@factory/workspace';
 import { checkCacheFor } from '../check-cache';
 import {
@@ -202,8 +202,8 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
   const roleRow = await currentRoleVersion(ctx.db, 'checker');
   if (!roleRow) throw new Error('role checker has no published version');
   const resolved = resolveRole(roleRow, {
-    skills: loadSkills(ctx.registry.configDir, ws.repoDir),
-    mcp: ctx.registry.mcp,
+    configDir: ctx.registry.configDir,
+    repoDir: ws.repoDir,
     defaultModel: tierModel(config),
   });
   // ADR 0108: costs and historical references remain observable.

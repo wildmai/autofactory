@@ -18,6 +18,7 @@ describe('materializeClaude', () => {
             files: [
               { path: 'SKILL.md', content: '# Testing' },
               { path: 'ref/x.md', content: 'x' },
+              { path: 'ref/sample.bin', content: 'AID/', encoding: 'base64' },
             ],
           },
         ],
@@ -31,6 +32,9 @@ describe('materializeClaude', () => {
       '# Testing',
     );
     expect(existsSync(join(cwd, '.claude/skills/factory-house-testing/ref/x.md'))).toBe(true);
+    expect(readFileSync(join(cwd, '.claude/skills/factory-house-testing/ref/sample.bin'))).toEqual(
+      Buffer.from([0, 128, 255]),
+    );
     expect(execFileSync('git', ['status', '--porcelain'], { cwd }).toString()).toBe('');
     const mcp = JSON.parse(readFileSync(paths.mcpPath, 'utf8'));
     expect(mcp.mcpServers.pg).toEqual({

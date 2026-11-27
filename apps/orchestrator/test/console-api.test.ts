@@ -2,6 +2,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newId, outbox } from '@factory/db';
+import { getRoleVersion, resolveRole } from '@factory/registry';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type TestApp, createTestApp, skeleton } from '../src/testing';
 
@@ -124,7 +125,9 @@ describe('console API', () => {
   });
 
   it('discovers and binds a user skill added after startup without a restart', async () => {
-    expect(app.ctx.registry.skills.has('my-process')).toBe(false);
+    expect((await app.request('GET', '/api/skills')).json).not.toContainEqual(
+      expect.objectContaining({ name: 'my-process' }),
+    );
     const folder = join(configDir, 'skills', 'my-process');
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, 'SKILL.md'), '---\ndescription: User supplied workflow\n---\n# My process\n');
@@ -141,6 +144,36 @@ describe('console API', () => {
     expect(draft.json).toMatchObject({ spec: { skills: ['my-process'] } });
     const version = (draft.json as { version: number }).version;
     await app.request('DELETE', `/api/roles/analyst/versions/${version}`);
+  });
+
+  it('blocks deletion while an MCP server is selected and retains it for older versions', async () => {
+    const path = '/api/mcp-servers';
+    const name = 'historical-mcp';
+    const server = { name, command: 'node', args: ['mcp.js'], env: { TOKEN: 'secret:example' } };
+    expect((await app.request('POST', path, server)).status).toBe(201);
+    const catalog = (await app.request('GET', path)).json;
+    expect(catalog).toContainEqual({ name, command: 'node', description: '' });
+    const analyst = ((await app.request('GET', '/api/roles')).json as RoleRow[]).find(
+      (role) => role.id === 'analyst',
+    )!;
+    const versions = '/api/roles/analyst/versions';
+    const draft = await app.request('POST', versions, {
+      spec: { ...analyst.current.spec, mcp_servers: [name] },
+      prompt: analyst.current.prompt,
+    });
+    expect(draft.status).toBe(201);
+    const { version } = draft.json as { version: number };
+    expect((await app.request('DELETE', `${path}/${name}`)).status).toBe(409);
+    expect((await app.request('POST', `${versions}/${version}/publish`)).status).toBe(200);
+    expect((await app.request('DELETE', `${path}/${name}`)).status).toBe(409);
+    const next = await app.request('POST', versions, analyst.current);
+    expect(next.status).toBe(201);
+    expect((await app.request('POST', `${versions}/${version + 1}/publish`)).status).toBe(200);
+    expect((await app.request('DELETE', `${path}/${name}`)).status).toBe(200);
+    expect((await app.request('GET', path)).json).not.toContainEqual(expect.objectContaining({ name }));
+    expect(
+      resolveRole((await getRoleVersion(app.ctx.db, 'analyst', version))!, { configDir }).mcpServers,
+    ).toEqual([server]);
   });
 
   // Docs/decisions/0084

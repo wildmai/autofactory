@@ -114,7 +114,7 @@ async function resolveServers(servers: McpServerSpec[], resolve: SecretResolver)
   return Promise.all(servers.map(async (s) => ({ ...s, env: await resolveEnv(s.env, resolve) })));
 }
 
-function writeFile(path: string, content: string, mode = 0o600): void {
+function writeFile(path: string, content: string | Buffer, mode = 0o600): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content, { mode });
 }
@@ -154,7 +154,12 @@ async function writeSkills(
   for (const skill of skills) {
     const dir = join(cwd, root, `factory-${skill.name}`);
     rmSync(dir, { recursive: true, force: true });
-    for (const f of skill.files) writeFile(join(dir, safeRelative(f.path)), f.content, 0o644);
+    for (const f of skill.files)
+      writeFile(
+        join(dir, safeRelative(f.path)),
+        f.encoding ? Buffer.from(f.content, f.encoding) : f.content,
+        0o644,
+      );
   }
   if (skills.length > 0) await excludeSkillsFromGit(cwd, exclude);
 }

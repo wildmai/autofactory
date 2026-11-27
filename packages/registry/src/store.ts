@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { type DbOrTx, and, desc, eq, roleVersions, roles } from '@factory/db';
 import type { HarnessKind, ResolvedRole } from '@factory/harness';
+import { resolveAgentMcp, resolveAgentSkills } from './agent-resources';
 import type { Effort, ModelTier } from './config';
 import { type McpLibrary, type RoleSpec, type SkillLibrary, loadRoles, parseRoleSpec } from './roles';
 
@@ -132,9 +133,10 @@ export async function publishVersion(db: DbOrTx, roleId: string, version: number
   await db.update(roles).set({ currentVersion: version }).where(eq(roles.id, roleId));
 }
 
-export type ResolveOptions = {
-  skills: SkillLibrary;
-  mcp: McpLibrary;
+export type ResolveOptions = (
+  | { skills: SkillLibrary; mcp: McpLibrary }
+  | { configDir: string; repoDir?: string }
+) & {
   /** Override the role's harness (a plan may name one per task). */
   harness?: HarnessKind | null;
   /** The model for a role that names none: factory.yaml's harness model, else its tier's (tierModel, 0071). */
@@ -153,10 +155,15 @@ export function resolveRole(
 ): ResolvedRole {
   const spec = parseRoleSpec(row.spec) as RoleSpec;
   const harness = opts.harness ?? spec.harness;
-  const missingSkills = spec.skills.filter((s) => !opts.skills.has(s));
+  const skills =
+    'configDir' in opts
+      ? resolveAgentSkills(opts.configDir, spec.harness, spec.skills, opts.repoDir)
+      : opts.skills;
+  const mcp = 'configDir' in opts ? resolveAgentMcp(opts.configDir, spec.mcp_servers) : opts.mcp;
+  const missingSkills = spec.skills.filter((s) => !skills.has(s));
   if (missingSkills.length)
     throw new Error(`role ${spec.id} names unknown skills: ${missingSkills.join(', ')}`);
-  const missingMcp = spec.mcp_servers.filter((s) => !opts.mcp.has(s));
+  const missingMcp = spec.mcp_servers.filter((s) => !mcp.has(s));
   if (missingMcp.length)
     throw new Error(`role ${spec.id} names unknown MCP servers: ${missingMcp.join(', ')}`);
   return {
@@ -172,11 +179,11 @@ export function resolveRole(
     permissions: spec.permissions,
     tools: spec.tools,
     skills: spec.skills.map((s) => {
-      const { name, sha256, files } = opts.skills.get(s)!;
+      const { name, sha256, files } = skills.get(s)!;
       return { name, sha256, files };
     }),
     mcpServers: spec.mcp_servers.map((m) => {
-      const { name, command, args, env } = opts.mcp.get(m)!;
+      const { name, command, args, env } = mcp.get(m)!;
       return { name, command, args, env };
     }),
     budget: spec.budget,

@@ -976,6 +976,41 @@ td:first-child {
   flex: none;
 }
 
+.resource-form .textarea {
+  min-height: 44px;
+}
+.resource-manager {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+}
+.resource-list {
+  max-height: 16rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 2px;
+}
+.resource-manager .resource-list {
+  max-height: min(55vh, 32rem);
+}
+.resource-list label.check {
+  cursor: pointer;
+}
+.resource-list .check input {
+  flex-shrink: 0;
+}
+.resource-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 4px;
+}
+.resource-entry .btn {
+  flex-shrink: 0;
+}
+
 /* Run page tabs (docs/decisions/0062): one section at a time, each sized to fit the screen. */
 .tabs {
   display: flex;

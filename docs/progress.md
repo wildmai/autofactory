@@ -1446,3 +1446,21 @@ Supervisor run 01a21b2d-c5e2-72e3-9ece-e5095c09ac35 selected acceptance, T1-spec
 The [live receipt](verification/issue43-explicit-decision-2026-11-27.json) records the prior ambiguous outputs and the real state progression.
 Type checking, repository lint, production build and packaging passed; no Factory unit suite was run.
 The website's implementation and final end-to-end acceptance are still pending.
+
+## autofactory 0.11.27 - Distinguish new contract findings from a repeated standstill
+
+The real T2-contract task reached cycle 3 and the console showed an NP2 escalation.
+The latest review confirmed the preceding import-limit and title-input fixes but reported different contract contradictions.
+Progress marks retained requirement IDs without concrete contract findings, and the comparison only recognized a strict reduction of failed checks or criteria.
+Replacing resolved defects with newly established blockers therefore inherited the earlier standstill.
+
+Contract finding files and titles now join the existing finding fingerprint without using unstable line numbers.
+Routed findings are retained alongside them, and unchanged findings still follow the existing standstill rules.
+Failed required checks still prevent acceptance.
+See [ADR 0113](decisions/0113-distinguish-contract-blockers.md) and the [live receipt](verification/issue43-contract-progress-2026-11-27.json).
+
+Lint, the production build including TypeScript checking, and npm packaging passed.
+Installed 0.11.27 matches the packaged bundle by SHA-256.
+The normal retry command was accepted and the same issue returned from escalated to in_progress with an actual Architect run on Claude Code 2.1.325.
+No Factory unit suite was run.
+The next contract check and the website's final acceptance remain unverified at this milestone.

@@ -995,7 +995,10 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       ...progress,
       signature: JSON.stringify({
         ...JSON.parse(progress.signature),
-        findings: routed.map((finding) => [finding.owner, finding.file, finding.title]).sort(),
+        findings: [
+          ...(JSON.parse(progress.signature).findings ?? []),
+          ...routed.map((finding) => [finding.owner, finding.file, finding.title]),
+        ].sort(),
       }),
     };
   input.noProgress = progress ? await standstill(ctx.db, task.id, progress) : null;
@@ -1357,6 +1360,13 @@ async function progressMark(
       .map((a) => a.id)
       .sort(),
     proved: [...new Set(proved)].sort(),
+    findings: required
+      .filter((c) => c.name === CONTRACT_ALIGNMENT && !c.ok)
+      .flatMap((c) => {
+        const detail = c.detail as { findings?: Array<{ file: string; title: string }> } | null;
+        return (detail?.findings ?? []).map((f) => [CONTRACT_ALIGNMENT, f.file, f.title]);
+      })
+      .sort(),
   });
   return { tree, signature };
 }
@@ -1379,7 +1389,7 @@ async function standstill(
   type Evidence = { failed: string[]; unmet: string[]; proved?: string[]; findings?: string[][] };
   const s = JSON.parse(now.signature) as Evidence;
   const before = JSON.parse(last.progress.signature) as Evidence;
-  if (JSON.stringify(s.findings) !== JSON.stringify(before.findings)) return null;
+  if (JSON.stringify(s.findings ?? []) !== JSON.stringify(before.findings ?? [])) return null;
   const reducedBlockers = (a: string[], b: string[]) =>
     b.length < a.length && b.every((id) => a.includes(id));
   const retainedProof = (before.proved ?? []).every((id) => s.proved?.includes(id));

@@ -1,0 +1,165 @@
+{
+  "observedAt": "2026-11-27T04:33:23.425Z",
+  "issue": 43,
+  "workItemId": "01a21ad5-1461-71f2-92ea-fdacbce27014",
+  "before": {
+    "version": "0.11.26",
+    "state": "escalated",
+    "decisions": [
+      {
+        "cycle": 1,
+        "action": "rework",
+        "ruleId": "CONTRACT",
+        "reason": "Contract alignment: R6 docs/contracts/md-reader.md:723 导入书 slug 优先级删掉规格 R6 的「源文件名规范化」一级，与合同自身示例互斥: 规格 docs/specs/md-reader.md:96（R6）给出无条件的 slug 优先级链「清单条目的 slug → front matter 的 slug → 章节源文件名规范化 → chapter-<序号>」，D5（同文件:28）进一步明确「slug 优先取自清单或 front matter 中的显式值，其次取自文件名而非标题」，两处均未区分内置书与导入书。合同 §5.5（docs/contracts/md-reader.md:715-723）在「导入的书」分支删除了第 3 级「章节源文件名规范化」，直接落到 chapter-<序号>，并在 §12.2（:1424）把这一改写记为「规格未展开处的消解」；但规格已给出无条件优先级链，并非未展开，且规格自身的冲突消解规则（同文件:96「与同书已有 slug 冲突时在末尾追加 -2、-3」）已能处理「一个文件产出多章」，合同的「无法唯一标识章节」理由不成立。反例：导入 01.md（含 # 引言、# 基础），按规格 slug 为 01、01-2，按合同为 chapter-1、chapter-2。同时合同自身示例表（:732「文件名 01.md，中文标题，无显式 slug → 01」）与 §11 映射（:1374「文件名 01.md 得 slug 01」）都未限定为清单驱动书，与 §5.5 的导入书规则互斥，测试任务按 §11 断言即会得到与合同实现相反的结果。修正二选一：(a) 在 §5.5 恢复导入书的「章节源文件名规范化」一级，同一文件的后续章节按规格冲突规则追加 -2/-3；(b) 把它作为规格变更正式提出（规格:22 要求下游任务不得单方面改变决策），同步修订 §5.5 示例表、§11 R6 行与规格 R6/D5。不得在合同内部并存两种互斥结论。"
+      },
+      {
+        "cycle": 2,
+        "action": "rework",
+        "ruleId": "R14",
+        "reason": "Recovered from an escalation (No progress: the rework round ended without stronger acceptance evidence, with check contract_alignment:R28, contract_alignment:docs/specs/md-reader.md:230-233 still failing. Another round of the same (rework: Contract alignment: docs/specs/md-reader.md:230-233 docs/contracts/md-reader.md:1225 请求级上限拒绝与合同自己下发的强制文案「逐条说明原因」相互矛盾: 规格 §4.2 是必须原样展示给用户的文案（docs/specs/md-reader.md:221 规定「由服务端导入规则接口下发（R31），前端原样展示，不得改写或删减」），其中 :233 明写「超出上限的文件会被拒绝，并在导入结果中逐条说明原因」，这一句覆盖 :230-:233 的三个上限。合同把该句原样定为 `limits-rejection` 条目下发（docs/contracts/md-reader.md:1096，:1125 又补 detail「超出数量上限的请求整体被拒绝」），却在 §8.5:1224-1225 与 §8.4:1208-1209 规定「文件数 > 20」「合计 > 10 MB」时「整个请求被拒绝」并返回 400 `too-many-files` / `import-total-size-exceeded`。后果：用户看到的强制文案承诺「在导入结果中逐条说明原因」，实际却得不到任何导入结果（响应中根本没有 `files` 数组），三个上限中有两个的文案与行为相反；R30（:197）逐文件结果与 R32（:205）单文件失败不阻塞的验收也只覆盖单文件大小这一档，无法覆盖该冲突。§12.2:1426 把该分级称为「规格没有区分请求级与文件级」的解释，但规格 :233 的表述对三个上限是一致的，合同的这一「解释」使规格强制展示的文案成为假陈述。修正：把文件数与合计大小降为文件级（与单文件大小一致，逐条给出原因码、其余文件照常导入），使 §7.3:1096 的强制文案为真；或若坚持请求级拒绝，必须先修改规格 §4.2 的文案（规格所有，合同不得改写），再同步 §7.3 的 `limits-*` 条目、§8.4/§8.5 与 §11 的 R30、R32 映射。\nR28 docs/contracts/md-reader.md:487 导入请求的必填 `title` 在前端 DOM 合同中没有任何来源: 合同 §4.7:487 规定 `POST /api/books` 的 `title` 必填、trim 后 ≥1、最长 200 字符，§8.5:1221-1222 也把它列入校验顺序（`invalid-body`、`field: title`），§3 的 `ImportBookRequest.title` 亦为必填。但前端交互合同 §6.9:1000-1006 给出的导入对话框 DOM 只有 `.import-dialog-title`、`.import-rules`、`.import-file-input`、`.import-submit`、`.import-results`，没有任何供填写书名的输入控件；合同其余条款也未规定 `title` 的来源（既未规定取文件名，也未规定默认值或「取第一个文件名」这类回退）。按合同实现的前端无法构造一个合法的必填 `title`，R28 的验收（「提交体为 JSON，含 `title` 与长度为 2 的 `files`」）只能靠硬编码占位值达成，后端与前端会在此处产生分歧，而 §1.1:13 恰恰声明两侧「不会在字段名、状态码或规则细节上产生分歧」。另外 §8.2:1171-1185 的错误码表没有覆盖 `title` 超长（>200 字符）的情形，实现者只能自行推断归类。修正：§6.9 补上书名输入控件的 DOM 契约（如 `<input class=\\\"import-title\\\" type=\\\"text\\\">`）及其缺省值与必填校验规则；§8.2 增加 `title` 超长对应的错误码（建议 400 `invalid-body`、`field: title`），并在 §11 的 R28 映射中补上该控件的可观察断言。) would spend without moving; choose a different way (other instructions, a replan, accept, or a question for the author).): contract_alignment 仍失败的两项都出在合同自身：三个上限被定成请求级拒绝，使规格 §4.2:233 必须原样展示的「超出上限的文件会被拒绝，并在导入结果中逐条说明原因」成为假陈述；R28 的必填 `title` 在 §6.9 前端 DOM 合同中没有任何来源。规格已定稿且合同不得改写规格（§1.4），因此唯一出路是改合同让文案为真——把三个上限一律降为文件级、补齐书名输入控件与其校验规则。下一轮必须按本指令改完这两项，并提交能机械复现这两条对齐的校验脚本输出，上一轮缺的正是这份证据。 Instructions: **范围**：只改 `docs/contracts/md-reader.md`（本轮无需改 ADR）。禁止修改 `docs/specs/md-reader.md`（T1-spec 所有、已定稿）；禁止创建 package.json 或任何工程脚手架（T3 所有）；禁止改动 §3 的 DTO 字段名（本轮无需改 DTO，`ImportFileDiagnostic` 已有 `reason`/`code` 字段可直接承载逐文件失败）。\n\n---\n\n**问题 1：上限分级与规格 §4.2 强制文案矛盾（check: contract_alignment:docs/specs/md-reader.md:230-233）**\n\n规格 §4.2 是必须原样下发、原样展示给用户的文案（spec :221、:230-233），:233「超出上限的文件会被拒绝，并在导入结果中逐条说明原因」对三个上限一致适用。合同不得改写规格，结论只有一个：三个上限全部降为文件级，逐条给出原因码，其余文件照常导入。\n\n权威行为定义（写进合同，实现照此落码）：\n- `MAX_FILE_BYTES = 2097152`（2 MB）：该文件失败，原因码 `file-too-large`，原因文本「文件大小超过 2 MB 上限」（沿用 §8.3 现有文本，其中「文件大小」四字是 R30 的判定点）。\n- `MAX_FILES_PER_IMPORT = 20`：按请求体 `files` 数组顺序判定，第 21 个及之后的文件失败，原因码 `too-many-files`，原因文本「超出单次导入文件数上限（最多 20 个）」；前 20 个文件照常处理。该判定按请求顺序，不按 §5.6/R7 的排序（排序只决定书内章节顺序）。\n- `MAX_TOTAL_BYTES_PER_IMPORT = 10485760`（10 MB）：按请求顺序累加，运行总量只累加「已接受文件」的字节数；某文件若加入后会使运行总量超过 10485760，则该文件失败，原因码 `import-total-size-exceeded`，原因文本「超出单次导入合计大小上限（10 MB）」，且该文件字节数不计入运行总量，因此后续较小的文件仍可能被接受。\n- `MAX_REQUEST_BODY_BYTES = 16777216`（16 MB）：保持请求级，返回 413 `request-body-too-large`。它来自规格 D14 的传输层保护，不属于 §4.2 的三条上限，因此不受「在导入结果中逐条说明原因」约束；必须在 §12.2 显式写明这一点。\n\n必须同步修改的条款（逐条改，缺一不可）：\n1. §8.2 错误码表（现 L1169-1185）：从 HTTP 错误码表中删除 `too-many-files` 与 `import-total-size-exceeded`（不再是 HTTP 级错误），其余条目不动。\n2. §8.3 逐文件失败原因集合（现 L1189-1201）：新增 `too-many-files`、`import-total-size-exceeded` 两条原因码与上述固定原因文本；写明「按请求顺序、运行总量只累加已接受文件」的判定规则；保留「原因文本必须是固定集合中的字符串」与 R30 的「文件大小」规则。\n3. §8.4 上限常量表（现 L1203-1213）：四个常量与数值一个都不许改；只把前三行的「违反时的行为」列改为上面的文件级行为并写明原因码，16 MB 行保持请求级 413。\n4. §8.5 导入校验顺序（现 L1215-1229）：删掉请求级第 6 步（>20 → 400）与第 7 步（>10 MB → 400），并入第 8 步的逐文件判定；重写结尾说明（现 L1228）：三个上限一律文件级，正是为了让 §7.3 `limits-rejection` 的强制文案为真；保留「全部文件失败返回 200 + `ImportResult`（created=false）」。\n5. §7.3 增补字段表（现 L1125）：`limits-file-count` 的 detail 现为「超出数量上限的请求整体被拒绝。」，必须改成文件级表述（例如「超出数量上限的文件会被拒绝，并在导入结果中逐条说明原因，其余文件照常导入。」）；`limits-single-file`、`limits-total-size` 的 detail 同样补上「该文件被拒绝、其余文件照常导入」的一致表述；`limits-rejection` 条目的 `text` 必须与规格 §4.2:233 逐字不变。\n6. §4.7 状态码行（现 L520）：400 列表中删除 `too-many-files` 与 `import-total-size-exceeded`。\n7. §12.2（现 L1426）：删除「请求级上限与文件级上限的分级」这条已被证伪的解释，改为两条：(a) 规格 §4.2 的「逐条说明原因」对三个上限一致适用，因此三个上限一律文件级；(b) 16 MB 请求体上限是 D14 的传输层保护，不在 §4.2 清单内，超限时返回 413 且不存在导入结果。\n8. §11 映射表：R30 行（现 L1398）补上三个上限各自的逐文件断言（每个上限都产生一条 `data-status=\"failed\"` 记录、原因码与原因文本对应，其余文件仍导入）；R32 行（现 L1400）补上「因数量上限或合计大小上限被拒的文件同样不阻塞其它文件，新书仍入库」。\n9. §10.5 SEC-5（现 L1345）：四个上限数值保留，补一句指向 §8.4/§8.5 的文件级判定。\n\n---\n\n**问题 2：R28 必填 `title` 在前端 DOM 合同中没有来源（check: contract_alignment:R28）**\n\n在 §6.9 导入对话框的 DOM 合同中补上书名输入控件与取值规则：\n- DOM 契约（插入现 L999-1007 代码块内 `.import-file-input` 之前）：\n  `<label class=\"import-title-label\" for=\"import-title\">书名</label>`\n  `<input class=\"import-title\" id=\"import-title\" type=\"text\" maxlength=\"200\" placeholder=\"请输入书名\" />`\n  要点：类名 `.import-title` 是测试锚点；无障碍名称必须是「书名」（用上面的 `<label for>` 关联，契约里写死这一种）；`maxlength=\"200\"`。\n- 取值规则（写进 §6.9 的规则列表）：\n  - 对话框打开即存在该输入框（选择文件之前就在 DOM 里）。\n  - 提交的 `title` 一律取 `.import-title` 当前值的 trim 结果；前端不得硬编码书名。\n  - 缺省值：用户选完文件后，若用户从未手动编辑过该输入框，则填入「首个文件的名字去掉 `.md` 扩展名」（例：`01-intro.md` → `01-intro`）；用户手动编辑过之后，选择集变化时不得覆盖用户的值。\n  - 必填与长度：trim 后长度须 ≥ 1 且 ≤ 200。为空时提交按钮禁用并在输入框下方显示「请输入书名」；超过 200 字符时阻止提交并显示「书名不能超过 200 个字符」。\n\n同步修改：\n- §8.2（现 L1174 的 `invalid-body` 行）：触发条件显式覆盖长度超限，例如「请求体结构不符（缺字段、类型错误、字段超出长度限制，例如 `title` trim 后超过 200 字符）」，附加字段 `field`（`title`）。\n- §8.5（现 L1222 之后）：新增一步「`title` trim 后长度 > 200 → 400 `invalid-body`，`field: title`」，排在「trim 后为空」之后、「files 为空数组」之前，后续步骤重新编号。\n- §4.7（现 L487）：保留「`title` 必填，trim 后长度 ≥ 1，最长 200 字符」，补一句「前端取值来源见 §6.9」。\n- §11 R28 行（现 L1396）：可观察示例补成——导入对话框存在 `.import-title` 输入框；选择 2 个 `.md` 文件后其缺省值为 `01-intro`（首个文件名去扩展名）且用户可改；提交的请求体为 JSON，`title` 等于 `.import-title` 的 trim 值，`files` 长度为 2 且每项 `content` 等于文件全文；书名为空时不发出请求并显示「请输入书名」；绕过前端直接提交超长 `title` 时接口返回 400 `invalid-body` 且 `field` 为 `title`。\n\n---\n\n**对你上一轮 open questions 的答复（照此执行，不要再回来问）**\n1. 请求级 vs 文件级 → 文件级，问题 1 的规则即最终答案；规格 §4.2 文案不可改。\n2. 错误响应嵌套信封 `{\"error\":{...}}` → 保留，不改（见 ADR 0001）。\n3. 全部文件失败返回 200 + `ImportResult`（created=false）→ 保留，不改。\n4. 锚点 id 用 Unicode 白名单、章节 slug 用 ASCII 白名单 → 两套并存，保留，不改（规格 R9 vs R6/R34）。\n5. slug 四级链 → 保留上一轮已修好的版本，本轮不要碰；要更可读的导入书 slug 属规格变更，另提规格变更请求，不在合同内单方面改。\n\n---\n\n**本轮必须提交的证据（上一轮缺的就是这份）**\n1. 一个校验脚本（放在工作树内不受跟踪的位置即可，但 `git status --porcelain -uall` 只能出现有意的文档改动），机械断言并输出 PASS/FAIL：\n   a. 规格 §4.2 的三个上限在 §8.4/§8.5 中都没有请求级拒绝路径；`too-many-files`、`import-total-size-exceeded` 不在 §8.2 的 HTTP 错误码表中，只在 §8.3 的原因集合中各出现一次；§8.5 的请求级步骤只剩 JSON 解析、16 MB 请求体、结构与字段校验、files 非空。\n   b. §7.3 `limits-rejection` 的 text 与规格 §4.2:233 逐字相同，且 §7.3 的 detail 列没有任何「整个请求被拒绝」类表述。\n   c. §6.9 含 `.import-title` 控件与缺省值/必填/长度规则；§8.2 显式出现 title 超长；§8.5 含 title 超长步骤；§11 的 R28 行含该控件的可观察断言。\n   d. 回归：重跑上一轮的 verify_contract.py 仍 PASS；§11 仍是 R1–R35 共 35 行、无重复无缺失；§7.3 仍是与规格 §4 的 27 个要点逐条逐字一致。\n2. 报告给出：脚本完整输出、`git diff --stat`、`git status --porcelain -uall`，并明确写出 `docs/specs/md-reader.md` 未被修改。\n3. `npm run build` / `npm run typecheck` / `npm test` 仍按预期失败（仓库尚无 package.json，属已知状态），不要为此创建脚手架。"
+      },
+      {
+        "cycle": 3,
+        "action": "escalate",
+        "ruleId": "NP2",
+        "reason": "No progress again: the rework round ended without stronger acceptance evidence, with check contract_alignment:R31, contract_alignment:R35 still failing, after the supervisor's last way out. A person decides: correct the plan with `/factory replan <note>`, fix the settings or tools the failures point to, or `/factory approve` the work as it is."
+      }
+    ],
+    "progress": [
+      {
+        "action": "rework",
+        "progress": {
+          "tree": "466736be44d75c65e91f24af9af89cf736c7aefb",
+          "signature": "{\"failed\":[\"contract_alignment:R6\"],\"unmet\":[],\"proved\":[\"check:forbidden_paths\"]}"
+        },
+        "noProgress": false
+      },
+      {
+        "action": "rework",
+        "progress": {
+          "tree": "ba6c2e2f0b3223cf9f0fee281a5af3ddc954e758",
+          "signature": "{\"failed\":[\"contract_alignment:R28\",\"contract_alignment:docs/specs/md-reader.md:230-233\"],\"unmet\":[],\"proved\":[\"check:forbidden_paths\"]}"
+        },
+        "noProgress": true
+      },
+      {
+        "action": "escalate",
+        "progress": {
+          "tree": "88bb7332c70d1769136676f941f85cecbc6f0d8c",
+          "signature": "{\"failed\":[\"contract_alignment:R31\",\"contract_alignment:R35\"],\"unmet\":[],\"proved\":[\"check:forbidden_paths\"]}"
+        },
+        "noProgress": false
+      }
+    ],
+    "contractChecks": [
+      {
+        "cycle": 1,
+        "ok": false,
+        "head": "6cc334347ea8f17b88b79034029bed6fb637115b",
+        "findings": [
+          {
+            "file": "docs/contracts/md-reader.md",
+            "title": "导入书 slug 优先级删掉规格 R6 的「源文件名规范化」一级，与合同自身示例互斥",
+            "criterionId": "R6",
+            "severity": "major"
+          }
+        ]
+      },
+      {
+        "cycle": 2,
+        "ok": false,
+        "head": "fd8a4e980830d20f79b7f5f74879ce959777ef98",
+        "findings": [
+          {
+            "file": "docs/contracts/md-reader.md",
+            "title": "请求级上限拒绝与合同自己下发的强制文案「逐条说明原因」相互矛盾",
+            "criterionId": "docs/specs/md-reader.md:230-233",
+            "severity": "major"
+          },
+          {
+            "file": "docs/contracts/md-reader.md",
+            "title": "导入请求的必填 `title` 在前端 DOM 合同中没有任何来源",
+            "criterionId": "R28",
+            "severity": "major"
+          }
+        ]
+      },
+      {
+        "cycle": 3,
+        "ok": false,
+        "head": "95ec599b47203dbd5475819b93fc677956e67cba",
+        "findings": [
+          {
+            "file": "docs/contracts/md-reader.md",
+            "title": "`ImportRequirement.title` 在 §3.1/§3.2 是必填、在 §7.1 是可选，同一 DTO 字段两种必填性",
+            "criterionId": "R31",
+            "severity": "major"
+          },
+          {
+            "file": "docs/contracts/md-reader.md",
+            "title": "§4.6 承诺 section 级 `detail`/`example`，但 §3 类型与 §9.4「字段不得多」都不允许该字段",
+            "criterionId": "R31",
+            "severity": "major"
+          },
+          {
+            "file": "docs/contracts/md-reader.md",
+            "title": "§8.1 错误示例给 `chapter-not-found` 附带 `file`/`field`，与 §8.1 正文、§8.2 错误码表、§11 R35 映射三处矛盾",
+            "criterionId": "R35",
+            "severity": "major"
+          }
+        ]
+      }
+    ]
+  },
+  "unitTestsRun": false,
+  "websiteAccepted": false,
+  "after": {
+    "observedAt": "2026-11-27T04:36:21.894Z",
+    "version": "0.11.27",
+    "installedBundleSha256": "41dcb44ac1b3f61d2238c66654544a69830df389e27b5003b1cc73b13bcb43a1",
+    "installedMatchesPackaged": true,
+    "retryCommand": {
+      "id": "01a21b49-5a15-75df-8312-9b0611204b24",
+      "accepted": true
+    },
+    "state": "in_progress",
+    "tasks": [
+      {
+        "key": "T1-spec",
+        "state": "accepted",
+        "cycle": 1
+      },
+      {
+        "key": "T2-contract",
+        "state": "running",
+        "cycle": 3
+      },
+      {
+        "key": "T3-backend",
+        "state": "pending",
+        "cycle": 1
+      },
+      {
+        "key": "T4-frontend",
+        "state": "pending",
+        "cycle": 1
+      },
+      {
+        "key": "T5-tester",
+        "state": "pending",
+        "cycle": 1
+      },
+      {
+        "key": "T6-reviewer",
+        "state": "pending",
+        "cycle": 1
+      }
+    ],
+    "newRun": {
+      "id": "01a21b49-83a1-7f96-8026-027d5f75f9a3",
+      "status": "running",
+      "harnessVersion": "2.1.325"
+    },
+    "subsequentContractCheckVerified": false
+  }
+}

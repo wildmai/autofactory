@@ -132,7 +132,13 @@ export type LearnInput = {
 export class RunRegistry {
   private readonly runs = new Map<
     string,
-    { controller: AbortController; workItemId: string; taskId: string | null; harness: HarnessKind | null }
+    {
+      controller: AbortController;
+      workItemId: string;
+      taskId: string | null;
+      harness: HarnessKind | null;
+      startedAt: number;
+    }
   >();
   /** `harness`: the CLI the run uses; null for work that is not an agent run (a task's checks). */
   register(
@@ -142,7 +148,7 @@ export class RunRegistry {
     harness: HarnessKind | null = null,
   ): AbortController {
     const controller = new AbortController();
-    this.runs.set(runId, { controller, workItemId, taskId, harness });
+    this.runs.set(runId, { controller, workItemId, taskId, harness, startedAt: Date.now() });
     return controller;
   }
   /**
@@ -180,9 +186,11 @@ export class RunRegistry {
     for (const r of this.runs.values()) r.controller.abort();
     return this.runs.size;
   }
-  kill(filter: { workItemId?: string; taskId?: string }): number {
+  kill(filter: { workItemId?: string; taskId?: string; before?: string }): number {
     let n = 0;
+    const before = filter.before ? new Date(filter.before).getTime() : Number.POSITIVE_INFINITY;
     for (const r of this.runs.values()) {
+      if (r.startedAt > before) continue;
       if (
         (filter.workItemId && r.workItemId === filter.workItemId) ||
         (filter.taskId && r.taskId === filter.taskId)

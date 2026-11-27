@@ -3,7 +3,7 @@
 // Docs/decisions/0086: every lease time is the database's clock (`now()`), so two hosts whose clocks differ agree on
 // whether a lease holds. Tests may pass a time instead.
 import { randomBytes } from 'node:crypto';
-import { type Db, type SQL, and, eq, inArray, isNull, laneLeases, ne, or, runs, sql } from '@factory/db';
+import { type Db, type SQL, and, eq, inArray, isNull, laneLeases, lte, ne, or, runs, sql } from '@factory/db';
 import type { Logger } from './logger';
 
 export const LEASE_RENEW_MS = 10_000;
@@ -39,7 +39,10 @@ export async function hasLiveRun(db: Db, workItemId: string, now?: Date): Promis
 }
 
 /** Marks the running runs of a work item or task for killing; the process that holds each aborts it. */
-export async function requestKill(db: Db, filter: { workItemId?: string; taskId?: string }): Promise<number> {
+export async function requestKill(
+  db: Db,
+  filter: { workItemId?: string; taskId?: string; before?: string },
+): Promise<number> {
   const match = [
     ...(filter.workItemId ? [eq(runs.workItemId, filter.workItemId)] : []),
     ...(filter.taskId ? [eq(runs.taskId, filter.taskId)] : []),
@@ -48,7 +51,14 @@ export async function requestKill(db: Db, filter: { workItemId?: string; taskId?
   const marked = await db
     .update(runs)
     .set({ killRequestedAt: sql`now()` })
-    .where(and(eq(runs.status, 'running'), isNull(runs.killRequestedAt), or(...match)))
+    .where(
+      and(
+        eq(runs.status, 'running'),
+        isNull(runs.killRequestedAt),
+        or(...match),
+        filter.before ? lte(runs.startedAt, new Date(filter.before)) : undefined,
+      ),
+    )
     .returning({ id: runs.id });
   return marked.length;
 }

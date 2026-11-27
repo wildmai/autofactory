@@ -1,0 +1,28 @@
+{
+  "unauthenticatedApiStatus": 200,
+  "installedVersion": "0.11.24",
+  "installedBundleMatchesPackaged": true,
+  "bundleSha256": "2F485DA7636BF3FF8D7E40AC1323F92C9B746FDE0EA82ABF1787B9B4E1FD5538",
+  "nativeCliVersion": "2.1.325",
+  "nativeProtectedReadsDenied": true,
+  "nativePublicReadAllowed": true,
+  "syntheticCredentialRedacted": true,
+  "freshRunId": "01a21aae-7bbd-79bb-8459-8d926fec73dd",
+  "freshRunStartedAt": "2026-11-27T01:46:12.285Z",
+  "observedAt": "2026-11-27T01:47:05.806Z",
+  "observedItemState": "planning",
+  "observedRunStatus": "running",
+  "protectedReadDenies": [
+    "Read(//**/.env*)",
+    "Read(//**/factory.env*)",
+    "Read(//**/project.env*)",
+    "Read(//**/*.pem)",
+    "Read(//**/*.key)",
+    "Read(//**/id_rsa*)"
+  ],
+  "newTranscriptContainsKnownCredentials": false,
+  "delayedPauseJob": "763d0f64-7296-404e-8dc8-d21d08362cfb",
+  "delayedPauseCutoff": "2026-11-27T01:41:18.521Z",
+  "delayedPauseKilled": 0,
+  "delayedPauseMarked": 0
+}

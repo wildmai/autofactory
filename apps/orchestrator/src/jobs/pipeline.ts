@@ -162,7 +162,7 @@ export async function tickJob(ctx: AppContext): Promise<void> {
 
 export async function killJob(
   ctx: AppContext,
-  data: { workItemId?: string; taskId?: string },
+  data: { workItemId?: string; taskId?: string; before?: string },
 ): Promise<void> {
   // Docs/decisions/0085: marked in the database, so the process that holds each run aborts it on its next renewal.
   const marked = await requestKill(ctx.db, data);

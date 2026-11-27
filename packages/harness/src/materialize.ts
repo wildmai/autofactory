@@ -87,7 +87,14 @@ export function runPaths(factoryHome: string, runId: string, projectSlug?: strin
 }
 
 /** Read denies added to every Claude Code run on top of the role's own rules (section 8.1). */
-export const SECRET_READ_DENIES = ['Read(**/.env*)', 'Read(**/*.pem)', 'Read(**/*.key)', 'Read(**/id_rsa*)'];
+export const SECRET_READ_DENIES = [
+  'Read(//**/.env*)',
+  'Read(//**/factory.env*)',
+  'Read(//**/project.env*)',
+  'Read(//**/*.pem)',
+  'Read(//**/*.key)',
+  'Read(//**/id_rsa*)',
+];
 export const SKILL_EXCLUDE = '.claude/skills/factory-*/';
 /** Codex has no skill folder of its own here: the full skills sit in the worktree and the prompt points to them. */
 export const CODEX_SKILLS_DIR = '.codex/skills';

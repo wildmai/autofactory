@@ -1,9 +1,14 @@
+/** GitHub logins may appear in tool output without ever being passed in the agent's environment. */
+export function redactText(text: string, secrets: string[] = []): string {
+  let out = text;
+  for (const secret of secrets) if (secret.length >= 6) out = out.split(secret).join('***');
+  return out.replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '***');
+}
+
 /** Replaces secret values and long inline blobs in argv before it is stored in runs.argv. */
 export function redactArgv(argv: string[], secrets: string[]): string[] {
-  const values = secrets.filter((s) => s.length >= 6);
   return argv.map((a) => {
-    let out = a;
-    for (const s of values) out = out.split(s).join('***');
+    const out = redactText(a, secrets);
     return out.length > 500 ? `${out.slice(0, 120)}…[${out.length} chars]` : out;
   });
 }

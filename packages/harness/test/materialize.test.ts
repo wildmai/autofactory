@@ -129,4 +129,12 @@ describe('redactArgv', () => {
     expect(out[1]).toBe('***');
     expect(out[2]!.length).toBeLessThan(200);
   });
+
+  it('hides GitHub logins that were not passed through the agent environment', () => {
+    expect(redactArgv([`gho_${'a'.repeat(36)}`, `github_pat_${'b'.repeat(60)}`, 'ghp_example'], [])).toEqual([
+      '***',
+      '***',
+      'ghp_example',
+    ]);
+  });
 });

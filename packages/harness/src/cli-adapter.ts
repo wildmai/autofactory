@@ -24,7 +24,7 @@ import {
   defaultWrapUp,
   wrapUpPrompt,
 } from './progress';
-import { redactArgv, secretValues } from './redact';
+import { redactArgv, redactText, secretValues } from './redact';
 import { type ToolRefusal, refusalText } from './tool-rules';
 import {
   type HarnessAdapter,
@@ -452,7 +452,8 @@ export abstract class CliAdapter implements HarnessAdapter {
     }
     // runs.argv holds every turn; a literal '&&' separates the repair turn from the first.
     if (argvLog.length > 0) argvLog.push('&&');
-    argvLog.push(...redactArgv([bin, ...argv], secretValues(env)));
+    const secrets = secretValues(env);
+    argvLog.push(...redactArgv([bin, ...argv], secrets));
     const state: TurnState = {
       sessionId: null,
       usage: emptyUsage(this.costSource),
@@ -506,16 +507,19 @@ export abstract class CliAdapter implements HarnessAdapter {
       killGraceMs: this.opts.killGraceMs,
       signal: local.signal,
       onLine: (line) => {
+        const safeLine = redactText(line, secrets);
         try {
-          appendFileSync(paths.transcriptPath, `${line}\n`);
+          appendFileSync(paths.transcriptPath, `${safeLine}\n`);
         } catch {
           // A full disk or a removed run folder loses transcript lines, not the run.
         }
         let info: LineInfo;
         try {
-          info = this.parseLine(line);
+          info = this.parseLine(safeLine);
         } catch {
-          info = { events: [{ ts: new Date().toISOString(), kind: 'message', text: line.slice(0, 500) }] };
+          info = {
+            events: [{ ts: new Date().toISOString(), kind: 'message', text: safeLine.slice(0, 500) }],
+          };
         }
         if (info.sessionId && !state.sessionId) state.sessionId = info.sessionId;
         if (info.usage) addUsage(state.usage, info.usage);
@@ -566,6 +570,7 @@ export abstract class CliAdapter implements HarnessAdapter {
     // Only the run's own signal cancels it; the monitor's stop is a stall, followed by the wrap-up turn.
     return {
       ...res,
+      stderr: redactText(res.stderr, secrets),
       aborted: res.aborted && signal.aborted,
       stalled: stalled && !signal.aborted ? stalled : null,
       firstOutputMissing: firstOutputMissing && !signal.aborted,

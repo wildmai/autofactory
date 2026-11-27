@@ -508,7 +508,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     await queue.work(
       'kill',
       { concurrency: 1 },
-      wrap('kill', (d: { workItemId?: string; taskId?: string }) => killJob(ctx, d)),
+      wrap('kill', (d: { workItemId?: string; taskId?: string; before?: string }) => killJob(ctx, d)),
     );
 
     const sender = new OutboxSender(database.db, ctx.trackers.forProject, logger, {

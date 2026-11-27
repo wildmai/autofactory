@@ -1378,3 +1378,23 @@ The resumed run 01a21a77-ae6b-73fb-980d-02acb746c583 started at 08:46:20 local t
 Accepted specification and frontend tasks remain accepted.
 No unit tests were run for this follow-up, following the user's instruction; the changed file passed the scoped static check, and verification used the actual service, queue, task transitions and CLI.
 The issue still needs its remaining contract corrections, dependent work and final acceptance.
+
+## Fresh wildcode reset and installed runtime fixes - 2026-11-27
+
+The user cancelled the old #35 execution and requested a clean installed run.
+All old issues were deleted and PR #42 was closed; GitHub retains its closed PR record.
+New #43 preserves #35's exact original title and body.
+After the user deleted the project directory, only Factory configuration was restored and a new database, clone, binding and work item were created.
+The console now accepts requests without admin-token login as configured.
+
+Real planning exposed a credential-file read and transcript leak, followed by an idle planning state after pause and resume.
+The fixes add absolute built-in file-read guards, run-record redaction and phase-specific resume effects.
+Delayed cancellation jobs now exclude runs started after the cancellation transition.
+See [ADR 0109](decisions/0109-protect-factory-credential-records.md), [ADR 0110](decisions/0110-resume-interrupted-work-item-phase.md) and the [fresh-run record](verification/2026-11-27-clean-wildcode-start.md).
+The real Claude Code credential fixture passed and affected local records were scrubbed.
+The exposed credential still requires revocation and re-authorization.
+Installed 0.11.24 matches the locally packaged CLI bundle by SHA-256.
+The real resume queued a supervisor directly, and replaying the older pause job cancelled zero runs while the same new supervisor continued planning.
+The console opened without login; the new run's settings include the credential denies and its transcript contains no known configured secret values.
+No unit tests were executed during this follow-up.
+The current website issue still requires actual implementation and final acceptance.

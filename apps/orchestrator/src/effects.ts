@@ -140,10 +140,20 @@ export class FactorySink implements EffectSink {
           await this.sync.closeAll(tx, item);
           break;
         case 'runs.pause':
-          await this.send(tx, 'kill', { workItemId: item.id }, `kill:${item.id}:${stamp}`);
+          await this.send(
+            tx,
+            'kill',
+            { workItemId: item.id, before: item.updatedAt.toISOString() },
+            `kill:${item.id}:${stamp}`,
+          );
           break;
         case 'runs.kill': {
-          await this.send(tx, 'kill', { workItemId: item.id }, `kill:${item.id}:${stamp}`);
+          await this.send(
+            tx,
+            'kill',
+            { workItemId: item.id, before: item.updatedAt.toISOString() },
+            `kill:${item.id}:${stamp}`,
+          );
           const open = await tx.db
             .select({ id: tasks.id })
             .from(tasks)
@@ -301,7 +311,7 @@ export class FactorySink implements EffectSink {
           await this.send(
             tx,
             'kill',
-            { taskId: task.id },
+            { taskId: task.id, before: task.updatedAt.toISOString() },
             `kill-task:${task.id}:${task.updatedAt.getTime()}`,
           );
           break;

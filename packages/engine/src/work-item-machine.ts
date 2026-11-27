@@ -476,10 +476,15 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
 
     case 'paused':
       if (event.type === 'command.resume') {
+        const next = ctx.pausedFrom ?? 'in_progress';
         return {
-          next: ctx.pausedFrom ?? 'in_progress',
+          next,
           pausedFrom: null,
-          effects: [comment('resumed'), { type: 'schedule' }, { type: 'status.sync' }],
+          effects: [
+            comment('resumed'),
+            next === 'planning' ? { type: 'supervisor', mode: 'plan' } : { type: 'schedule' },
+            { type: 'status.sync' },
+          ],
         };
       }
       return null;

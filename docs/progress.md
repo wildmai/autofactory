@@ -1398,3 +1398,5 @@ The real resume queued a supervisor directly, and replaying the older pause job 
 The console opened without login; the new run's settings include the credential denies and its transcript contains no known configured secret values.
 No unit tests were executed during this follow-up.
 The current website issue still requires actual implementation and final acceptance.
+An orphaned CLI left by the earlier interrupted package replacement was matched to its failed run and stopped without touching the current planner or unrelated applications.
+Available virtual memory recovered to approximately 1.7 GiB after that cleanup.

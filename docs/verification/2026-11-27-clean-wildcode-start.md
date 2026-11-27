@@ -43,6 +43,11 @@ Later, available virtual memory fell to approximately 76 MiB and even file-searc
 The real issue was paused through the normal command while packaging the cancellation fix.
 Other user applications were left running.
 No causal claim or permanent memory fix is made from that observation.
+Process inspection later identified an orphaned Factory-owned CLI from the earlier interrupted installed-service replacement.
+Its exact run identifier matched the database's `failed` / `orchestrator_restart` record and its parent was the stopped old Factory service.
+Only that verified process tree was terminated.
+Available virtual memory increased from roughly 0.4 GiB to 1.7 GiB while the current planner remained running.
+Future service replacements must wait for queued cancellation to finish before terminating the service process.
 
 The console opened directly without login, displayed the new issue and showed an active supervisor after resume.
 Its Agent tab displays only “No plan yet” during supervisor planning, which limits visibility of the very first run.

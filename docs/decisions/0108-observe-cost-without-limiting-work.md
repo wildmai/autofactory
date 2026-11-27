@@ -27,6 +27,8 @@ It must not ask the user to increase a Factory reference.
 Invocation timeouts remain recoverable process-fault boundaries.
 They preserve the work and evidence for retry rather than declaring a goal exhausted.
 Worker retries use the existing progress and supervisor recovery machinery even when the failed attempt has no usage receipt.
+A recorded dead-process interruption (`orchestrator_restart` or `run_lost`) is not itself evidence that an execution strategy failed to make progress.
+Such interruptions retry the preserved context through R2 without opening an NP/NP2 investigation solely from the interrupted attempt.
 Repeated rejected plans are diagnosed by the rejected plan and concrete errors, rather than their prices.
 Repeated owner findings are compared as evidence so a zero-price review does not create an endless reopen loop.
 Supervisor recoveries pass through the existing NP/NP2 evidence checks as well.

@@ -1363,3 +1363,18 @@ At 22:48 the actual tool result recorded typecheck, build and test exit codes of
 The architecture worker continues its executable contract checks; the whole issue has not completed independent verification or final acceptance yet.
 The old home still explicitly contains a nonempty FACTORY_ADMIN_TOKEN, so its login requirement remains enabled despite new installations defaulting to no login.
 H01 and later candidate iterations have not been implemented.
+
+
+## H00 live follow-up - 2026-11-27
+
+The previous wildcode architect invocation completed successfully at a recorded cost of $14.8848 while its work-item reference remained zero.
+Independent contract review ran at $0.9957 and returned two actionable findings concerning book-source metadata and chapter-start anchors.
+The new architecture attempt was interrupted when the service stopped, with its prior candidate commit c60d20a preserved.
+
+The live restart exposed an H00 recovery regression: standstill comparison treated a dead-process interruption as a completed ineffective attempt and sent it to a supervisor investigation of old TODO evidence.
+Act now excludes orchestrator_restart and run_lost from that comparison while preserving ordinary failed-run progress checks.
+The real work item recorded R2 retry from preserved evidence and restarted architecture work on cycle 5.
+The resumed run 01a21a77-ae6b-73fb-980d-02acb746c583 started at 08:46:20 local time with item_reference_usd=0 and recorded total spend $112.6474.
+Accepted specification and frontend tasks remain accepted.
+No unit tests were run for this follow-up, following the user's instruction; the changed file passed the scoped static check, and verification used the actual service, queue, task transitions and CLI.
+The issue still needs its remaining contract corrections, dependent work and final acceptance.

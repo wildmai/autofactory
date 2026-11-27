@@ -980,7 +980,10 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   // NP (docs/decisions/0066): where this round ended, against where the round before it ended.
   let progress = runSucceeded ? await progressMark(task, current, acceptance, thresholds.auto) : null;
   const todoGate = await taskTodoCheck(ctx, task);
-  if (
+  // A dead process is an interruption, not evidence that another execution attempt made no progress.
+  if (['orchestrator_restart', 'run_lost'].includes(run?.error ?? '')) {
+    progress = null;
+  } else if (
     (run && run.status !== 'succeeded') ||
     run?.error?.startsWith('task_todo_') ||
     run?.error === FIRST_OUTPUT_MISSING

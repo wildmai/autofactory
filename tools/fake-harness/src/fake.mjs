@@ -185,7 +185,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function runClaude() {
   const prompt = readStdin();
   const resume = flag('--resume');
-  const role = flag('--append-system-prompt') ?? agentPromptOf(flag('--agents'), flag('--agent'));
+  const appendFile = flag('--append-system-prompt-file');
+  const role = [
+    agentPromptOf(flag('--agents'), flag('--agent')),
+    appendFile ? readFileSync(appendFile, 'utf8') : '',
+    flag('--append-system-prompt') ?? '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   const { path, scenario } = loadScenario();
   const held = heldCalls(path);
   const pending = resume ? held.all[resume] : undefined;

@@ -1,5 +1,4 @@
-// Docs/decisions/0072: each factory role as a Claude Code agent definition. The factory's general way of working is
-// in every definition (the system prompt), so briefings carry only the task and the project, never the norms again.
+// ADR 0111: Factory sessions keep Claude Code's native system prompt and append their shared norms and role.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stringify as stringifyYaml } from 'yaml';
@@ -36,17 +35,17 @@ export const FACTORY_NORMS = [
   '- Finish with the structured report the schema asks for.',
 ].join('\n');
 
-/** The system prompt of a role's agent: the factory's norms, then the role's own prompt. */
+/** Shared supplemental context: the factory's norms, then the role's own prompt. */
 export function agentPrompt(role: Pick<ResolvedRole, 'prompt'>, extra = ''): string {
   return `${FACTORY_NORMS}\n\n# Your role\n\n${role.prompt.trim()}${extra}`;
 }
 
-/** What a run passes with `--agents` (a file) and selects with `--agent` (Claude Code 2.1.281 and later). */
-export function runAgentDefinition(role: ResolvedRole, extra = ''): Record<string, Record<string, unknown>> {
+/** An empty main-agent prompt preserves the native system prompt; role context is appended separately. */
+export function runAgentDefinition(role: ResolvedRole): Record<string, Record<string, unknown>> {
   return {
     [agentName(role.id)]: {
       description: `${role.name}: ${role.id} role of the software factory.`,
-      prompt: agentPrompt(role, extra),
+      prompt: '',
       ...(role.model ? { model: role.model } : {}),
       ...(role.effort ? { effort: role.effort } : {}),
     },

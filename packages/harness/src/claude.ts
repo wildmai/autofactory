@@ -100,8 +100,8 @@ const writes = (req: RunRequest) =>
   req.role.group !== 'control' && req.role.permissions.claude.permission_mode !== 'plan';
 
 /**
- * What the CLI on this host supports (docs/decisions/0071, 0072): `agents`, a run's agent definition in an --agents
- * file selected with --agent, and `--effort`; both from 2.1.281. Older CLIs get the role prompt appended instead.
+ * What the CLI on this host supports (0071, 0072, 0111): an empty main agent preserves the native prompt while
+ * --append-system-prompt-file adds Factory context. Older CLIs get the same context through the append text flag.
  */
 export type ClaudeFeatures = { agents: boolean; effort?: boolean };
 
@@ -150,9 +150,16 @@ export function buildClaudeArgv(
     '--verbose',
     '--json-schema',
     JSON.stringify(claudeSchema(req.outputSchema as Record<string, unknown>)),
-    // Docs/decisions/0072: the role's agent (the factory's norms and the role's prompt) is the system prompt.
+    // ADR 0111: never replace the native coding instructions with Factory's shorter role context.
     ...(features.agents
-      ? ['--agents', paths.agentsPath, '--agent', agentName(req.role.id)]
+      ? [
+          '--agents',
+          paths.agentsPath,
+          '--agent',
+          agentName(req.role.id),
+          '--append-system-prompt-file',
+          paths.rolePromptPath,
+        ]
       : ['--append-system-prompt', agentPrompt(req.role, scratchNote(req, paths))]),
     '--permission-mode',
     mode,
@@ -168,7 +175,11 @@ export function buildClaudeArgv(
   argv.push('--strict-mcp-config', '--settings', paths.settingsPath);
   if (req.role.model) argv.push('--model', req.role.model);
   if (req.role.effort && features.effort) argv.push('--effort', req.role.effort);
-  if (resumeSessionId) argv.push('--resume', resumeSessionId);
+  if (resumeSessionId) {
+    argv.push('--resume', resumeSessionId);
+    // Existing sessions may have recorded the old replacement prompt. Rebuild before continuing their work.
+    if (features.agents) argv.push('--system-prompt-snapshot', 'off');
+  }
   return argv;
 }
 
@@ -409,7 +420,7 @@ export class ClaudeCodeAdapter extends CliAdapter {
       resolve,
       agentPrompt(req.role, extra),
       this.opts.operator,
-      this.features().agents ? runAgentDefinition(req.role, extra) : null,
+      this.features().agents ? runAgentDefinition(req.role) : null,
     );
   }
 

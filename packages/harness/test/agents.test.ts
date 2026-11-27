@@ -33,11 +33,10 @@ describe('agent definitions (docs/decisions/0072)', () => {
       expect(FACTORY_NORMS).toContain(rule);
   });
 
-  it("a run's definition carries the norms, the role prompt, its model and effort", () => {
-    const d = runAgentDefinition(role({ model: 'sonnet', effort: 'high' }), '\n\nscratch')[
-      'factory-backend'
-    ]!;
-    expect(d.prompt).toBe(`${FACTORY_NORMS}\n\n# Your role\n\nYou are the backend developer.\n\nscratch`);
+  it("a run's empty definition preserves the native prompt and carries its model and effort", () => {
+    const d = runAgentDefinition(role({ model: 'sonnet', effort: 'high' }))['factory-backend']!;
+    expect(d.prompt).toBe('');
+    expect(d).not.toHaveProperty('memory');
     expect(d).toMatchObject({ model: 'sonnet', effort: 'high' });
     expect(runAgentDefinition(role())['factory-backend']).not.toHaveProperty('model');
   });
@@ -99,6 +98,7 @@ describe('agent definitions (docs/decisions/0072)', () => {
       'factory-backend',
     ]);
     expect(now).not.toContain('--append-system-prompt');
+    expect(now[now.indexOf('--append-system-prompt-file') + 1]).toBe(paths.rolePromptPath);
     expect(now.slice(now.indexOf('--effort'), now.indexOf('--effort') + 2)).toEqual(['--effort', 'high']);
     const old = buildClaudeArgv(req, paths, null);
     expect(old).not.toContain('--agents');
@@ -107,6 +107,8 @@ describe('agent definitions (docs/decisions/0072)', () => {
     expect(append).toContain('--append-system-prompt');
     expect(append).toContain('--effort');
     expect(old[old.indexOf('--append-system-prompt') + 1]).toContain(FACTORY_NORMS);
+    const resumed = buildClaudeArgv(req, paths, 'previous-session', { agents: true, effort: true });
+    expect(resumed[resumed.indexOf('--system-prompt-snapshot') + 1]).toBe('off');
   });
 
   it('runs a role as its agent on a CLI that has --agents', async () => {

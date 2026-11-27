@@ -1402,3 +1402,28 @@ An orphaned CLI left by the earlier interrupted package replacement was matched 
 Available virtual memory recovered to approximately 1.7 GiB after that cleanup.
 Native Claude project memory outside the Factory home still contained old issue #6 notes, so the affected planner was paused before archiving all 19 native session directories for this exact workspace.
 The latest planner started in a newly created native session with the old memory absent and exactly one native session transcript present.
+
+## autofactory 0.11.25 - Preserve native Claude Code context
+
+Factory main sessions now retain the installed CLI's native system prompt and append the shared Factory norms, role instructions and scratch guidance through `role-prompt.md`.
+Their named agent definitions have empty prompts and no memory override, and modern resumes rebuild the prompt instead of retaining an earlier replacement snapshot.
+See [ADR 0111](decisions/0111-preserve-native-claude-context.md).
+
+Windows command resolution also needed correction: the version probe found npm Claude Code 2.1.325 while raw spawning selected standalone 2.1.201.
+Both detection and execution now resolve the same PATH-selected official package binary.
+The real version-only reproduction now reports 2.1.325 from both paths.
+
+Native CLI and Factory adapter verification used the actual wildcode specification worktree, the Analyst role and the operator's model configuration.
+Recorded request shapes prove that the native 5,579-character core system instruction block is an exact prefix of both the initial and resumed Factory requests.
+The native built-in tool sets match, and both paths used Read, Write and Edit; Factory also invoked Skill.
+The same session continued its file revision and accepted an updated role-only marker in a focused transport check.
+The [sanitized receipt](verification/native-claude-context-2026-11-27.json) records hashes and observations without copying the native system prompt.
+
+The first broad comparison was not byte-identical: the native run omitted a requested blank line and the first broad resume ignored a report-marker instruction, despite that instruction being present in the recorded system context.
+Semantic file behavior matched, and the focused context check returned the marker correctly.
+These observations do not establish identical stochastic outputs or guarantee instruction compliance.
+Operator MCP services that the Analyst role does not grant remain excluded.
+
+Repository lint, type checking, production build and npm packaging passed.
+No unit suite was run, following the user's instruction.
+Installed 0.11.25 matches the packaged bundle, and the real issue #43 was resumed through its normal command.

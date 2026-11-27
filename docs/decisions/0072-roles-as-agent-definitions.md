@@ -1,4 +1,6 @@
-# 0072 — Roles as Claude Code agent definitions
+# 0072 - Roles as Claude Code agent definitions
+
+The main-session system-prompt replacement described here is superseded by [0111](0111-preserve-native-claude-context.md).
 
 Status: accepted. Changes section 8.1 (how a Claude Code run gets its role) and section 8.3 (what a briefing holds).
 

@@ -80,7 +80,7 @@ export type CliAdapterOptions = {
   container?: ContainerOptions;
   /** Where the operator's Claude and Codex config live (defaults: ~/.claude, ~/.claude.json, ~/.codex). */
   operator?: OperatorConfig;
-  /** Claude Code: run a role as its agent where the CLI can (docs/decisions/0072); false appends its prompt. */
+  /** Claude Code: select an empty main agent and append role context (0111); false uses the legacy text append. */
   agentDefinitions?: boolean;
   /** Docs/decisions/0081: the orchestrator's `gh` broker; without one, agents' `gh` has no login at all. */
   ghBroker?: GhBrokerLink;

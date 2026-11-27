@@ -49,6 +49,15 @@ Only that verified process tree was terminated.
 Available virtual memory increased from roughly 0.4 GiB to 1.7 GiB while the current planner remained running.
 Future service replacements must wait for queued cancellation to finish before terminating the service process.
 
+The planner also exposed a second cleanup boundary: Claude's native project memory survived outside the Factory home.
+It successfully read an old `MEMORY.md` dated November 12 with notes about old issue #6.
+The affected run was paused and its cancellation completed before moving any native files.
+All 19 native session directories matching this exact wildcode workspace were moved into the existing archive's `native-claude` directory.
+Source and destination paths were validated before the move; global Claude settings and other projects were retained.
+The old native `MEMORY.md` is absent from the active path.
+The latest run `01a21ab2-9626-7208-9afe-7ca314911f49` started at 01:50:41 UTC with a newly created native session and exactly one session transcript in the recreated project directory.
+Its session identifier and clean-memory observations are recorded in the live receipt's `nativeProjectReset` section.
+
 The console opened directly without login, displayed the new issue and showed an active supervisor after resume.
 Its Agent tab displays only “No plan yet” during supervisor planning, which limits visibility of the very first run.
 That console limitation remains a follow-up issue.
@@ -59,7 +68,8 @@ The final installed version is 0.11.24 from the locally built npm tarball.
 Its installed CLI bundle and packaged CLI bundle have identical SHA-256 `2f485da7636bf3ff8d7e40ac1323f92c9b746fde0ea82abf1787b9b4e1fd5538`.
 The resume command queued its supervisor directly and run `01a21aae-7bbd-79bb-8459-8d926fec73dd` started at 01:46:12 UTC.
 A delayed cancellation job carrying the earlier 01:41:18 UTC pause cutoff completed with `killed=0` and `marked=0`.
-That same newer run remained running and continued reading skills, inspecting the clean repository and fetching reference material.
+That same newer run remained running after the delayed job and continued reading skills, inspecting the clean repository and fetching reference material.
+It was subsequently paused for the native-memory cleanup described above, and the latest clean session is now planning.
 Its materialized settings contain the absolute Factory credential denies and its recorded transcript contains none of the known configured credential values.
 The [sanitized live receipt](clean-wildcode-live-2026-11-27.json) preserves these observations.
 

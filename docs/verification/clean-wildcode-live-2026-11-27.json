@@ -24,5 +24,16 @@
   "delayedPauseJob": "763d0f64-7296-404e-8dc8-d21d08362cfb",
   "delayedPauseCutoff": "2026-11-27T01:41:18.521Z",
   "delayedPauseKilled": 0,
-  "delayedPauseMarked": 0
+  "delayedPauseMarked": 0,
+  "nativeProjectReset": {
+    "archivedProjectDirectories": 19,
+    "oldMemoryPresent": false,
+    "newNativeSessionFiles": 1,
+    "runId": "01a21ab2-9626-7208-9afe-7ca314911f49",
+    "sessionId": "abf5496c-a567-4264-ac6d-73206e286874",
+    "startedAt": "2026-11-27T01:50:41.190Z",
+    "observedAt": "2026-11-27T01:51:21.463Z",
+    "status": "running",
+    "knownProjectCredentialInTranscript": false
+  }
 }

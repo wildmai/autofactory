@@ -1400,3 +1400,5 @@ No unit tests were executed during this follow-up.
 The current website issue still requires actual implementation and final acceptance.
 An orphaned CLI left by the earlier interrupted package replacement was matched to its failed run and stopped without touching the current planner or unrelated applications.
 Available virtual memory recovered to approximately 1.7 GiB after that cleanup.
+Native Claude project memory outside the Factory home still contained old issue #6 notes, so the affected planner was paused before archiving all 19 native session directories for this exact workspace.
+The latest planner started in a newly created native session with the old memory absent and exactly one native session transcript present.

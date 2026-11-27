@@ -260,7 +260,7 @@ describe('a team toward one objective (0066)', () => {
           when: { prompt_includes: 'Mode: recover' },
           sleep_ms: 3000,
           report: decision({
-            action: 'escalate',
+            action: 'investigate',
             reason: 'Need the test result.',
             investigate: { role: null, request: 'Run node --test tests/*.test.js and report what fails.' },
           }),

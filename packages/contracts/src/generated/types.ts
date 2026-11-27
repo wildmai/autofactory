@@ -92,12 +92,15 @@ criterion_id: (string | null)
 }
 
 export interface Decision {
-action: ("accept" | "rework" | "replan" | "retry" | "escalate")
+/**
+ * Select investigate only when a worker must obtain missing evidence before a final decision. Every other action is a final decision.
+ */
+action: ("accept" | "rework" | "replan" | "retry" | "escalate" | "investigate")
 reason: string
 rework_instructions: (string | null)
 question_for_human: (string | null)
 /**
- * Docs/decisions/0067: a command or fact the supervisor needs, for a worker agent to find out; null when none.
+ * A worker request used only when action is investigate. Set null for every final decision; do not put a no-investigation explanation here.
  */
 investigate: ({
 /**

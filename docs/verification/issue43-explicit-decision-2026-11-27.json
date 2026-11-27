@@ -1,0 +1,76 @@
+{
+  "observedAt": "2026-11-27T04:07:30.126Z",
+  "version": "0.11.26",
+  "workItemId": "01a21ad5-1461-71f2-92ea-fdacbce27014",
+  "issue": 43,
+  "installedBundleSha256": "c8e2f563f5bfc4372f5348b864b8f4c233d0fa04ab1a5949d568c6d1a6857172",
+  "installedMatchesPackaged": true,
+  "previousAmbiguousOutputs": [
+    {
+      "runId": "01a21b08-ac16-712d-8b84-724739631962",
+      "action": "accept",
+      "investigationRequest": "无需要调查的事项：六条 AC 已由我直接核对 docs/specs/md-reader.md 全文确认，工厂检查（Run succeeded / forbidden_paths=ok）已通过，判分输入被截断是工厂侧现象、无需工人代跑任何命令。"
+    },
+    {
+      "runId": "01a21b0d-71e4-7ba7-96a7-df6e0eb478cc",
+      "action": "accept",
+      "investigationRequest": "无需进一步调查：六条 AC 已由监督者直接通读 docs/specs/md-reader.md 全文逐条核对（file:line 证据见 reason），工厂检查 Run succeeded / forbidden_paths=ok 已通过，判分输入截断属工厂侧现象而非工件缺陷，无剩余待查事实。"
+    },
+    {
+      "runId": "01a21b0f-197d-7f74-839e-867b9b665e59",
+      "action": "accept",
+      "investigationRequest": "无需进一步调查：六条 AC 已由监督者直接通读 docs/specs/md-reader.md 全文逐条核对（file:line 证据见 reason），工厂检查 Run succeeded / forbidden_paths=ok 已通过，判分输入截断属工厂侧现象而非工件缺陷，无剩余待查事实。"
+    }
+  ],
+  "verifiedDecision": {
+    "runId": "01a21b2d-c5e2-72e3-9ece-e5095c09ac35",
+    "status": "succeeded",
+    "action": "accept",
+    "unusedInvestigation": {
+      "role": "",
+      "request": ""
+    }
+  },
+  "taskStates": [
+    {
+      "key": "T1-spec",
+      "state": "accepted",
+      "cycle": 1
+    },
+    {
+      "key": "T2-contract",
+      "state": "running",
+      "cycle": 1
+    },
+    {
+      "key": "T3-backend",
+      "state": "pending",
+      "cycle": 1
+    },
+    {
+      "key": "T4-frontend",
+      "state": "pending",
+      "cycle": 1
+    },
+    {
+      "key": "T5-tester",
+      "state": "pending",
+      "cycle": 1
+    },
+    {
+      "key": "T6-reviewer",
+      "state": "pending",
+      "cycle": 1
+    }
+  ],
+  "persistedDecisions": [
+    {
+      "taskId": "01a21ae6-2139-7ab2-8e9b-9c0f3abfec23",
+      "action": "accept",
+      "ruleId": "R8",
+      "decidedBy": "supervisor"
+    }
+  ],
+  "unitTestsRun": false,
+  "websiteAccepted": false
+}

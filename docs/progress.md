@@ -1427,3 +1427,22 @@ Operator MCP services that the Analyst role does not grant remain excluded.
 Repository lint, type checking, production build and npm packaging passed.
 No unit suite was run, following the user's instruction.
 Installed 0.11.25 matches the packaged bundle, and the real issue #43 was resumed through its normal command.
+
+## autofactory 0.11.26 - Continue issue #43 without redundant investigations
+
+The live service stopped after PostgreSQL failed shared-memory allocation with Windows error 1455.
+The existing database was recovered and the same work item resumed; its data was not reset.
+Current host resource availability permitted restart, but no permanent host-memory fix is claimed.
+
+The real T1-spec task had remained in `deciding` after three supervisor outputs selected acceptance while carrying investigation objects whose requests said that no more investigation was needed.
+Factory dispatched those objects before honoring the final action and launched unnecessary tester and Analyst work.
+The decision contract now provides an explicit `investigate` action, and only that action can dispatch an investigation worker.
+Final decisions reach Act with their unused investigation field normalized to null.
+Failed-check acceptance guards remain unchanged.
+See [ADR 0112](decisions/0112-explicit-investigation-action.md).
+
+Installed 0.11.26 matches the packaged bundle, and the actual issue resumed through its normal command.
+Supervisor run 01a21b2d-c5e2-72e3-9ece-e5095c09ac35 selected acceptance, T1-spec became accepted, and T2-contract started automatically.
+The [live receipt](verification/issue43-explicit-decision-2026-11-27.json) records the prior ambiguous outputs and the real state progression.
+Type checking, repository lint, production build and packaging passed; no Factory unit suite was run.
+The website's implementation and final end-to-end acceptance are still pending.

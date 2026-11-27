@@ -349,8 +349,9 @@ function claimsEveryCriterion(i: ActInput): boolean {
 
 /** R8: apply the supervisor's action, but never accept with a failed check. */
 export function applySupervisorDecision(decision: Decision, checksOk: boolean): ActOutcome {
+  if (decision.action === 'investigate') throw new Error('An investigation is not a final Act decision.');
   // The agent reads the decision's reason as the supervisor's note, so rework instructions travel in it.
-  let d = decision;
+  let d = { ...decision, action: decision.action };
   const base = { decidedBy: 'supervisor' as const, reworkNote: d.rework_instructions };
   if (d.action === 'rework' && d.rework_instructions) d = { ...d, reason: withInstructions(d) };
   if (d.action === 'accept' && !checksOk) {
@@ -414,6 +415,8 @@ export function applyRecovery(d: Decision, i: ActInput, escalation: ActDecision)
   const from = `Recovered from an escalation (${escalation.reason})`;
   const checksOk = i.checks.every((c) => c.ok || !c.required);
   switch (d.action) {
+    case 'investigate':
+      throw new Error('An investigation is not a final recovery decision.');
     case 'accept':
       if (i.run.status === 'succeeded' && checksOk)
         return decide('accept', 'R14', `${from}: ${d.reason}`, base);

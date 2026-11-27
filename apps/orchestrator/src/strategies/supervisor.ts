@@ -142,8 +142,8 @@ const ESCALATE_RULE =
   'Escalate only when the issue lacks information that only its author can give, and put that one question in question_for_human. Do not escalate to pick between ways to continue, for a tool or permission the agent lacked, or for evidence it could not attach: choose the action yourself.';
 // Docs/decisions/0066: the supervisor judges from the facts; it does not redo the agent's or Jev's work.
 const JUDGE_RULE =
-  "Decide from the facts above: the agent's evidence per criterion, Jev's answers, the factory's own check results and the change's patch. Read the patch before opening any file, and open a file only for what the patch does not show. You do not run commands. When a decision needs one run or a fact found (a test run, a reproduction, a log, a GitHub fact), set `investigate` to the worker role to ask (null: the tester) and the request; an agent does it in the task's work and you decide again with its answer. Otherwise set investigate to null. Do not re-investigate what the facts already show; when the agent's own evidence is missing, that is a rework that says what to prove. A problem with the factory's settings, tools or permissions, or with the plan itself, is not the agent's to fix by reworking: replan (a role or split that can do it) or escalate it.";
-const DECIDE_RULES = `## Rules\n\n${JUDGE_RULE}\n\nPick accept, rework, replan, retry or escalate. Never accept when a required check failed. Give rework instructions when you choose rework. ${ESCALATE_RULE}`;
+  "Decide from the facts above: the agent's evidence per criterion, Jev's answers, the factory's own check results and the change's patch. Read the patch before opening any file, and open a file only for what the patch does not show. You do not run commands. When a decision needs one run or a fact found (a test run, a reproduction, a log, a GitHub fact), choose action investigate and set `investigate` to the worker role to ask (null: the tester) and the request; an agent does it in the task's work and you decide again with its answer. For every final action, set investigate to null. Never put 'no further investigation' or similar explanatory text in an investigation request. Do not re-investigate what the facts already show; when the agent's own evidence is missing, that is a rework that says what to prove. A problem with the factory's settings, tools or permissions, or with the plan itself, is not the agent's to fix by reworking: replan (a role or split that can do it) or escalate it.";
+const DECIDE_RULES = `## Rules\n\n${JUDGE_RULE}\n\nPick accept, rework, replan, retry or escalate for a final decision; pick investigate only for missing evidence. Never accept when a required check failed. Give rework instructions when you choose rework. ${ESCALATE_RULE}`;
 const RECOVER_RULES = `## Rules\n\n${JUDGE_RULE}\n\nThe factory would escalate this task (the reason is in the facts). Finish the work without a person instead:\n- accept: the run succeeded, every required check passed, and the work is good enough; evidence that is missing can be proven by a later task.\n- rework: give the agent exact instructions. Answer its open questions yourself with best practice and the issue text, and say how to get around what blocked it.\n- retry: the failure looks transient.\n- replan: the task cannot succeed as planned (wrong role, a tool the role does not have, a wrong split). Say in the reason what the new plan must change.\n${ESCALATE_RULE}`;
 
 /**
@@ -432,14 +432,17 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
             : null,
         );
       const out = r.output as Decision;
-      if (item.kind === 'question' && out.investigate)
+      // ADR 0112: the explicit action selects the branch; optional placeholder text cannot dispatch work.
+      if (out.action !== 'investigate') return { decision: { ...out, investigate: null }, runId: r.runId };
+      if (item.kind === 'question')
         return escalate(
           'The answer-only decision requested an investigation outside the supplied evidence.',
           r.runId,
         );
       const ask =
         done.length && out.investigate?.request.trim() ? 'refused' : nextInvestigation(out.investigate, done);
-      if (ask === 'none') return { decision: out, runId: r.runId };
+      if (ask === 'none')
+        return escalate('The supervisor selected investigate without a concrete worker request.', r.runId);
       if (ask === 'refused')
         return escalate(
           `The supervisor used its investigation for this decision and requested more evidence (${out.investigate?.request ?? ''}). The existing evidence is in the ledger.`,

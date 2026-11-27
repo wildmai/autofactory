@@ -1,4 +1,6 @@
-# 0067 — The supervisor has an agent run the commands it needs
+# 0067 - The supervisor has an agent run the commands it needs
+
+Decision dispatch now requires the explicit `investigate` action described in [0112](0112-explicit-investigation-action.md).
 
 Status: accepted. Changes section 11 (the supervisor's modes) and section 12 (`plan` and `decision` gain
 `investigate`). Builds on 0066.

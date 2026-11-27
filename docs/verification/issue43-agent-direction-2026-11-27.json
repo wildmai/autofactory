@@ -1,0 +1,31 @@
+{
+  "at": "2026-11-27T05:19:24.321Z",
+  "version": "0.11.28",
+  "workItemId": "01a21ad5-1461-71f2-92ea-fdacbce27014",
+  "state": "paused",
+  "cycle": 6,
+  "evidence": {
+    "path": "E:\\ai\\open\\wildcode\\workspace\\projects\\wildcode\\memory\\01a21ad5-1461-71f2-92ea-fdacbce27014\\task-evidence\\01a21ae6-213d-75f3-badd-3a98a8792aed\\86b5ed64efa211ef17e6603057f66cd8b72179a5f26632a706d1696011cced80.md",
+    "bytes": 387871,
+    "hashVerified": true,
+    "containsInitialMinorSearch": true,
+    "containsAllThreeCycle3Findings": true,
+    "containsLatestAttempt": true,
+    "knownConfiguredSecretsPresent": false
+  },
+  "sameCycleReplay": {
+    "source": "actual cycle 3 ledger, read only",
+    "checks": [
+      {
+        "name": "contract_alignment",
+        "summaryChars": 2266,
+        "detailChars": 2508
+      }
+    ],
+    "includesCycle3FrontMatter": true,
+    "includesCycle3Dto": true,
+    "staleCycle2TitleInput": false
+  },
+  "unitTestsRun": false,
+  "websiteAccepted": false
+}

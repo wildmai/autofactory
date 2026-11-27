@@ -1,4 +1,5 @@
 kind: feature
+enforcement: recommended
 description: A new capability, or a change users will notice.
 default_chain: analyst spec if readiness < 4 → architect contract docs and alignment check → frontend and backend in parallel → tester → reviewer → deployer preview
 requires: [tester, reviewer]

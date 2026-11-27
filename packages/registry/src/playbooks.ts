@@ -14,6 +14,8 @@ export const ORDER_RULES = [
 /** config/playbooks/<kind>.yaml (section 11.2). */
 export const PlaybookSchema = z.object({
   kind: z.string(),
+  /** Legacy and customized playbooks remain mandatory unless explicitly made advisory. */
+  enforcement: z.enum(['required', 'recommended']).default('required'),
   description: z.string().default(''),
   requires: z.array(z.string()).default([]),
   order_rules: z.array(z.enum(ORDER_RULES)).default([]),

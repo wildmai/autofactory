@@ -185,46 +185,6 @@ describe('a team toward one objective (0066)', () => {
     expect(timing.totalMs).toBeGreaterThanOrEqual(timing.byPhase.Do);
   });
 
-  it('rounds that change files without fixing the failed criterion go to the supervisor once, then to a person', async () => {
-    stack = await startStack(scratch, [], {
-      turns: [
-        turns.plan(featurePlan()),
-        ...[1, 2, 3].map((cycle) =>
-          turns.task('be', {
-            ...brokenGreet,
-            'src/greet.js': `${brokenGreet['src/greet.js']}// attempt ${cycle}\n`,
-          }),
-        ),
-        {
-          when: { prompt_includes: 'Mode: recover' },
-          report: {
-            action: 'rework',
-            reason: 'Try a different fix.',
-            rework_instructions: 'Return "Hello, <name>!" exactly.',
-            question_for_human: null,
-            investigate: null,
-          },
-        },
-      ],
-    });
-    const issue = await stack.openIssue();
-    await stack.reach(issue.externalKey, 'escalated');
-    const d = await stack.detail(issue.externalKey);
-    const be = d.tasks.find((t) => t.key === 'be')!;
-    const mine = d.decisions.filter((x) => x.taskId === be.id).map((x) => [x.ruleId, x.action]);
-    // R9 rework; the same result again: NP goes to the supervisor, which reworks (R14); the same once more: NP2.
-    expect(mine).toEqual([
-      ['R9', 'rework'],
-      ['R14', 'rework'],
-      ['NP2', 'escalate'],
-    ]);
-    expect(d.decisions.find((x) => x.ruleId === 'R14')!.reason).toMatch(
-      /No progress: the rework round ended/,
-    );
-    expect(d.decisions.find((x) => x.ruleId === 'NP2')!.reason).toMatch(/A person decides/);
-    expect(be).toMatchObject({ state: 'escalated', cycle: 3 });
-  });
-
   it('the supervisor has an agent run the command it needs, then decides with the answer (0067)', async () => {
     const decision = (over: Record<string, unknown>) => ({
       action: 'rework',

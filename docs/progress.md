@@ -1464,3 +1464,47 @@ Installed 0.11.27 matches the packaged bundle by SHA-256.
 The normal retry command was accepted and the same issue returned from escalated to in_progress with an actual Architect run on Claude Code 2.1.325.
 No Factory unit suite was run.
 The next contract check and the website's final acceptance remain unverified at this milestone.
+
+## autofactory 0.11.28 - Agent direction and continuous task evidence
+
+Workers and coordinators receive references to complete ledger snapshots, and rework selects feedback from the latest checked attempt.
+The agent chooses semantic recovery from the evidence while required checks still guard acceptance.
+Seed feature and bug playbooks offer advisory strategies, and existing playbook files retain their configured enforcement.
+Task execution and recovery respect a paused parent work item.
+Real #43 ledger replay verified same-cycle feedback and complete historical review findings.
+See [ADR 0114](decisions/0114-agent-direction-and-continuous-evidence.md) and the [pre-resume receipt](verification/issue43-agent-direction-2026-11-27.json).
+The operator replaced the test issue with GH #54 before a website delivery was verified on #43.
+
+## autofactory 0.11.29 - Release executable plans without redundant probes
+
+The fresh GH #54 run spent over an hour in planning with zero tasks.
+Three returned plans already contained tasks but carried an investigation explanation that said no probe was necessary.
+Factory launched three redundant probes, and an empty no_change value caused another plan rejection.
+Recorded plan outputs now pass schema validation with investigation cleared and blank no_change normalized to null.
+Independent probes are reserved for a fact that prevents assigning any useful task.
+Planning uses medium effort with an eight-minute invocation limit.
+See [ADR 0115](decisions/0115-validate-completed-plans-before-investigation.md).
+
+The live role configuration listed Write and Edit while the CLI used plan mode and explicitly denied both tools.
+The installed console now displays the read-only mode and labels these saved rules inactive.
+Browser verification confirmed the displayed mode and prevented adding Write to the control role's allow list.
+Lint, the production build and packaging passed.
+The installed bundle matches the packaged SHA-256, and #54 remained paused through restart until an explicit resume command.
+The next supervisor invocation completed in 282.838 seconds and installed six tasks without launching a pre-plan investigation.
+The backend bootstrap worker started on the same work item.
+The operator then clarified that the Supervisor must be able to use Claude Code's native plan files.
+
+## autofactory 0.11.30 - Keep native plan file tools available
+
+An isolated real Claude Code 2.1.325 invocation in Plan mode created and edited its designated plan file with Write and Edit.
+The Supervisor's native planning path no longer injects blanket denies for those two tools.
+Published deny rules still take precedence.
+A Supervisor configured with a writable workspace and an editing mode works in a detached checkout using its published rules.
+The role editor explains both modes.
+See [ADR 0116](decisions/0116-preserve-native-supervisor-plan-files.md).
+Both permission paths passed with the real Factory Claude adapter.
+The installed package matched its build by SHA-256.
+The console showed the published Plan mode and its native plan-file behavior.
+GH #54 resumed with the same six tasks.
+The interrupted bootstrap attempt entered recovery and a new backend invocation started for the same task.
+See the [GH #54 verification receipt](verification/issue54-supervisor-2026-11-27.json).

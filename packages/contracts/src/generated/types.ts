@@ -40,6 +40,15 @@ request: string
 }
 
 export interface WorkReport {
+/**
+ * A proposed change of method or coordination when the assigned outcome is not yet proven. This does not grant permissions or change the plan. Null or omitted when no coordination is needed.
+ */
+next_step?: ({
+goal_gap: string
+action: string
+reason: string
+expected_evidence: string
+} | null)
 status: ("done" | "partial" | "blocked")
 summary: string
 files_changed: string[]
@@ -92,6 +101,15 @@ criterion_id: (string | null)
 }
 
 export interface Decision {
+/**
+ * The agent's assessment of the goal gap, observed evidence and chosen next action. Historical decisions may omit it.
+ */
+assessment?: ({
+goal_gap: string
+observed_change: string
+next_action: string
+expected_evidence: string
+} | null)
 /**
  * Select investigate only when a worker must obtain missing evidence before a final decision. Every other action is a final decision.
  */

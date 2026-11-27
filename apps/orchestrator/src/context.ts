@@ -309,6 +309,7 @@ export function smallIssue(
   config: FactoryConfig,
 ): boolean {
   const checkerOn = config.policies.checker && !['question', 'idea'].includes(item.kind ?? '');
+  if (playbook?.enforcement === 'recommended') return false;
   return isSmallIssue(
     playbook,
     item.triage as { size?: string | null; highRisk?: boolean } | null,

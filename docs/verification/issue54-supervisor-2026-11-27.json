@@ -1,0 +1,84 @@
+{
+  "issue": 54,
+  "workItemId": "01a21bc1-f44c-724b-aa56-6452e3c68cca",
+  "before": {
+    "version": "0.11.28",
+    "taskCount": 0,
+    "longestPlannerMinutes": 31.13,
+    "redundantInvestigationCount": 3,
+    "publishedSupervisor": {
+      "version": 3,
+      "claudePermissionMode": "plan",
+      "configuredAllows": ["Write", "Edit"],
+      "effectiveFullToolDenies": ["Write", "Edit"]
+    }
+  },
+  "planningAfter": {
+    "version": "0.11.29",
+    "runId": "01a21c14-8238-7441-9707-0b9bdef93580",
+    "durationSeconds": 282.838,
+    "taskCount": 6,
+    "prePlanInvestigations": 0,
+    "firstWorkerTask": "bootstrap",
+    "firstWorkerRunId": "01a21c18-ec50-7fcc-b237-38a433d14965"
+  },
+  "permissionProbes": {
+    "version": "0.11.30",
+    "claudeCodeVersion": "2.1.325",
+    "nativePlan": {
+      "permissionMode": "plan",
+      "planFileCreatedWithWrite": true,
+      "planFileUpdatedWithEdit": true,
+      "permissionDenials": 0
+    },
+    "disposableCheckout": {
+      "permissionMode": "acceptEdits",
+      "allowedTools": ["Read", "Write", "Edit"],
+      "retainedExplicitFileRules": ["Write(blocked.txt)", "Edit(blocked.txt)"],
+      "fixtureEdited": true
+    }
+  },
+  "factoryUnitSuiteRun": false,
+  "websiteAccepted": false,
+  "installed": {
+    "version": "0.11.30",
+    "bundleSha256": "821eb991bb8f4753d2562edabe8b976c415f1c1b0b8b5d59736e6a9d0d4733dc",
+    "bundleMatchesPackage": true,
+    "resumeAccepted": true,
+    "state": "in_progress",
+    "active": [],
+    "tasks": [
+      {
+        "key": "bootstrap",
+        "state": "deciding"
+      },
+      {
+        "key": "spec",
+        "state": "pending"
+      },
+      {
+        "key": "contract",
+        "state": "pending"
+      },
+      {
+        "key": "backend",
+        "state": "pending"
+      },
+      {
+        "key": "frontend",
+        "state": "pending"
+      },
+      {
+        "key": "tester",
+        "state": "pending"
+      }
+    ],
+    "consoleNativePlanModeVerified": true,
+    "resumedWorker": {
+      "id": "01a21c1e-8147-710b-9f8f-7ea3b272f052",
+      "task": "bootstrap",
+      "role": "backend",
+      "status": "running"
+    }
+  }
+}

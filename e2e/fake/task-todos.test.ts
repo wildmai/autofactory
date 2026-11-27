@@ -245,58 +245,6 @@ it('compares step checkpoints on timeout and recovers an older report across an 
   ]);
 });
 
-it('keeps an unchanged goal stalled when a supervised replan merely removes a TODO', async () => {
-  stack = await startStack(scratch, [], {
-    turns: [
-      turns.plan(parent),
-      {
-        when: { prompt_includes: 'Mode: task execution be\n' },
-        report: { ...parent, tasks: [step('a'), step('b', ['a'])] },
-      },
-      { when: { prompt_includes: 'Mode: task execution be\n' }, report: { ...parent, tasks: [step('a')] } },
-      { ...execution('a', {}), times: 8 },
-      {
-        when: { prompt_includes: 'Mode: recover' },
-        times: 8,
-        report: {
-          action: 'rework',
-          reason: 'Focus on the first behavior.',
-          rework_instructions: 'Use a single implementation step.',
-          question_for_human: null,
-          investigate: null,
-        },
-      },
-    ],
-  });
-  const adapter = stack.app.ctx.harnesses.claude_code;
-  const run = adapter.run.bind(adapter);
-  adapter.run = async (req, publish, signal) => {
-    const result = await run(req, publish, signal);
-    return req.prompt.includes('Execute only step a.')
-      ? { ...result, status: 'timeout', error: 'timed out without implementation', output: null }
-      : result;
-  };
-  const issue = await stack.openIssue();
-  await expect
-    .poll(
-      async () => {
-        const d = await stack!.detail(issue.externalKey);
-        const backend = d.tasks.find((task) => task.key === 'be');
-        return d.decisions.filter((decision) => decision.taskId === backend?.id).length;
-      },
-      { timeout: 90_000 },
-    )
-    .toBeGreaterThanOrEqual(3);
-  const d = await stack.detail(issue.externalKey);
-  const backend = d.tasks.find((task) => task.key === 'be')!;
-  expect(
-    d.decisions
-      .filter((decision) => decision.taskId === backend.id)
-      .slice(0, 3)
-      .map((decision) => decision.ruleId),
-  ).toEqual(['R2', 'R14', 'NP2']);
-});
-
 it.each([false, true])(
   'resumes the first unverified TODO and preserves its predecessor (missing session %s)',
   async (missingSession) => {

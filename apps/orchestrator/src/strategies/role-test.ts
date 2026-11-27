@@ -5,7 +5,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { getSchema } from '@factory/contracts';
 import { appendEvent } from '@factory/db';
-import { throttleEvents } from '@factory/harness';
+import { supervisorWriteConfigured, throttleEvents } from '@factory/harness';
 import { getRoleVersion, loadSkills, resolveRole, tierModel } from '@factory/registry';
 import { type AppContext, loadProject, sandboxFor, storeRunLog } from '../context';
 import { agentEnv } from '../jobs/work';
@@ -69,6 +69,11 @@ export async function roleTestJob(
         projectSlug: project.slug,
         cwd: dir,
         role,
+        supervisorWorkspace: supervisorWriteConfigured(role)
+          ? 'isolated-write'
+          : role.id === 'supervisor' && role.harness === 'claude_code'
+            ? 'native-plan'
+            : undefined,
         prompt: sampleTaskPrompt(data.task),
         outputSchema: getSchema(role.outputSchema),
         timeoutMs: role.budget.max_minutes * 60_000,

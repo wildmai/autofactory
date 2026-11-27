@@ -25,6 +25,7 @@ import { CostField } from '../components/ui';
 const RULE_KINDS = ['allow', 'ask', 'deny'] as const;
 const RULE_LABEL = { allow: 'Allow', ask: 'Ask a person', deny: 'Deny' } as const;
 const RULE_TONE = { allow: 'tone-ok', ask: 'tone-warn', deny: 'tone-fail' } as const;
+const CONTROL_WRITE_RULE = /^\s*(Write|Edit|MultiEdit|NotebookEdit)\s*(?:\(|$)/;
 
 type Draft = { spec: RoleSpec; prompt: string; note: string };
 const SCHEMAS = ['work_report', 'review', 'plan', 'decision', 'triage'];
@@ -150,9 +151,21 @@ function Editor({ role }: { role: Role }) {
   const nextVersion = role.draft?.version ?? (versions.data?.[0]?.version ?? role.currentVersion) + 1;
   const harness = d.spec.harness;
   const defaultModel: string | null = project?.config?.harnesses?.[harness]?.model ?? null;
-  const permission =
-    harness === 'claude_code' ? d.spec.permissions.claude.permission_mode : d.spec.permissions.codex.sandbox;
   const control = d.spec.group === 'control';
+  const configurableSupervisor = role.id === 'supervisor' && harness === 'claude_code';
+  const fixedReadOnly = control && !configurableSupervisor;
+  const nativePlan =
+    configurableSupervisor &&
+    (d.spec.workspace === 'readonly_checkout' ||
+      !['default', 'acceptEdits'].includes(d.spec.permissions.claude.permission_mode));
+  const permission =
+    harness === 'claude_code'
+      ? fixedReadOnly
+        ? 'plan'
+        : d.spec.permissions.claude.permission_mode
+      : fixedReadOnly
+        ? 'read-only'
+        : d.spec.permissions.codex.sandbox;
   const open = isUnrestricted(d.spec);
   // Turning it off goes back to what the role had before, or to the defaults if it was saved unrestricted.
   const [before, setBefore] = useState<RoleSpec['permissions']>(
@@ -253,7 +266,7 @@ function Editor({ role }: { role: Role }) {
               disabled={control}
               title={
                 control
-                  ? 'Control roles always run read-only'
+                  ? 'Unrestricted mode is reserved for worker roles'
                   : 'Turn every permission check off, for testing'
               }
               onClick={unrestrict}
@@ -310,6 +323,7 @@ function Editor({ role }: { role: Role }) {
             <select
               className="select"
               value={permission}
+              disabled={fixedReadOnly}
               onChange={(e) =>
                 set({
                   permissions:
@@ -320,7 +334,9 @@ function Editor({ role }: { role: Role }) {
               }
             >
               {PERMISSIONS[harness].map((p) => (
-                <option key={p}>{p}</option>
+                <option key={p} disabled={control && p === 'bypassPermissions'}>
+                  {p}
+                </option>
               ))}
             </select>
           </label>
@@ -328,7 +344,8 @@ function Editor({ role }: { role: Role }) {
             Workspace
             <select
               className="select"
-              value={d.spec.workspace}
+              value={fixedReadOnly ? 'readonly_checkout' : d.spec.workspace}
+              disabled={fixedReadOnly}
               onChange={(e) => set({ workspace: e.target.value as RoleSpec['workspace'] })}
             >
               <option value="worktree">Git worktree</option>
@@ -351,6 +368,20 @@ function Editor({ role }: { role: Role }) {
             </span>
           </label>
         </div>
+        {configurableSupervisor ? (
+          <p className="small muted">
+            {nativePlan
+              ? 'Effective mode: Plan. Claude can write its own plan file unless a deny rule blocks it.'
+              : 'Supervisor file tools use the published rules in an isolated worktree. Assign deliverable changes to a worker.'}
+          </p>
+        ) : (
+          fixedReadOnly && (
+            <p className="small muted">
+              Control runs use read-only access. Assign repository edits to a worker with the appropriate
+              paths.
+            </p>
+          )
+        )}
       </div>
 
       <div className="card" style={{ gap: 10 }}>
@@ -436,7 +467,11 @@ function Editor({ role }: { role: Role }) {
                     set({ tools: { ...d.spec.tools, [k]: (d.spec.tools[k] ?? []).filter((x) => x !== t) } })
                   }
                 >
-                  {t} ×
+                  {t}
+                  {fixedReadOnly && k !== 'deny' && CONTROL_WRITE_RULE.test(t)
+                    ? ' (inactive in control runs)'
+                    : ''}{' '}
+                  ×
                 </button>
               ))}
             </div>
@@ -457,7 +492,7 @@ function Editor({ role }: { role: Role }) {
               key={k}
               type="button"
               className="btn"
-              disabled={!rule.trim()}
+              disabled={!rule.trim() || (fixedReadOnly && k !== 'deny' && CONTROL_WRITE_RULE.test(rule))}
               onClick={() => {
                 set({
                   tools: { ...d.spec.tools, [k]: [...new Set([...(d.spec.tools[k] ?? []), rule.trim()])] },

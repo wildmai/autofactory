@@ -49,9 +49,8 @@ export type ActInput = {
   /** A failed, required contract review has a specific correction or needs an upstream decision. */
   contractFailure?: { reason: string; needsDecision: boolean };
   /**
-   * NP (docs/decisions/0066): the previous decision on this task started another round (rework, retry) and this round
-   * ended without stronger acceptance evidence. `repeated`: the supervisor already chose a way out of the
-   * standstill, and it did not move either.
+   * Mechanical comparison retained as an observation for agent assessment.
+   * The legacy repeated flag never independently requires a human decision.
    */
   noProgress?: { repeated: boolean; what: string } | null;
   /**
@@ -68,6 +67,7 @@ export type ActOutcome =
       ruleId: string;
       reason: string;
       decidedBy: 'rule' | 'supervisor' | 'human';
+      assessment?: Decision['assessment'];
       questions?: string[];
       reworkNote?: string | null;
       /** recheck (F1): the keys of the tasks to reopen. */
@@ -102,31 +102,30 @@ export function topClass(probs: Partial<Record<FailureClass, number>>): { cls: F
   return best;
 }
 
-/**
- * NP and NP2 (docs/decisions/0066): the last round changed nothing, and the rules would start the same kind of round
- * again (rework, retry). Jev's or the supervisor's other answers (replan, accept, escalate) stand: only an identical
- * round is stopped. A rule's round goes to the supervisor for a different way (NP, recovered by R14); the supervisor's
- * own rework in a standstill is its way out once, and when that did not move either, a person decides (NP2).
- */
-export function stopStandstill(o: ActDecision, np: ActInput['noProgress']): ActDecision {
-  if (!np || !['rework', 'retry', 'recheck'].includes(o.action) || o.ruleId === 'R2L') return o;
-  if (np.repeated)
-    return decide(
-      'escalate',
-      'NP2',
-      `No progress again: ${np.what}, after the supervisor's last way out. A person decides: correct the plan with \`/factory replan <note>\`, fix the settings or tools the failures point to, or \`/factory approve\` the work as it is.`,
-    );
-  if (o.decidedBy === 'supervisor') return o;
-  return decide(
-    'escalate',
-    'NP',
-    `No progress: ${np.what}. Another round of the same (${o.action}: ${o.reason}) would spend without moving; choose a different way (other instructions, a replan, accept, or a question for the author).`,
-  );
+/** Mechanical progress comparisons request agent judgment; they never prove a semantic standstill. */
+export function stopStandstill(o: ActOutcome, np: ActInput['noProgress']): ActOutcome {
+  if (
+    !np ||
+    o.kind !== 'decision' ||
+    !['rework', 'retry', 'recheck'].includes(o.action) ||
+    o.ruleId === 'R2L' ||
+    o.decidedBy === 'supervisor'
+  )
+    return o;
+  return { kind: 'need', need: 'supervisor' };
 }
 
 export function decideAct(i: ActInput): ActOutcome {
   const outcome = decideRules(i);
-  return outcome.kind === 'decision' ? stopStandstill(outcome, i.noProgress) : outcome;
+  const next = stopStandstill(outcome, i.noProgress);
+  if (
+    next.kind === 'need' &&
+    next.need === 'supervisor' &&
+    i.supervisorDecision &&
+    outcome.kind === 'decision'
+  )
+    return applyRecovery(i.supervisorDecision, i, outcome);
+  return next;
 }
 
 export const providerBudgetRefused = (error: string | null): boolean => error === 'provider_budget_exceeded';
@@ -169,6 +168,7 @@ function decideRules(i: ActInput): ActOutcome {
   }
 
   if (i.run.error === FIRST_OUTPUT_MISSING) {
+    if (i.supervisorDecision) return applySupervisorDecision(i.supervisorDecision, false);
     const reason =
       'The first-output checkpoint expired without a new change within the task paths. Choose the smallest verifiable change for this task before further investigation.';
     return stopStandstill(decide('rework', 'NP0', reason), i.noProgress ?? { repeated: false, what: reason });
@@ -241,9 +241,12 @@ function decideRules(i: ActInput): ActOutcome {
       questions: i.report.open_questions,
     });
   }
-  if (i.contractFailure) {
-    const { needsDecision, reason } = i.contractFailure;
-    return decide(needsDecision ? 'escalate' : 'rework', 'CONTRACT', `Contract alignment: ${reason}`);
+  if (i.contractFailure || i.report?.next_step) {
+    if (!i.supervisorDecision) return { kind: 'need', need: 'supervisor' };
+    return applySupervisorDecision(
+      i.supervisorDecision,
+      i.checks.every((c) => c.ok || !c.required),
+    );
   }
   // P1 (docs/decisions/0049): the work is done and only went outside the plan's paths, to files policy allows. The
   // project needed those files changed (its own tests, a config next to the code), so the plan scoped the task too
@@ -302,37 +305,9 @@ function decideRules(i: ActInput): ActOutcome {
     if (!i.supervisorDecision) return { kind: 'need', need: 'supervisor' };
     return applySupervisorDecision(i.supervisorDecision, checksOk);
   }
-  // R7 needs act.failure_class
-  if (!i.failureClass) return { kind: 'need', need: 'failure_class' };
-  const top = topClass(i.failureClass);
-  if (top.p < supervisor) {
-    return decide('escalate', 'R7', `Failure class is unclear (top ${top.cls} at ${top.p.toFixed(2)}).`);
-  }
-  // R8 supervisor band
-  const inBand = (p: number) => p >= supervisor && p < auto;
-  if (inBand(top.p) || i.acceptance.some((a) => inBand(a.p))) {
-    if (!i.supervisorDecision) return { kind: 'need', need: 'supervisor' };
-    return applySupervisorDecision(i.supervisorDecision, checksOk);
-  }
-  // R9–R12 confident failure classes
-  if (top.cls === 'implementation_bug') {
-    return decide(
-      'rework',
-      'R9',
-      `Implementation bug (p=${top.p.toFixed(2)}); reworking in cycle ${i.cycle + 1}.`,
-    );
-  }
-  if (top.cls === 'wrong_plan') return decide('replan', 'R10', `The plan is wrong (p=${top.p.toFixed(2)}).`);
-  if (top.cls === 'missing_info') {
-    return decide('escalate', 'R11', `Information is missing (p=${top.p.toFixed(2)}).`, {
-      questions: i.report?.open_questions ?? [],
-    });
-  }
-  if (top.cls === 'flaky_environment') {
-    return decide('retry', 'R12', `Flaky environment (p=${top.p.toFixed(2)}); retrying.`);
-  }
-  // R13
-  return decide('escalate', 'R13', `Nothing else applies: ${top.cls} at ${top.p.toFixed(2)}.`);
+  // Semantic recovery belongs to an agent with the full evidence, not a failure-class threshold.
+  if (!i.supervisorDecision) return { kind: 'need', need: 'supervisor' };
+  return applySupervisorDecision(i.supervisorDecision, checksOk);
 }
 
 /** R5C: a review approves; a work report claims each judged criterion met, with evidence. */
@@ -352,7 +327,11 @@ export function applySupervisorDecision(decision: Decision, checksOk: boolean): 
   if (decision.action === 'investigate') throw new Error('An investigation is not a final Act decision.');
   // The agent reads the decision's reason as the supervisor's note, so rework instructions travel in it.
   let d = { ...decision, action: decision.action };
-  const base = { decidedBy: 'supervisor' as const, reworkNote: d.rework_instructions };
+  const base = {
+    decidedBy: 'supervisor' as const,
+    reworkNote: d.rework_instructions,
+    assessment: d.assessment,
+  };
   if (d.action === 'rework' && d.rework_instructions) d = { ...d, reason: withInstructions(d) };
   if (d.action === 'accept' && !checksOk) {
     return decide('rework', 'R8', `Supervisor accepted, but a required check failed: ${d.reason}`, base);
@@ -410,7 +389,11 @@ export function waitsForPerson(o: ActDecision): boolean {
  * every required check ok; escalate only with a question for the issue's author.
  */
 export function applyRecovery(d: Decision, i: ActInput, escalation: ActDecision): ActDecision {
-  const base = { decidedBy: 'supervisor' as const, reworkNote: d.rework_instructions };
+  const base = {
+    decidedBy: 'supervisor' as const,
+    reworkNote: d.rework_instructions,
+    assessment: d.assessment,
+  };
   // The escalation's rule id is on its own decision row; agents read this reason and must not see rule ids.
   const from = `Recovered from an escalation (${escalation.reason})`;
   const checksOk = i.checks.every((c) => c.ok || !c.required);

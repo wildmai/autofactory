@@ -6,7 +6,6 @@ import {
   applySupervisorDecision,
   decideAct,
   decideHumanApproval,
-  stopStandstill,
   waitsForPerson,
 } from '../src/act';
 
@@ -83,19 +82,6 @@ describe('Act rules (section 6.3)', () => {
       'R2 recovers an interrupted attempt without treating missing usage as a blocker',
       base({ run: { status: 'failed', error: 'orchestrator_restart' }, freeRound: true }),
       'R2:retry',
-    ],
-    [
-      'NP0 asks a supervisor for a new approach after missing first output',
-      base({ run: { status: 'failed', error: 'first_output_missing' } }),
-      'NP:escalate',
-    ],
-    [
-      'NP2 holds after the new approach also produced no output',
-      base({
-        run: { status: 'failed', error: 'first_output_missing' },
-        noProgress: { repeated: true, what: 'no change' },
-      }),
-      'NP2:escalate',
     ],
     [
       'R2L usage limit, after an R2 retry',
@@ -177,13 +163,6 @@ describe('Act rules (section 6.3)', () => {
       }),
       'F1:recheck',
     ],
-    [
-      'F2 not for a task that can change files: the failure class decides',
-      base({
-        review: { verdict: 'request_changes', summary: 's', findings: [] },
-      }),
-      'need:failure_class',
-    ],
     ['F2 not when the read-only task found nothing', base({ readOnly: true }), 'R5:accept'],
     [
       'F2 not for low acceptance answers alone: an approving review goes to the supervisor (0039)',
@@ -201,31 +180,6 @@ describe('Act rules (section 6.3)', () => {
       'R5 ignores a failed optional check',
       base({ checks: [{ name: 'custom:x', ok: false, required: false }] }),
       'R5:accept',
-    ],
-    [
-      'no R5 with a blocker finding',
-      base({
-        review: {
-          verdict: 'request_changes',
-          summary: '',
-          findings: [
-            { severity: 'blocker', file: 'a', line: 1, title: 't', detail: 'd', criterion_id: null },
-          ],
-        },
-      }),
-      'need:failure_class',
-    ],
-    ['no R5 with a partial report', base({ report: report({ status: 'partial' }) }), 'need:failure_class'],
-    [
-      'no R6: a repeated failure class reworks again (0063)',
-      failing({ cycle: 6, failureClass: { implementation_bug: 0.9 } }),
-      'R9:rework',
-    ],
-    ['R7 needs the failure class', failing(), 'need:failure_class'],
-    [
-      'R7 unclear class',
-      failing({ failureClass: { implementation_bug: 0.4, wrong_plan: 0.3 } }),
-      'R7:escalate',
     ],
     ['R8 class in band', failing({ failureClass: { implementation_bug: 0.7 } }), 'need:supervisor'],
     [
@@ -250,27 +204,7 @@ describe('Act rules (section 6.3)', () => {
       }),
       'need:supervisor',
     ],
-    ['R9 implementation bug', failing({ failureClass: { implementation_bug: 0.9 } }), 'R9:rework'],
-    [
-      'R9 has no cycle limit (0063)',
-      failing({ cycle: 40, failureClass: { implementation_bug: 0.9 } }),
-      'R9:rework',
-    ],
-    [
-      'zero cost does not stop a meaningful rework',
-      failing({ failureClass: { implementation_bug: 0.9 }, freeRound: true }),
-      'R9:rework',
-    ],
     ['zero cost does not stop acceptance', base({ freeRound: true }), 'R5:accept'],
-    ['R10 wrong plan', failing({ failureClass: { wrong_plan: 0.85 } }), 'R10:replan'],
-    ['R11 missing info', failing({ failureClass: { missing_info: 0.9 } }), 'R11:escalate'],
-    ['R12 flaky environment', failing({ failureClass: { flaky_environment: 0.9 } }), 'R12:retry'],
-    [
-      'R12 again: no retry limit (0063)',
-      failing({ failureClass: { flaky_environment: 0.9 }, cycle: 4 }),
-      'R12:retry',
-    ],
-    ['R13 out of scope', failing({ failureClass: { out_of_scope: 0.9 } }), 'R13:escalate'],
   ];
   it.each(rows)('%s', (_n, input, expected) => {
     expect(rule(input)).toBe(expected);
@@ -411,20 +345,6 @@ describe('recovering from an escalation (docs/decisions/0022)', () => {
 describe('historical role references do not decide execution (0108)', () => {
   const quota = (spentUsd: number, capUsd: number | null = 20) => ({ role: 'backend', spentUsd, capUsd });
 
-  it('continues rework above the historical role reference', () => {
-    const o = decideAct(failing({ failureClass: { implementation_bug: 0.9 }, quota: quota(20.5) }));
-    expect(o).toMatchObject({ kind: 'decision', action: 'rework', ruleId: 'R9' });
-    expect(o.kind === 'decision' && waitsForPerson(o)).toBe(false);
-  });
-
-  it('still accepts work that passes, and lets rounds go on under the quota or when it is unlimited', () => {
-    expect(rule(base({ quota: quota(25) }))).toBe('R5:accept');
-    expect(rule(failing({ failureClass: { implementation_bug: 0.9 }, quota: quota(19) }))).toBe('R9:rework');
-    expect(rule(failing({ failureClass: { implementation_bug: 0.9 }, quota: quota(500, null) }))).toBe(
-      'R9:rework',
-    );
-  });
-
   it('recovers a run stopped by a retired quota', () => {
     expect(rule(base({ run: { status: 'failed', error: 'role_budget_exceeded' }, quota: quota(20) }))).toBe(
       'R2:retry',
@@ -432,21 +352,7 @@ describe('historical role references do not decide execution (0108)', () => {
   });
 });
 
-describe('zero-cost observations (0108)', () => {
-  it('uses actual implementation evidence instead of missing price information', () => {
-    const o = decideAct(failing({ failureClass: { implementation_bug: 0.9 }, freeRound: true }));
-    expect(o).toMatchObject({ kind: 'decision', action: 'rework', ruleId: 'R9' });
-    expect(o.kind === 'decision' && o.reason).not.toMatch(/spent nothing/);
-    expect(o.kind === 'decision' && o.reason).not.toMatch(/pricing\.codex/);
-  });
-
-  it('leaves escalations and accepts alone', () => {
-    expect(
-      rule(base({ freeRound: true, report: report({ status: 'blocked', open_questions: ['q'] }) })),
-    ).toBe('R4:escalate');
-    expect(rule(failing({ freeRound: true, failureClass: { out_of_scope: 0.9 } }))).toBe('R13:escalate');
-  });
-});
+describe('zero-cost observations (0108)', () => {});
 
 describe('F1 (docs/decisions/0028)', () => {
   it('names every owner once and the problems in the reason', () => {
@@ -509,16 +415,6 @@ describe('P1 (docs/decisions/0049)', () => {
 describe('NP and ENV (docs/decisions/0066)', () => {
   const still = { repeated: false, what: 'the rework round ended with the same files as before it' };
 
-  it('NP: a rule that would start the same round again sends it to the supervisor for a different way', () => {
-    const o = decideAct(failing({ noProgress: still, failureClass: { implementation_bug: 0.95 } }));
-    expect(o).toMatchObject({ kind: 'decision', action: 'escalate', ruleId: 'NP' });
-    if (o.kind !== 'decision') throw new Error('expected a decision');
-    expect(o.reason).toMatch(/No progress: the rework round ended with the same files/);
-    expect(waitsForPerson(o)).toBe(false);
-    // The failure class is asked first: Jev decides, NP only stops an identical round.
-    expect(rule(failing({ noProgress: still }))).toBe('need:failure_class');
-  });
-
   it('retains provider refusal and invalid-report blockers independently of cost', () => {
     expect(
       rule(
@@ -532,88 +428,6 @@ describe('NP and ENV (docs/decisions/0066)', () => {
     ).toBe('ENV:escalate');
     expect(rule(base({ run: { status: 'invalid_output', error: 'schema' }, budgetUsd: 0 }))).toBe(
       'R3:escalate',
-    );
-  });
-
-  it('routes repeated identical owner findings to a different approach even at zero price', () => {
-    expect(
-      rule(
-        base({
-          routedFindings: [{ owner: 'be', file: 'src/greet.js', title: 'same defect' }],
-          freeRound: true,
-          noProgress: still,
-        }),
-      ),
-    ).toBe('NP:escalate');
-  });
-
-  it("NP leaves Jev's and the supervisor's other ways alone, and work that passes", () => {
-    expect(rule(failing({ noProgress: still, failureClass: { wrong_plan: 0.95 } }))).toBe('R10:replan');
-    expect(rule(base({ noProgress: still }))).toBe('R5:accept');
-    const sup: Decision = {
-      action: 'rework',
-      reason: 'r',
-      rework_instructions: 'x',
-      question_for_human: null,
-      investigate: null,
-    };
-    expect(
-      rule(base({ acceptance: [{ id: 'AC1', p: 0.6 }], noProgress: still, supervisorDecision: sup })),
-    ).toBe('R8:rework');
-  });
-
-  it('NP2: the way out did not move either, so a person decides', () => {
-    const o = decideAct(
-      failing({ noProgress: { ...still, repeated: true }, failureClass: { implementation_bug: 0.95 } }),
-    );
-    expect(o).toMatchObject({ action: 'escalate', ruleId: 'NP2' });
-    if (o.kind !== 'decision') throw new Error('expected a decision');
-    expect(o.reason).toMatch(/`\/factory replan <note>`/);
-    expect(waitsForPerson(o)).toBe(true);
-  });
-
-  it('also stops repeated ineffective supervisor recovery from a blocked report', () => {
-    const input = base({ report: report({ status: 'blocked', open_questions: ['Trim?'] }), budgetUsd: 0 });
-    const escalation = decideAct(input);
-    if (escalation.kind !== 'decision') throw new Error('expected a decision');
-    const recovered = applyRecovery(
-      {
-        action: 'rework',
-        reason: 'Try again.',
-        rework_instructions: 'Same approach.',
-        question_for_human: null,
-        investigate: null,
-      },
-      input,
-      escalation,
-    );
-    expect(stopStandstill(recovered, { ...still, repeated: true })).toMatchObject({
-      action: 'escalate',
-      ruleId: 'NP2',
-    });
-  });
-
-  it('ENV: a required check that cannot run on the host waits for a person, whatever else failed', () => {
-    for (const exitCode of [127, 126]) {
-      const o = decideAct(
-        base({
-          checks: [
-            { name: 'lint', ok: false, required: true, exitCode },
-            { name: 'test', ok: false, required: true, exitCode: 1 },
-          ],
-        }),
-      );
-      expect(o).toMatchObject({ action: 'escalate', ruleId: 'ENV' });
-      if (o.kind !== 'decision') throw new Error('expected a decision');
-      expect(o.reason).toMatch(new RegExp(`lint \\(exit ${exitCode}\\)`));
-      expect(waitsForPerson(o)).toBe(true);
-    }
-    // An optional check, or an ordinary failure, is not the host's problem.
-    expect(rule(base({ checks: [{ name: 'opt', ok: false, required: false, exitCode: 127 }] }))).toBe(
-      'R5:accept',
-    );
-    expect(rule(failing({ checks: [{ name: 'test', ok: false, required: true, exitCode: 1 }] }))).toBe(
-      'need:failure_class',
     );
   });
 });

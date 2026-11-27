@@ -16,6 +16,18 @@
     "wait"
   ],
   "properties": {
+    "next_step": {
+      "description": "A proposed change of method or coordination when the assigned outcome is not yet proven. This does not grant permissions or change the plan. Null or omitted when no coordination is needed.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["goal_gap", "action", "reason", "expected_evidence"],
+      "properties": {
+        "goal_gap": { "type": "string" },
+        "action": { "type": "string" },
+        "reason": { "type": "string" },
+        "expected_evidence": { "type": "string" }
+      }
+    },
     "status": {
       "type": "string",
       "enum": ["done", "partial", "blocked"]

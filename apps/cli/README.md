@@ -112,6 +112,12 @@ Direct execution retains scope, permissions, cost observations, checks and accep
 Default prompts guide requirements with EARS, development with concise specs, and verification with explicit cases and observed results.
 These instructions can be replaced in Agent roles.
 
+Feature and bug playbooks supplied with new installations use `enforcement: recommended`.
+Their role lists and ordering rules guide the coordinator, which can choose a sufficient execution and verification strategy for the goal.
+Use `enforcement: required` to require that workflow; existing files without the field retain this required behavior.
+This setting does not change approval, tool permissions, forbidden paths, configured checks or final verification.
+Upgrades preserve existing playbook files; switch an existing project only after reviewing its workflow requirements.
+
 ## Settings
 
 The CLI reads `~/.factory/factory.env` and `FACTORY_*` environment variables. It never reads `.env` in the

@@ -5,6 +5,18 @@
   "additionalProperties": false,
   "required": ["action", "reason", "rework_instructions", "question_for_human", "investigate"],
   "properties": {
+    "assessment": {
+      "description": "The agent's assessment of the goal gap, observed evidence and chosen next action. Historical decisions may omit it.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["goal_gap", "observed_change", "next_action", "expected_evidence"],
+      "properties": {
+        "goal_gap": { "type": "string" },
+        "observed_change": { "type": "string" },
+        "next_action": { "type": "string" },
+        "expected_evidence": { "type": "string" }
+      }
+    },
     "action": {
       "type": "string",
       "enum": ["accept", "rework", "replan", "retry", "escalate", "investigate"],

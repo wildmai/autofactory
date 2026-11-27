@@ -57,4 +57,5 @@ export {
   ruleTool,
   suggestRule,
 } from './tool-rules';
+export { supervisorWriteConfigured } from './tool-rules';
 export * from './types';

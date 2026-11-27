@@ -1,5 +1,17 @@
 // Section 9 "Tool rules for Codex roles" and docs/decisions/0025: Codex has no per-tool allowlist, so a role's
 // Claude Code deny rules become words in the prompt and a check after the run.
+import type { ResolvedRole } from './types';
+
+export function supervisorWriteConfigured(
+  role: Pick<ResolvedRole, 'id' | 'harness' | 'workspace' | 'permissions'>,
+): boolean {
+  return (
+    role.id === 'supervisor' &&
+    role.harness === 'claude_code' &&
+    role.workspace !== 'readonly_checkout' &&
+    ['default', 'acceptEdits'].includes(role.permissions.claude.permission_mode)
+  );
+}
 
 /** The part of a role's `tools.deny` a check can verify after a Codex run. */
 export type RoleDenies = {

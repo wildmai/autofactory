@@ -12,7 +12,13 @@ import {
   widenNeededPaths,
 } from '../src/plan';
 
-const playbooks = loadPlaybooks(join(__dirname, '../../../config'));
+// These cases verify explicitly required workflows, independently of the advisory seed strategy.
+const playbooks = new Map(
+  [...loadPlaybooks(join(__dirname, '../../../config'))].map(([kind, pb]) => [
+    kind,
+    { ...pb, enforcement: 'required' as const },
+  ]),
+);
 type T = Plan['tasks'][number];
 const task = (key: string, role: string, over: Partial<T> = {}): T => ({
   key,

@@ -1,4 +1,5 @@
 kind: bug
+enforcement: recommended
 description: Existing behavior is broken.
 default_chain: tester reproduces with a failing test → developer fixes (role by triage area) → tester verifies → reviewer → deployer preview
 requires: [tester, reviewer]

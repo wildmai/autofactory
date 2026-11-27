@@ -23,6 +23,7 @@ import {
   desc,
   eq,
   inArray,
+  lte,
   newId,
   runs,
   sql,
@@ -50,7 +51,6 @@ import {
   reproduceTaskKeys,
   sectionHashes,
   specDocumentPath,
-  stopStandstill,
   waitsForPerson,
   workerBriefing,
 } from '@factory/engine';
@@ -94,6 +94,7 @@ import { activePreferences } from '../preferences';
 import { projectPath } from '../project-dir';
 import { projectMap } from '../project-map';
 import { costObservationFields, refreshSpent, runCostObservation, sessionCostBefore } from '../spend';
+import { taskEvidence } from '../task-evidence';
 import { markResumed, waitOf, waitOnTimer, wakeNote } from '../timers';
 import { checkerOn } from './checker';
 import { CONTRACT_ALIGNMENT, checkContractAlignment, contractGate } from './contract-alignment';
@@ -140,22 +141,28 @@ async function reproduceKeys(ctx: AppContext, task: TaskRow, item: WorkItemRow):
   return reproduceTaskKeys(item.kind, rows);
 }
 
-/** Rework feedback for cycle n comes from the ledger of cycle n-1 (section 8.3 item 5). */
-async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow) {
-  if (task.cycle <= 1) return null;
-  const prev = task.cycle - 1;
-  const failed = await ctx.db
+/** Feedback belongs to the latest checked attempt, including retries within the same cycle. */
+export async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow) {
+  const history = await ctx.db
     .select()
     .from(checks)
-    .where(and(eq(checks.taskId, task.id), eq(checks.cycle, prev), eq(checks.ok, false)));
+    .where(and(eq(checks.taskId, task.id), lte(checks.cycle, task.cycle)))
+    .orderBy(desc(checks.createdAt), desc(checks.id));
+  const latest = history[0];
+  if (!latest) return null;
+  const attempt = await ctx.db.execute<{ started_at: string }>(sql`
+    select started_at from runs where task_id = ${task.id} and cycle = ${latest.cycle}
+      and started_at <= ${latest.createdAt} order by started_at desc limit 1`);
+  const since = new Date(attempt.rows[0]?.started_at ?? 0);
+  const failed = history.filter((c) => c.cycle === latest.cycle && c.createdAt >= since && !c.ok);
   const [decision] = await ctx.db
     .select()
     .from(decisions)
-    .where(and(eq(decisions.taskId, task.id), eq(decisions.cycle, prev)))
+    .where(eq(decisions.taskId, task.id))
     .orderBy(desc(decisions.createdAt))
     .limit(1);
   const { project, config } = await loadProject(ctx.db, item.projectId);
-  const acceptance = await ctx.judgments.acceptanceFor(project, item, task, prev);
+  const acceptance = await ctx.judgments.acceptanceFor(project, item, task, latest.cycle);
   // Docs/decisions/0066: a failure of a check the project no longer runs is not this round's to fix.
   const running = new Set<string>([
     'forbidden_paths',
@@ -166,7 +173,7 @@ async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow)
   ]);
   const changes = decision ? await changesSince(ctx.db, project.id, task.roleId, decision.createdAt) : [];
   const { auto } = thresholdsFor(configOf(project), 'check.acceptance');
-  const denied = await deniedTools(ctx.db, task.id, prev);
+  const denied = await deniedTools(ctx.db, task.id, latest.cycle);
   const conflicts =
     decision?.ruleId === 'merge_conflict'
       ? decision.reason.replace(/^Merge conflict in /, '').split(', ')
@@ -182,7 +189,13 @@ async function reworkFeedback(ctx: AppContext, task: TaskRow, item: WorkItemRow)
     ).map((c) => ({
       name: c.name,
       summary: c.summary,
-      logTail: String((c.detail as { tail?: string } | null)?.tail ?? ''),
+      logTail: JSON.stringify(
+        (c.detail as { findings?: unknown; tail?: unknown } | null)?.findings ??
+          (c.detail as { tail?: unknown } | null)?.tail ??
+          '',
+        null,
+        2,
+      ),
     })),
     lowAcceptance: recheck ? [] : acceptance.filter((a) => a.p < auto),
     supervisorNote: decision?.decidedBy === 'supervisor' ? decision.reason : null,
@@ -266,7 +279,7 @@ export async function harnessJob(ctx: AppContext, data: { taskId: string; cycle:
 
 async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: number }): Promise<void> {
   const { task, item } = await loadTask(ctx.db, data.taskId);
-  if (task.state !== 'running' || task.cycle !== data.cycle) return;
+  if (item.state !== 'in_progress' || task.state !== 'running' || task.cycle !== data.cycle) return;
   const { project, config } = await loadProject(ctx.db, item.projectId);
   const log = ctx.logger.child({ project: project.slug, work_item: item.id, task: task.id, job: 'harness' });
   if (await resumeContractChecks(ctx, project, item, task)) return;
@@ -371,6 +384,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
       body: item.body,
       comments: await peopleComments(ctx.db, item.id, comments),
     },
+    evidence: await taskEvidence(ctx, project, item, task),
   };
   const briefing = workerBriefing(briefingInput);
   // A deferred call resumes the authorized session; ordinary work receives the current assignment.
@@ -423,6 +437,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         ? { briefing: held, continues: 'approval' }
         : {
             briefing: sectionHashes(briefing),
+            evidence: briefingInput.evidence,
             ...(woke ? { continues: 'timer' } : {}),
           }),
     },
@@ -753,7 +768,7 @@ async function resumeContractChecks(
 
 export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: number }): Promise<void> {
   const { task, item } = await loadTask(ctx.db, data.taskId);
-  if (task.state !== 'checking' || task.cycle !== data.cycle) return;
+  if (item.state !== 'in_progress' || task.state !== 'checking' || task.cycle !== data.cycle) return;
   const { project, config } = await loadProject(ctx.db, item.projectId);
   const run = await latestRun(ctx, task.id);
   const role = await getRoleVersion(ctx.db, task.roleId, task.roleVersion);
@@ -830,7 +845,7 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
       name: c.name,
       ok: c.ok,
       summary: c.summary,
-      detail: { ...c.detail, required: c.required },
+      detail: { ...c.detail, required: c.required, attempt_run_id: run?.id ?? null },
       logPath: c.logPath,
     });
   }
@@ -1005,42 +1020,8 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
 
   const approvedBy = await humanApproval(ctx.db, task, item);
   let outcome = approvedBy === null ? decideAct(input) : decideHumanApproval(input);
-  let judgmentId: string | null = acceptance.find((a) => a.judgmentId)?.judgmentId ?? null;
+  const judgmentId: string | null = acceptance.find((a) => a.judgmentId)?.judgmentId ?? null;
   let decisionRunId: string | null = run?.id ?? null;
-  if (outcome.kind === 'need' && outcome.need === 'failure_class') {
-    const [last] = await ctx.db
-      .select()
-      .from(decisions)
-      .where(eq(decisions.taskId, task.id))
-      .orderBy(desc(decisions.createdAt))
-      .limit(1);
-    const fc = await ctx.judgments.failureClass({
-      project,
-      item,
-      task,
-      cycle: task.cycle,
-      report: output,
-      checks: current
-        .filter((c) => !isSkippedCheck(c))
-        .map((c) => ({
-          name: c.name,
-          ok: c.ok,
-          summary: c.summary,
-          tail: String((c.detail as { tail?: string } | null)?.tail ?? ''),
-        })),
-      diffStat: '',
-      lastDecision: last ? `${last.action}: ${last.reason}` : null,
-    });
-    judgmentId = fc.judgmentId ?? judgmentId;
-    const top = Object.entries(fc.probs).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-    const streak = top && top === task.lastFailureClass ? task.sameFailureStreak + 1 : 1;
-    await ctx.db
-      .update(tasks)
-      .set({ lastFailureClass: top, sameFailureStreak: streak })
-      .where(eq(tasks.id, task.id));
-    input.failureClass = fc.probs;
-    outcome = decideAct(input);
-  }
   const denied = await deniedTools(ctx.db, task.id, task.cycle);
   // Docs/decisions/0078: the change itself, so the supervisor judges it without opening the files again.
   const patch =
@@ -1054,8 +1035,10 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
           8_000,
         )
       : '';
+  const evidence = await taskEvidence(ctx, project, item, task);
   const briefing = () =>
     [
+      evidence.instruction,
       `Task ${task.key}: ${task.title} (cycle ${task.cycle})`,
       `Task worktree: ${task.worktreePath ?? '(not created)'}. Relative candidate paths refer to this directory.`,
       `Spent so far: $${spent.toFixed(2)} (cost reference ${Number.isFinite(budget) ? `$${budget.toFixed(2)}` : 'unspecified'}; observation only)${task.lastFailureClass && task.sameFailureStreak > 1 ? `; the last ${task.sameFailureStreak} failures were all ${task.lastFailureClass}` : ''}`,
@@ -1067,6 +1050,9 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       `Acceptance answers: ${acceptance.map((a) => `${a.id}=${a.p.toFixed(2)}`).join(', ')}`,
       `Failure class probabilities: ${input.failureClass ? JSON.stringify(input.failureClass) : 'not requested for this decision; use the recorded run and check outcomes'}`,
       `Report: ${reportFacts(output, answerOnly)}`,
+      ...(input.report?.next_step
+        ? [`Worker proposal (not an approved plan change): ${JSON.stringify(input.report.next_step)}`]
+        : []),
       ...(todoGate
         ? [
             'The Factory event ledger stores the approved execution TODO and its verified checkpoints. Use the current step below to decide the next action.',
@@ -1084,7 +1070,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
       ...(patch ? [`The change (patch, untrusted agent output):\n\`\`\`diff\n${patch}\n\`\`\``] : []),
       ...(input.noProgress
         ? [
-            `No progress: ${input.noProgress.what}. Another round of the same would spend without moving; if you rework, say what to do differently.`,
+            `Mechanical comparison: ${input.noProgress.what}. This is an observation, not a verdict. Assess progress from the actual goal, candidate, prior actions and evidence.`,
           ]
         : []),
     ].join('\n');
@@ -1098,8 +1084,7 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
   if (outcome.kind !== 'decision') throw new Error('act: no decision');
 
   let recoveredFromStandstill = false;
-  // Docs/decisions/0022: an escalation that does not wait for a person goes to the supervisor to recover (R14). No
-  // count limits it (docs/decisions/0063); repeated ineffective recovery still follows NP2 (0066).
+  // Semantic recovery uses the agent's evidence assessment, without a cycle-count or fingerprint veto.
   if (outcome.action === 'escalate' && !waitsForPerson(outcome)) {
     const d = await ctx.supervisor.decide(
       project,
@@ -1111,10 +1096,9 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     if (!(await stillDeciding())) return;
     decisionRunId = d.runId ?? decisionRunId;
     recoveredFromStandstill = outcome.ruleId === 'NP';
-    outcome = stopStandstill(applyRecovery(d.decision, input, outcome), input.noProgress);
+    outcome = applyRecovery(d.decision, input, outcome);
   }
-  // NP (docs/decisions/0066): a supervisor's rework or retry chosen in a standstill is its way out of it; if that
-  // round ends the same way again, NP2 asks a person.
+  // Retain the mechanical observation for historical comparison; it does not decide the next action.
   if (input.noProgress && outcome.decidedBy === 'supervisor' && ['rework', 'retry'].includes(outcome.action))
     recoveredFromStandstill = true;
 
@@ -1209,6 +1193,8 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
         action: decision.action,
         rule: decision.ruleId,
         reason,
+        evidence,
+        ...(decision.assessment ? { assessment: decision.assessment } : {}),
         ...(decision.paths ? { task_key: task.key, paths: decision.paths } : {}),
         ...(progress ? { progress } : {}),
         ...(recoveredFromStandstill ? { no_progress: true } : {}),
@@ -1343,10 +1329,12 @@ async function progressMark(
     .filter((c) => !c.ok)
     .flatMap((c) => {
       const detail = c.detail as {
-        findings?: Array<{ criterion_id?: string | null; file: string; title: string }>;
+        findings?: Array<{ criterion_id?: string | null; file: string; title: string; severity?: string }>;
       } | null;
       if (c.name === CONTRACT_ALIGNMENT && detail?.findings?.length)
-        return detail.findings.map((f) => `${c.name}:${f.criterion_id ?? `${f.file} ${f.title}`}`);
+        return detail.findings
+          .filter((f) => f.severity !== 'minor')
+          .map((f) => `${c.name}:${f.criterion_id ?? `${f.file} ${f.title}`}`);
       return [c.name];
     });
   const proved = [
@@ -1363,8 +1351,12 @@ async function progressMark(
     findings: required
       .filter((c) => c.name === CONTRACT_ALIGNMENT && !c.ok)
       .flatMap((c) => {
-        const detail = c.detail as { findings?: Array<{ file: string; title: string }> } | null;
-        return (detail?.findings ?? []).map((f) => [CONTRACT_ALIGNMENT, f.file, f.title]);
+        const detail = c.detail as {
+          findings?: Array<{ file: string; title: string; severity?: string }>;
+        } | null;
+        return (detail?.findings ?? [])
+          .filter((f) => f.severity !== 'minor')
+          .map((f) => [CONTRACT_ALIGNMENT, f.file, f.title]);
       })
       .sort(),
   });

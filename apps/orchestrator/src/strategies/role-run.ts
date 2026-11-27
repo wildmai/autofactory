@@ -1,6 +1,7 @@
+import { execFileSync } from 'node:child_process';
 import { appendEvent, eq, newId, runs } from '@factory/db';
 import { type WorkItemRow, fenceUntrusted, newNonce } from '@factory/engine';
-import { type RunResult, throttleEvents } from '@factory/harness';
+import { type RunResult, supervisorWriteConfigured, throttleEvents } from '@factory/harness';
 import {
   type Effort,
   type ModelTier,
@@ -15,6 +16,7 @@ import {
   configOf,
   logAgentEvents,
   noteUsageLimit,
+  sandboxFor,
   storeRunLog,
 } from '../context';
 import { agentEnv } from '../jobs/work';
@@ -78,12 +80,18 @@ export async function runRole(
     ...(a.profile ? { profile: a.profile } : {}),
   });
   if (a.instructions) role.prompt = `${role.prompt}\n\n# Current operation\n${a.instructions}`;
-  // Outside a worktree nothing may change: force the read-only shape for every role run here. Every role keeps the
-  // rules it was configured with (docs/decisions/0035, 0037); as a control run, write tools are denied on top.
-  const readOnly = {
+  const writable = a.scope !== 'briefing' && supervisorWriteConfigured(role);
+  const nativePlan =
+    a.scope === 'plan' && role.id === 'supervisor' && role.harness === 'claude_code' && !writable;
+  if (nativePlan)
+    role.prompt +=
+      '\n\nDuring this planning run, you may write and edit the native Claude Code plan file when the published tool rules permit it. Assign project file changes to tasks and return the Factory plan as structured output.';
+  const runtimeRole = {
     ...role,
     group: 'control' as const,
-    permissions: { claude: { permission_mode: 'plan' as const }, codex: { sandbox: 'read-only' as const } },
+    permissions: writable
+      ? role.permissions
+      : { claude: { permission_mode: 'plan' as const }, codex: { sandbox: 'read-only' as const } },
     tools: a.scope && a.scope !== 'briefing' ? scopedTools(role.tools, a.scope) : role.tools,
   };
   const itemId = a.item?.id ?? null;
@@ -97,13 +105,14 @@ export async function runRole(
     timeZone: config.project.timezone,
     dailyUsd: config.budgets.daily_usd,
   });
-  readOnly.budget = {
+  runtimeRole.budget = {
     max_minutes: Math.min(role.budget.max_minutes, a.profile?.maxMinutes ?? Number.POSITIVE_INFINITY),
     max_cost_usd: cost.roleReferenceUsd,
   };
   // Docs/decisions/0076: no run starts while the harness's account is out of usage; the job waits for the reset.
   assertNotLimited(ctx, role.harness);
   const runId = newId();
+  const source = a.cwd ?? ws.repoDir;
   if (itemId)
     await recordStart(ctx, { runId, itemId, projectId: a.project.id, kind: a.kind, role, label: a.label });
   // Docs/decisions/0032: say which CLI a run waits on, so a run that hangs shows in the log.
@@ -116,7 +125,8 @@ export async function runRole(
       harness: role.harness,
       model: role.model ?? null,
       label: a.label,
-      max_minutes: readOnly.budget.max_minutes,
+      max_minutes: runtimeRole.budget.max_minutes,
+      workspace_access: writable ? 'isolated-write' : nativePlan ? 'native-plan' : 'read-only',
       ...costObservationFields(cost),
     },
     'run started',
@@ -135,17 +145,27 @@ export async function runRole(
         storeRunLog(ctx, { projectId: a.project.id, workItemId: itemId, runId, type: 'run.log', data: e });
     }),
   );
+  let isolated: string | null = null;
   try {
+    if (writable) {
+      const ref = a.cwd
+        ? execFileSync('git', ['rev-parse', 'HEAD'], { cwd: source, encoding: 'utf8' }).trim()
+        : `origin/${config.project.default_branch}`;
+      isolated = await ws.investigationWorktree(a.item?.externalKey ?? 'supervisor', runId.slice(-12), ref);
+      runtimeRole.prompt +=
+        '\n\nFor this run, the published configuration permits writing working notes with the allowed tools in the isolated checkout. Keep file edits within that checkout. Return the plan or decision as structured output. Repository deliverables must go through assigned tasks.';
+    }
     const memory = itemId ? await taskMemory(ctx, { workItemId: itemId, taskId: a.ownerTaskId }) : null;
     const r = await ctx.harnesses[role.harness].run(
       {
         runId,
         projectSlug: a.project.slug,
-        cwd: a.cwd ?? ws.repoDir,
-        role: readOnly,
+        cwd: isolated ?? source,
+        role: runtimeRole,
+        supervisorWorkspace: writable ? 'isolated-write' : nativePlan ? 'native-plan' : undefined,
         prompt: [
-          `Candidate working directory ${a.cwd ?? ws.repoDir}. Resolve repository-relative paths from this directory.`,
-          `Invocation time limit ${readOnly.budget.max_minutes * 60} seconds, including the final report.`,
+          `Candidate working directory ${isolated ?? source}. Resolve repository-relative paths from this directory.`,
+          `Invocation time limit ${runtimeRole.budget.max_minutes * 60} seconds, including the final report.`,
           a.prompt,
           ...(memory && a.memoryContext !== false
             ? [
@@ -167,9 +187,10 @@ export async function runRole(
         memoryDir: memory?.directory,
         reportScope: a.instructions,
         outputSchema: a.schema,
-        timeoutMs: readOnly.budget.max_minutes * 60_000,
+        timeoutMs: runtimeRole.budget.max_minutes * 60_000,
         briefingOnly: a.scope === 'briefing',
         env: agentEnv(ctx, config),
+        ...(writable ? { container: sandboxFor(ctx.env, config, runtimeRole) } : {}),
       },
       publish,
       controller.signal,
@@ -204,6 +225,10 @@ export async function runRole(
       status: r.status,
     };
   } finally {
+    if (isolated)
+      await ws
+        .removeWorktree(isolated)
+        .catch((err) => log.warn({ err }, 'remove isolated supervisor worktree failed'));
     ctx.runs.release(runId);
   }
 }
@@ -211,12 +236,10 @@ export async function runRole(
 export type RunProfile = { tier?: ModelTier; effort?: Effort | null; maxMinutes?: number };
 
 /**
- * Docs/decisions/0071: what each kind of role run needs. Planning keeps the role's own tier and effort (the supervisor
- * is `deep`, `high`); deciding on a task reads a compiled briefing and needs less; triage, learning and a judgment
- * answered for Jev are short classifications.
+ * Each profile bounds a single invocation. Task execution has its own time limits.
  */
 export const RUN_PROFILES = {
-  plan: {},
+  plan: { effort: 'medium', maxMinutes: 8 },
   decide: { effort: 'medium', maxMinutes: 5 },
   decide_answer: { effort: 'low', maxMinutes: 3 },
   triage: { tier: 'standard', effort: 'low' },

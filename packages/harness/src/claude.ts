@@ -18,13 +18,21 @@ export const CONTROL_TOOLS = ['Read', 'Grep', 'Glob'];
  * A control run's tool rules (docs/decisions/0035): the read tools plus whatever else the role allows (`gh` reads,
  * WebSearch, an MCP tool), but never a write tool, which is denied outright on top of plan mode.
  */
-export function controlRules(tools: { allow: string[]; deny: string[] }): {
+export function controlRules(
+  tools: { allow: string[]; deny: string[] },
+  nativePlan = false,
+): {
   allow: string[];
   deny: string[];
 } {
   return {
     allow: [...new Set([...CONTROL_TOOLS, ...tools.allow.filter((r) => !WRITE_TOOLS.has(ruleTool(r)))])],
-    deny: [...new Set([...tools.deny, ...WRITE_TOOLS])],
+    deny: [
+      ...new Set([
+        ...tools.deny,
+        ...[...WRITE_TOOLS].filter((t) => !nativePlan || (t !== 'Write' && t !== 'Edit')),
+      ]),
+    ],
   };
 }
 
@@ -125,12 +133,13 @@ export function buildClaudeArgv(
   features: ClaudeFeatures = { agents: false, effort: false },
   reportOnly = false,
 ): string[] {
-  const control = req.role.group === 'control';
+  const control = req.role.group === 'control' && req.supervisorWorkspace !== 'isolated-write';
+  const nativePlan = req.supervisorWorkspace === 'native-plan';
   const mode = reportOnly ? 'default' : control ? 'plan' : req.role.permissions.claude.permission_mode;
   const checks = req.checkCommands ?? [];
   // Docs/decisions/0062: no rules at all; the CLI allows every tool and asks for nothing.
   const open = isUnrestricted(req.role, 'claude_code');
-  const deny = open ? [] : control ? controlRules(req.role.tools).deny : req.role.tools.deny;
+  const deny = open ? [] : control ? controlRules(req.role.tools, nativePlan).deny : req.role.tools.deny;
   const allow = open
     ? []
     : control

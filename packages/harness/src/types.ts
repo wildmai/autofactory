@@ -51,6 +51,8 @@ export type RunRequest = {
   validateOutput?: (output: unknown) => string[];
   /** A control task whose briefing contains all the evidence it may use. */
   briefingOnly?: boolean;
+  /** Native plan files, or a detached checkout for explicitly configured file editing. */
+  supervisorWorkspace?: 'native-plan' | 'isolated-write';
   resumeSessionId?: string;
   /** What the resumed session had cost before this run (its last run's usage.sessionCostUsd), docs/decisions/0030. */
   resumeSessionCostUsd?: number;

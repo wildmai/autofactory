@@ -74,6 +74,7 @@ export async function investigate(
     purpose: string;
     /** Only repeated attempts to decide the same task cycle can reuse the probe. */
     decisionKey?: string;
+    maxMinutes?: number;
   },
 ): Promise<Investigation> {
   const { project, item } = a;
@@ -205,7 +206,7 @@ export async function investigate(
           Math.min(
             role.budget.max_minutes,
             config.budgets.task_wall_clock_minutes,
-            a.decisionKey ? 5 : Number.POSITIVE_INFINITY,
+            a.maxMinutes ?? (a.decisionKey ? 5 : Number.POSITIVE_INFINITY),
           ) * 60_000,
         env: agentEnv(ctx, config),
         checkCommands: projectChecks.map((c) => c.command),

@@ -1,7 +1,7 @@
 id: supervisor
 name: Supervisor
 group: control
-description: Plans, decomposes and decides. Never edits code.
+description: Plans, assigns and decides. Repository deliverables go through authorized tasks.
 harness: claude_code
 model: null
 # Docs/decisions/0071: the model comes from the tier (harnesses.<h>.tiers) unless model is set.
@@ -14,9 +14,8 @@ permissions:
   codex:  { sandbox: read-only }
 tools:
   # The common tools (docs/decisions/0037). To refuse one, take it out of allow and put it in deny.
-  # A control role: write tools are always denied, whatever this list says (docs/decisions/0035).
   allow: ["Read", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "Task", "Skill"]
-  deny:  ["Edit", "Write", "Bash(git push:*)"]
+  deny:  ["Bash(git push:*)"]
 skills: []
 # Suggested in the console design: tracker-readonly, docs-search. Enable after configuring config/mcp/ (docs/decisions/0003).
 mcp_servers: []

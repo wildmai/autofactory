@@ -184,6 +184,7 @@ export function validatePlan(plan: Plan, ctx: PlanValidationContext): string[] {
     }
   }
 
+  if (ctx.playbook?.enforcement === 'recommended') return errors;
   if (ctx.playbook && ctx.small) {
     const max = ctx.playbook.small.max_tasks;
     if (tasks.length > max)

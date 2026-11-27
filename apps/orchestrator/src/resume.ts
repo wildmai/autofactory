@@ -32,6 +32,11 @@ export const MAX_RESUMES = 3;
  * Same singleton keys as the first send, so a job that still exists absorbs it.
  */
 export async function resumeTask(ctx: AppContext, t: TaskRow, error: string): Promise<string | null> {
+  const [parent] = await ctx.db
+    .select({ state: workItems.state })
+    .from(workItems)
+    .where(eq(workItems.id, t.workItemId));
+  if (parent?.state !== 'in_progress') return null;
   if (t.state === 'running') {
     await ctx.db
       .update(runs)

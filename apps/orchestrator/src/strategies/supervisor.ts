@@ -35,12 +35,20 @@ import { preferencesBriefing } from '../preferences';
 import { projectMap } from '../project-map';
 import { CONVERGE_RULE, decisionsSection, oldPlanSection, taskReportsSection } from '../replan-briefing';
 import { limitText } from '../spend';
+import { taskEvidence } from '../task-evidence';
 import { RUN_PROFILES, type RoleRunResult, runRole } from './role-run';
 
 const terminalRunFailure = (run: RoleRunResult): boolean =>
   run.status === 'invalid_output' ||
   providerBudgetRefused(run.error) ||
   !!run.error?.startsWith('harness_api_unavailable');
+
+/** A task plan or a supported no-change conclusion takes the normal validation path. */
+export function completedPlan(out: Plan): Plan | null {
+  const noChange = out.no_change?.trim() || null;
+  if (!out.tasks.length && !noChange) return null;
+  return { ...out, no_change: noChange, investigate: null };
+}
 
 export async function issueSection(
   ctx: AppContext,
@@ -143,7 +151,9 @@ const ESCALATE_RULE =
 // Docs/decisions/0066: the supervisor judges from the facts; it does not redo the agent's or Jev's work.
 const JUDGE_RULE =
   "Decide from the facts above: the agent's evidence per criterion, Jev's answers, the factory's own check results and the change's patch. Read the patch before opening any file, and open a file only for what the patch does not show. You do not run commands. When a decision needs one run or a fact found (a test run, a reproduction, a log, a GitHub fact), choose action investigate and set `investigate` to the worker role to ask (null: the tester) and the request; an agent does it in the task's work and you decide again with its answer. For every final action, set investigate to null. Never put 'no further investigation' or similar explanatory text in an investigation request. Do not re-investigate what the facts already show; when the agent's own evidence is missing, that is a rework that says what to prove. A problem with the factory's settings, tools or permissions, or with the plan itself, is not the agent's to fix by reworking: replan (a role or split that can do it) or escalate it.";
-const DECIDE_RULES = `## Rules\n\n${JUDGE_RULE}\n\nPick accept, rework, replan, retry or escalate for a final decision; pick investigate only for missing evidence. Never accept when a required check failed. Give rework instructions when you choose rework. ${ESCALATE_RULE}`;
+const DIRECTION_RULE =
+  'You own convergence toward the user outcome. Read the complete task evidence, not only summaries. Assess the goal gap, the observed change since prior actions, why the prior method worked or failed, the next action and the concrete evidence expected from it in assessment. New finding titles, file edits, document length and cycle counts do not prove progress. Review severity and ordinary implementation choices are judgments to assess against concrete requirements and counterexamples, not new user requirements. Choose a changed method or propose a replan when the current split or verification strategy cannot converge. Preserve explicit user quality and approval requirements. A continued rework needs an evidence-based reason it can close the remaining gap; do not repeat the prior instructions merely because a check failed. Escalate with the precise product, permission or external fact you cannot resolve autonomously, not merely because a failure repeated.';
+const DECIDE_RULES = `## Rules\n\n${JUDGE_RULE}\n\n${DIRECTION_RULE}\n\nPick accept, rework, replan, retry or escalate for a final decision; pick investigate only for missing evidence. Never accept when a required check failed. Give rework instructions when you choose rework. ${ESCALATE_RULE}`;
 const RECOVER_RULES = `## Rules\n\n${JUDGE_RULE}\n\nThe factory would escalate this task (the reason is in the facts). Finish the work without a person instead:\n- accept: the run succeeded, every required check passed, and the work is good enough; evidence that is missing can be proven by a later task.\n- rework: give the agent exact instructions. Answer its open questions yourself with best practice and the issue text, and say how to get around what blocked it.\n- retry: the failure looks transient.\n- replan: the task cannot succeed as planned (wrong role, a tool the role does not have, a wrong split). Say in the reason what the new plan must change.\n${ESCALATE_RULE}`;
 
 /**
@@ -169,7 +179,8 @@ export const NO_CHANGE_RULE =
  */
 export const TEAM_RULES = [
   'You coordinate; the agents investigate. Put what you learned while planning into the goals (files, lines, decisions) so no task has to find it again.',
-  "You do not run commands. When the plan depends on a command's result or a fact you cannot read in the files (does the bug reproduce, do the tests pass on the default branch, is a repository public), set `investigate` to the worker role to ask (null: the tester) and the request, with no tasks: an agent finds it out and you plan again with its answer. Otherwise set investigate to null.",
+  'Use the native Claude Code plan file if you need working notes. Assign repository deliverables, including project documents, to a task with the relevant paths. Put technical discovery in the first task whenever it can proceed safely under a stated assumption. Ask for a pre-plan investigation only if a specific missing fact prevents assigning any useful task. In that case return no tasks, no_change: null, and a focused investigate request. When returning tasks or a no_change conclusion, set investigate to null.',
+  'Return a compact executable plan as soon as there is enough evidence to assign the first useful work. Leave dependency selection, environment checks, reference inspection and design details to the responsible task when they do not change its authorization or dependencies.',
   "Plan each fact to be established once: a later task receives the earlier tasks' reports, evidence and check results, so do not plan tasks that re-verify, re-review or write up accepted work. The factory's checker verifies the merged work against the issue at the end.",
   'For a run or usability check, identify the exact ref and the minimum evidence that answers the request. Only plan fixes that block that result. Verify that the criteria agree with the existing rules and measure cleanup only for processes and ports the test itself owns.',
 ].join('\n');
@@ -232,6 +243,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     item: WorkItemRow,
     mode: 'plan' | 'replan',
     note: string | null,
+    attempt = 1,
   ): Promise<PlanOutcome> {
     const config = configOf(project);
     const playbook = playbookFor(ctx.registry, item);
@@ -251,9 +263,12 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       },
       {
         name: 'playbook',
-        full: playbook
-          ? `## Playbook: ${playbook.kind}\n\nDefault chain: ${playbook.default_chain}\nRequired roles: ${playbook.requires.join(', ') || 'none'}\nOrder rules: ${playbook.order_rules.join(', ') || 'none'}${playbook.spec_when_readiness_below ? `\nAn analyst spec task comes first when readiness is below ${playbook.spec_when_readiness_below}.` : ''}${playbook.order_rules.includes('contract_before_parallel') ? '\nWhen frontend and backend are both planned, place the analyst specification with stable requirement IDs in docs/specs/ if an analyst is needed. Give the architect docs/contracts/ and optionally docs/adr/ only. The contract maps mandatory requirements to interfaces, rules and examples. The Factory checks it against the spec and issue before either implementation begins. Put scaffolding under a dependent developer task. Only the analyst and architect own these artifacts.' : ''}`
-          : '## Playbook\n\n(none for this kind)',
+        full:
+          playbook?.enforcement === 'recommended'
+            ? `## Suggested strategy: ${playbook.kind}\n\n${playbook.default_chain}\nSuggested roles: ${playbook.requires.join(', ')}. Suggested order rules: ${playbook.order_rules.join(', ')}. These are recommendations, not admission rules. Choose the smallest sufficient assignment and verification strategy from the goal, current evidence and risks. Explain why the selected roles, dependencies and checks cover the user outcome. You may use one agent or change the split; preserve explicit user requirements, approval, permissions and final verification. Contracts are needed where independent implementations really require coordination, not as a mandatory document for every feature.`
+            : playbook
+              ? `## Playbook: ${playbook.kind}\n\nDefault chain: ${playbook.default_chain}\nRequired roles: ${playbook.requires.join(', ') || 'none'}\nOrder rules: ${playbook.order_rules.join(', ') || 'none'}${playbook.spec_when_readiness_below ? `\nAn analyst spec task comes first when readiness is below ${playbook.spec_when_readiness_below}.` : ''}${playbook.order_rules.includes('contract_before_parallel') ? '\nWhen frontend and backend are both planned, place the analyst specification with stable requirement IDs in docs/specs/ if an analyst is needed. Give the architect docs/contracts/ and optionally docs/adr/ only. The contract maps mandatory requirements to interfaces, rules and examples. The Factory checks it against the spec and issue before either implementation begins. Put scaffolding under a dependent developer task. Only the analyst and architect own these artifacts.' : ''}`
+              : '## Playbook\n\n(none for this kind)',
       },
       ...(small ? [smallIssueSection(small, triage!.size!)] : []),
       ...(simpleQuestion
@@ -289,6 +304,12 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
       const oldTasks = old
         ? await ctx.db.select().from(tasks).where(eq(tasks.planId, old.id)).orderBy(asc(tasks.createdAt))
         : [];
+      if (oldTasks[0])
+        sections.push({
+          name: 'evidence',
+          keep: true,
+          full: (await taskEvidence(ctx, project, item, oldTasks[0])).instruction,
+        });
       // Docs/decisions/0073: the old plan, each task's report and the decisions as facts, not pretty-printed JSON.
       const reports = [];
       for (const t of oldTasks)
@@ -339,9 +360,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     const purpose = `${mode === 'replan' ? 'replanning' : 'planning'} ${item.externalKey}`;
     const done: Investigation[] = [];
     for (;;) {
-      const extra = done.length
-        ? [{ name: 'investigations', full: investigationsSection(done, canAskMore(done)) }]
-        : [];
+      const extra = done.length ? [{ name: 'investigations', full: investigationsSection(done, false) }] : [];
       const r = await runRole(ctx, {
         project,
         item,
@@ -351,7 +370,7 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
         prompt: capBriefing([...sections.slice(0, -1), ...extra, sections.at(-1)!]),
         label: mode,
         scope: 'plan',
-        profile: simpleQuestion ? { effort: 'low' } : RUN_PROFILES.plan,
+        profile: simpleQuestion ? { ...RUN_PROFILES.plan, effort: 'low' } : RUN_PROFILES.plan,
       });
       if (!r.ok || !r.output)
         return {
@@ -361,17 +380,20 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
           terminal: terminalRunFailure(r),
         };
       const out = r.output as Plan;
+      const candidate = completedPlan(out);
+      if (candidate) return { ok: true, plan: candidate, runId: r.runId };
       const ask = nextInvestigation(out.investigate, done);
-      if (ask === 'none') return { ok: true, plan: out, runId: r.runId };
-      if (ask === 'refused')
+      if (ask === 'none')
+        return { ok: true, plan: { ...out, no_change: null, investigate: null }, runId: r.runId };
+      if (ask === 'refused' || done.length || attempt > 1)
         return {
           ok: false,
           errors: [
-            'The plan asked for an investigation again after the last one (the same request, or none is possible now). Plan with the answers you have and set investigate to null.',
+            'Return executable tasks with investigate set to null. Assign further technical discovery to a task with scoped permissions.',
           ],
           runId: r.runId,
         };
-      done.push(await investigate(ctx, { project, item, ...ask, ref, purpose }));
+      done.push(await investigate(ctx, { project, item, ...ask, ref, purpose, maxMinutes: 5 }));
     }
   }
 
@@ -397,28 +419,42 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     const ref = task.branch ?? integrationBranch(item.externalKey);
     const purpose = `deciding what happens next with task ${task.key} (${task.title}) of ${item.externalKey}`;
     const done: Investigation[] = [];
+    const decisionSchema = getSchema('decision') as {
+      required: string[];
+      properties: Record<string, object>;
+    };
     for (;;) {
       const prompt = capBriefing([
         {
           name: 'header',
           full: `# Supervisor briefing\n\nMode: ${mode}\nWork item: ${item.externalKey}\nTask: ${task.key} (${task.roleId})${item.kind === 'question' ? '\n\nThis is an answer-only task. Decide from the ledger evidence against the stated criteria and set investigate to null. An empty diff is expected. Matching full Git commit IDs identify the same tree. Require another source only if a criterion requires it or the sources disagree.' : ''}`,
         },
-        { name: 'facts', full: `## Facts from the ledger\n\n${briefing}` },
+        {
+          name: 'facts',
+          full: `## Facts navigation (complete evidence is linked first)\n\n${briefing.slice(0, 16_000)}${briefing.length > 16_000 ? '\n\nSummary ends here; read the complete task evidence before deciding.' : ''}`,
+        },
         ...(done.length ? [{ name: 'investigations', full: investigationsSection(done, false) }] : []),
         ...(prefs ? [prefs] : []),
-        { name: 'rules', full: mode === 'recover' ? RECOVER_RULES : DECIDE_RULES },
+        { name: 'rules', full: mode === 'recover' ? `${RECOVER_RULES}\n\n${DIRECTION_RULE}` : DECIDE_RULES },
       ]);
       const r = await runRole(ctx, {
         project,
         item,
         roleId: 'supervisor',
         kind: 'supervisor',
-        schema: getSchema('decision'),
+        schema: {
+          ...decisionSchema,
+          required: [...decisionSchema.required, 'assessment'],
+          properties: {
+            ...decisionSchema.properties,
+            assessment: { ...decisionSchema.properties.assessment, type: 'object' },
+          },
+        },
         prompt,
         label: 'decide',
         cwd: task.worktreePath ?? undefined,
         ownerTaskId: task.id,
-        scope: item.kind === 'question' ? 'briefing' : 'judge',
+        scope: 'judge',
         profile: item.kind === 'question' ? RUN_PROFILES.decide_answer : RUN_PROFILES.decide,
       });
       if (!r.ok || !r.output)

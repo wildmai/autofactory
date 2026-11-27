@@ -13,6 +13,7 @@ export type UntrustedIssue = {
 };
 
 export type WorkerBriefingInput = {
+  evidence?: { path: string; sha256: string; instruction: string };
   task: {
     key: string;
     title: string;
@@ -186,10 +187,12 @@ export function howToWork(readOnly: boolean): string {
       ]
     : [
         'Read the files under "Start here", if any, and the ones your goal names. Open other files only when you need them; do not survey the whole repository.',
+        'Identify the gap between your assigned outcome and the current evidence. Choose the next useful action yourself: implement, investigate, verify or change your method. Explain failed approaches from observations, not from a renamed TODO or finding.',
         "Make the smallest change that meets every acceptance criterion, inside your paths, in the project's existing style and structure.",
         'Run the checks as written and fix what fails in your paths.',
         'Report, for each criterion, where it is met (file:line) or the command you ran and what it showed.',
         'Once every criterion is met and the checks pass, stop and report: do not widen the investigation or polish beyond the criteria. Follow-ups go under follow_ups.',
+        'If progress requires a changed assignment, dependency, role or verification strategy, report partial or blocked with next_step explaining the goal gap, proposed action and expected evidence. The coordinator applies changes; do not change the user goal, permissions or other tasks yourself. Ordinary technical choices within your scope are yours to resolve.',
         'If only time will settle what blocks you (an upstream release that is due, CI on another pull request, a deploy that is propagating), do not wait inside the run: report `blocked` with `wait` (`minutes`, `reason`) and you are woken to check again. Otherwise `wait` is null.',
       ];
   return `## How to work\n\n${steps.map((x, n) => `${n + 1}. ${x}`).join('\n')}`;
@@ -283,6 +286,7 @@ export function workerBriefing(i: WorkerBriefingInput): Briefing {
   const sections: Section[] = [];
   const add = (name: string, text: string, fresh = false) => sections.push({ name, text, fresh });
   add('header', `# Task ${t.key}: ${t.title}\n\nWork item ${i.workItemKey} · cycle ${t.cycle}`);
+  if (i.evidence) add('evidence', `## Complete current facts\n\n${i.evidence.instruction}`, true);
   add(
     'goal',
     `## Goal\n\n${t.goal}\n\n## Acceptance criteria\n\n${list(t.criteria.map((c) => `${c.id}: ${c.text}`))}`,

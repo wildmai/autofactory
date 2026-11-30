@@ -1523,3 +1523,9 @@ Registry, harness and console API tests cover runtime resolution, binary skill a
 
 The Agent log shows “Live output” while Claude Code or Codex is running.
 A browser test checks the live label, log entries and the completed transcript link.
+
+## autofactory 0.11.31
+
+Published the tested package to npm and verified that the latest tag points to 0.11.31.
+The package passed lint, type checking and the npm install and startup test.
+The registry integrity matched the tested tarball, and both global CLI commands reported 0.11.31 after installation.

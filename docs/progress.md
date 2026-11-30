@@ -1518,3 +1518,8 @@ See [ADR 0117](decisions/0117-agent-resource-management.md).
 
 The browser scenarios cover both harnesses, library import and deletion, draft persistence, sample runs, publishing and the narrow-screen skill manager.
 Registry, harness and console API tests cover runtime resolution, binary skill assets and deletion of resources referenced by role versions.
+
+## Simplify the Agent log status
+
+The Agent log shows “Live output” while Claude Code or Codex is running.
+A browser test checks the live label, log entries and the completed transcript link.

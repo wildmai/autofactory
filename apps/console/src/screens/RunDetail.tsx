@@ -241,11 +241,7 @@ function AgentLog({ run }: { run: Run | undefined }) {
       <div className="spread" style={{ alignItems: 'center' }}>
         <h3>Agent log</h3>
         <span className="small muted">
-          {run?.status === 'running'
-            ? `Streaming from ${run.harness === 'codex' ? 'codex exec --json' : 'claude -p --output-format stream-json'}`
-            : run
-              ? 'Final transcript'
-              : 'No run yet'}
+          {run?.status === 'running' ? 'Live output' : run ? 'Final transcript' : 'No run yet'}
         </span>
       </div>
       <div role="log" aria-label="Agent log" className="log fill" data-testid="agent-log">

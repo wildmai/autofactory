@@ -305,7 +305,7 @@ class Component extends DCLogic {
     const selVals = {
       ...s,
       log: s.log.map((l) => ({ ...l, style: logColor[l.k] })),
-      logState: s.live ? 'Streaming from claude -p --output-format stream-json' : 'Final transcript'
+      logState: s.live ? 'Live output' : 'Final transcript'
     };
     return { stages, sel: selVals };
   }

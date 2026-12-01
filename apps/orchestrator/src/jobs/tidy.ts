@@ -16,7 +16,7 @@ export type TidyData = { workItemId: string };
 const SETTLED = ['done', 'rejected', 'cancelled', 'failed'];
 
 /** What happened to the item's pull request when it was done. */
-export type PrCheck = 'exists' | 'queued' | 'revived' | 'published' | 'not_needed' | 'no_host';
+export type PrCheck = 'exists' | 'queued' | 'revived' | 'published' | 'not_needed' | 'no_host' | 'skipped';
 
 /**
  * A done item's work reaches its people as a pull request. Its PR exists, or its write is on the way; a write that
@@ -50,6 +50,7 @@ export async function ensurePullRequest(
   if (dead.length) return 'revived';
   if (writes.some((w) => w.status === 'pending' || w.status === 'failed' || w.status === 'sent'))
     return 'queued';
+  if (writes.some((w) => w.status === 'skipped')) return 'skipped';
   const published = await publishPr(ctx, item, { draft: false });
   return published ? 'published' : 'queued';
 }

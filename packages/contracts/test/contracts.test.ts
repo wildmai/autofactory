@@ -7,6 +7,7 @@ import {
   type WorkReport,
   dereference,
   getSchema,
+  harnessSchema,
   strictModeViolations,
   validate,
 } from '../src/index';
@@ -26,7 +27,16 @@ const validReport: WorkReport = {
 
 describe('contracts', () => {
   it.each(SCHEMA_NAMES)('%s follows the strict-mode rules', (name) => {
-    expect(strictModeViolations(getSchema(name))).toEqual([]);
+    expect(strictModeViolations(harnessSchema(getSchema(name)))).toEqual([]);
+  });
+
+  it('requires explicit nullable coordination fields on the wire while accepting historical reports', () => {
+    const canonical = getSchema('work_report');
+    const wire = harnessSchema(canonical);
+    expect(canonical.required).not.toContain('next_step');
+    expect(wire.required).toContain('next_step');
+    expect(validate('work_report', validReport).ok).toBe(true);
+    expect(harnessSchema(getSchema('decision')).required as string[]).toContain('assessment');
   });
 
   it('accepts a valid work report and rejects a missing field', () => {

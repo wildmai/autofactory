@@ -86,9 +86,12 @@ test('opens an issue from the console and answers its questions on the run page 
   await expect(page.getByTestId('msg-person').filter({ hasText: 'Make greet nicer.' })).toContainText(
     'asking for this work',
   );
-  await expect(page.getByTestId('msg-factory').filter({ hasText: 'empty name?' })).toBeVisible({
+  const clarification = page.getByTestId('msg-factory').filter({ hasText: 'needs more detail' });
+  await expect(clarification.filter({ hasText: 'empty name?' })).toBeVisible({
     timeout: 30_000,
   });
+  await expect(clarification).toHaveCount(1);
+  await expect(clarification).toContainText('The greeting for an empty name is not stated.');
 
   await page.getByTestId('reply').fill('An empty name gives "Hello, stranger!".');
   await page.getByRole('button', { name: 'Send answer' }).click();
@@ -195,6 +198,10 @@ test('changes a Jev threshold and saves the settings', async () => {
   await page.getByTestId('budget-item').getByLabel('No reference').check();
   // Docs/decisions/0066: there is no change-size limit to set.
   await expect(page.getByText('Max changed lines per task')).toHaveCount(0);
+  const claudeSlots = page.getByTestId('harness-claude_code').getByLabel('Concurrent slots');
+  await expect(claudeSlots).toHaveAttribute('max', '10');
+  await claudeSlots.fill('20');
+  await expect(claudeSlots).toHaveValue('10');
   await page.getByTestId('harness-model-claude_code').fill('claude-haiku-5-5');
   await page.getByTestId('settings-save').click();
   await expect(page.getByText('Settings saved; new runs use them')).toBeVisible();
@@ -207,7 +214,7 @@ test('changes a Jev threshold and saves the settings', async () => {
         jev: { thresholds: { auto: number } };
         budgets: { daily_usd: number | null; per_work_item_usd: number | null };
         checks: Record<string, unknown>;
-        harnesses: { claude_code: { model: string | null } };
+        harnesses: { claude_code: { model: string | null; slots: number } };
       };
     }>
   )[0]!.config;
@@ -216,6 +223,7 @@ test('changes a Jev threshold and saves the settings', async () => {
   expect(config.budgets.per_work_item_usd).toBeNull();
   expect(config.checks).not.toHaveProperty('max_diff_lines');
   expect(config.harnesses.claude_code.model).toBe('claude-haiku-5-5');
+  expect(config.harnesses.claude_code.slots).toBe(10);
 
   // Re-verify goes through the verify job and comes back verified.
   await page.getByTestId('binding-github').getByRole('button', { name: 'Re-verify' }).click();

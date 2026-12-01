@@ -39,7 +39,8 @@ describe('supervisor scopes', () => {
 
   it('plans from a few files and hands the investigation to the tasks', () => {
     expect(NO_CHANGE_RULE).toMatch(/not the investigation a task will do/);
-    expect(TEAM_RULES).toMatch(/You do not run commands\. When the plan depends on a command's result/);
+    expect(TEAM_RULES).toContain('Put technical discovery in the first task');
+    expect(TEAM_RULES).toContain('only if a specific missing fact prevents assigning any useful task');
     expect(TEAM_RULES).toMatch(/do not plan tasks that re-verify, re-review or write up accepted work/);
   });
 

@@ -41,7 +41,10 @@ export function agentPrompt(role: Pick<ResolvedRole, 'prompt'>, extra = ''): str
 }
 
 /** An empty main-agent prompt preserves the native system prompt; role context is appended separately. */
-export function runAgentDefinition(role: ResolvedRole): Record<string, Record<string, unknown>> {
+export function runAgentDefinition(
+  role: ResolvedRole,
+  explore = false,
+): Record<string, Record<string, unknown>> {
   return {
     [agentName(role.id)]: {
       description: `${role.name}: ${role.id} role of the software factory.`,
@@ -49,6 +52,19 @@ export function runAgentDefinition(role: ResolvedRole): Record<string, Record<st
       ...(role.model ? { model: role.model } : {}),
       ...(role.effort ? { effort: role.effort } : {}),
     },
+    ...(explore
+      ? {
+          'readonly-evidence-lookup': {
+            description: 'Find focused repository evidence while the main agent continues implementation.',
+            prompt:
+              'Answer the single repository question with file locations and concrete evidence. Read only the relevant files and return a short result. The parent owns all changes and verification.',
+            tools: ['Read', 'Grep', 'Glob'],
+            model: 'inherit',
+            permissionMode: 'plan',
+            maxTurns: 6,
+          },
+        }
+      : {}),
   };
 }
 

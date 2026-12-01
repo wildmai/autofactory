@@ -16,7 +16,7 @@ describe('plan briefing (docs/decisions/0045)', () => {
     const s = checksSection(config({ test: 'node --test tests/*.test.mjs', lint: 'npx eslint .' }));
     expect(s.full).toContain('- test: `node --test tests/*.test.mjs`');
     expect(s.full).toContain('- lint: `npx eslint .`');
-    expect(s.full).toContain('not others');
+    expect(s.full).toContain('Factory will supply its result after direct execution');
     expect(s.full).not.toMatch(/pnpm/);
   });
 

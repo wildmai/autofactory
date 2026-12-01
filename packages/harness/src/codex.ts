@@ -58,6 +58,20 @@ export function parseCodexLine(line: string): LineInfo {
   const ts = new Date().toISOString();
   const info: LineInfo = { events: [] };
   switch (e.type) {
+    case 'item.started': {
+      const item = (e.item ?? {}) as CodexItem;
+      if (item.type === 'command_execution')
+        info.activity = [
+          {
+            type: 'call',
+            id: String(item.id ?? ts),
+            tool: 'Bash',
+            command: item.command ?? null,
+            writes: false,
+          },
+        ];
+      break;
+    }
     case 'thread.started':
       if (typeof e.thread_id === 'string') info.sessionId = e.thread_id;
       info.events.push({ ts, kind: 'message', text: 'session started' });

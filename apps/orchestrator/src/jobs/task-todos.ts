@@ -3,14 +3,20 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { type CheckOutcome, allRequiredOk, pathViolations, runChecks } from '@factory/checks';
+import {
+  type CheckOutcome,
+  type CommandCheck,
+  allRequiredOk,
+  commandChecks,
+  pathViolations,
+  runChecks,
+} from '@factory/checks';
 import {
   type Plan,
   type Review,
   type WorkReport,
   dereference,
   getSchema,
-  harnessSchema,
   reviewOutputErrors,
   validateAgainst,
 } from '@factory/contracts';
@@ -26,6 +32,7 @@ import {
 import { diffExcerpt } from '@factory/workspace';
 import { checkCacheFor } from '../check-cache';
 import { type AppContext, type ProjectRow, loadProject } from '../context';
+import { checkEnv } from '../env';
 import { projectPath } from '../project-dir';
 import { refreshSpent } from '../spend';
 import { taskMemory } from '../task-memory';
@@ -58,7 +65,7 @@ export function taskExecutionSchema(report: Record<string, unknown>) {
     type: 'object',
     additionalProperties: false,
     required: ['result'],
-    properties: { result: { anyOf: [harnessSchema(dereference(report)), harnessSchema(dereference(plan))] } },
+    properties: { result: { anyOf: [dereference(report), dereference(plan)] } },
   };
 }
 
@@ -86,10 +93,15 @@ function scopedTodoPath(path: string, parent: string[]): boolean {
   );
 }
 
-export function stepReportErrors(report: WorkReport, criteria: Array<{ id: string }>): string[] {
+export function stepReportErrors(
+  report: WorkReport,
+  criteria: Array<{ id: string }>,
+  factoryCriteria?: ReadonlySet<string>,
+): string[] {
   // A step may refine one parent ID into several distinct criteria. Each one needs a claim.
   const evidenced = report.acceptance.filter((claim) => claim.met && claim.evidence.trim());
   const missing = criteria.filter(({ id }) => {
+    if (factoryCriteria?.has(id)) return false;
     const index = evidenced.findIndex((claim) => claim.id === id);
     if (index < 0) return true;
     evidenced.splice(index, 1);
@@ -103,7 +115,7 @@ export function stepReportErrors(report: WorkReport, criteria: Array<{ id: strin
     return [
       `Keep the original criterion IDs exactly. Allowed IDs: ${JSON.stringify([...new Set(criteria.map((c) => c.id))])}. Unknown IDs: ${JSON.stringify(unknown.map((c) => c.id))}. When criteria share an ID, repeat that original ID in separate claims, one per criterion.`,
     ];
-  if (complete && (report.status !== 'done' || report.wait !== null))
+  if (complete && (report.status === 'done' ? report.wait !== null : !factoryCriteria?.size))
     return [
       'All current-step criteria have evidence. Report this step as done with wait null; later TODOs are not an external wait.',
     ];
@@ -112,6 +124,26 @@ export function stepReportErrors(report: WorkReport, criteria: Array<{ id: strin
       `A done report needs evidence for every current-step criterion. Missing evidenced claims in criterion order: ${JSON.stringify(missing.map((c) => c.id))}. Repeat shared IDs in separate claims. Report the actual missing evidence without inventing results.`,
     ];
   return [];
+}
+
+export type FactoryCriterion = Pick<CommandCheck, 'name' | 'command'> & { id: string };
+
+/** A literal command-only criterion can use a configured required check as its evidence. */
+export function factoryCriteriaFor(
+  criteria: Plan['tasks'][number]['acceptance'],
+  checks: CommandCheck[],
+): FactoryCriterion[] {
+  return criteria.flatMap((criterion) => {
+    if (criterion.verify !== 'command' || criteria.filter((entry) => entry.id === criterion.id).length !== 1)
+      return [];
+    const check = checks.find(
+      (entry) =>
+        entry.required &&
+        criterion.text.trim() === `\`${entry.command}\`` &&
+        checks.filter((other) => other.name === entry.name).length === 1,
+    );
+    return check ? [{ id: criterion.id, name: check.name, command: check.command }] : [];
+  });
 }
 
 export async function taskTodoCheck(ctx: AppContext, task: TaskRow): Promise<CheckOutcome | null> {
@@ -304,6 +336,16 @@ export async function runTaskTodos(
     .from(tasks)
     .where(eq(tasks.planId, task.planId));
   const reproduces = reproduceTaskKeys(item.kind, taskRows).has(task.key);
+  const factoryChecks =
+    req.role.outputSchema === 'work_report'
+      ? factoryCriteriaFor(
+          task.acceptance as Plan['tasks'][number]['acceptance'],
+          commandChecks(config.checks).filter(
+            (check) => req.checkCommands?.includes(check.command) && !(reproduces && check.name === 'test'),
+          ),
+        )
+      : [];
+  const factoryCriteria = new Set(factoryChecks.map((check) => check.id));
   const invoke = async (
     prompt: string,
     schema: object,
@@ -506,6 +548,12 @@ export async function runTaskTodos(
           : [
               `Mode: task execution ${task.key}`,
               req.prompt,
+              ...(factoryChecks.length
+                ? [
+                    'If you deliver directly, Factory will verify these command-only criteria on your committed candidate. Omit these claims from your report. Provide evidence for all other criteria. For an ordered Plan, include the original criteria unchanged.',
+                    ...factoryChecks.map((check) => `- ${check.id}: ${check.name}`),
+                  ]
+                : []),
               'Choose how to reach the assigned outcome using your role instructions and user-provided skills. For a bounded task, do the work now and return its report inside result. No TODO or separate planning turn is required. If persistent checkpoints would help, return a complete ordered Plan inside result instead. Plan only as much as the objective needs; steps describe outcomes and verification, leaving implementation choices to the executing agent. A plan must retain the original acceptance IDs and scope, use this role with harness null, and set no_change and investigate to null.',
             ].join('\n\n'),
         taskExecutionSchema(req.outputSchema as Record<string, unknown>),
@@ -517,7 +565,11 @@ export async function runTaskTodos(
           if (!validateAgainst(req.outputSchema, value).ok) return [];
           return req.role.outputSchema === 'review'
             ? reviewOutputErrors(value as Review)
-            : stepReportErrors(value as WorkReport, task.acceptance as Array<{ id: string }>);
+            : stepReportErrors(
+                value as WorkReport,
+                task.acceptance as Array<{ id: string }>,
+                factoryCriteria,
+              );
         },
         {
           key: task.key,
@@ -536,7 +588,10 @@ export async function runTaskTodos(
     if (initial.status !== 'succeeded') return { ...initial, usage, argv, transcriptPath };
     const output = (initial.output as { result: unknown }).result;
     if (validateAgainst(req.outputSchema, output).ok) {
-      await log('task.execution.direct', { status: initial.status });
+      await log('task.execution.direct', {
+        status: initial.status,
+        ...(factoryChecks.length ? { factoryChecks } : {}),
+      });
       return { ...initial, output, usage, argv, transcriptPath };
     }
     if (initial.firstOutputMissing)
@@ -864,8 +919,12 @@ export async function runTaskTodos(
         return { ...result, usage, argv, transcriptPath };
       }
       const candidate = await ws.commitAll(req.cwd, `factory: ${task.key} TODO ${step.key}`);
+      const fullTestRequired = step.acceptance.some((criterion) =>
+        config.checks.test ? criterion.text.includes(`\`${config.checks.test}\``) : false,
+      );
       const requiresTestEvidence =
         step.acceptance.some((criterion) => criterion.verify === 'test') ||
+        fullTestRequired ||
         plan.tasks.at(-1)?.key === step.key;
       const outcomes = await runChecks({
         cwd: req.cwd,
@@ -875,8 +934,14 @@ export async function runTaskTodos(
         forbiddenPaths: config.policies.forbidden_paths,
         cache: checkCacheFor(ctx.db, project.id),
         ...(reproduces || !requiresTestEvidence ? { optional: ['test'] } : {}),
+        ...(plan.tasks.at(-1)?.key !== step.key && !fullTestRequired
+          ? { testScope: { required: requiresTestEvidence } }
+          : {}),
         signal,
-        env: req.env,
+        env: checkEnv(config),
+        onTestScope: async (selection) => {
+          await log('task.test.scope', { key: step.key, ...selection });
+        },
         timeoutMs: Math.max(1, Math.min(STEP_MS, deadline - Date.now())),
         logDir: projectPath(ctx, project, 'runs', req.runId, `todo-${plan.tasks.indexOf(step)}`),
       });

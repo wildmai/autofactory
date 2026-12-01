@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { dereference, getSchema } from '@factory/contracts';
 import { fakeBin } from '@factory/fake-harness';
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
@@ -39,6 +40,16 @@ describe('agent definitions (docs/decisions/0072)', () => {
     expect(d).not.toHaveProperty('memory');
     expect(d).toMatchObject({ model: 'sonnet', effort: 'high' });
     expect(runAgentDefinition(role())['factory-backend']).not.toHaveProperty('model');
+  });
+
+  it('defines a bounded read-only helper only when the invocation offers it', () => {
+    expect(runAgentDefinition(role())).not.toHaveProperty('readonly-evidence-lookup');
+    expect(runAgentDefinition(role(), true)['readonly-evidence-lookup']).toMatchObject({
+      tools: ['Read', 'Grep', 'Glob'],
+      model: 'inherit',
+      permissionMode: 'plan',
+      maxTurns: 6,
+    });
   });
 
   it('tool names come from the allow rules; whole-tool denies are disallowed, scoped ones stay rules', () => {
@@ -124,4 +135,39 @@ describe('agent definitions (docs/decisions/0072)', () => {
     const agents = JSON.parse(readFileSync(r.argv[r.argv.indexOf('--agents') + 1]!, 'utf8'));
     expect(Object.keys(agents)).toEqual(['factory-backend']);
   });
+
+  it.each([false, true])(
+    'respects the role tool boundary when offering a helper (deny Read: %s)',
+    async (deny) => {
+      const sc = scenario({
+        turns: [{ when: { role_includes: 'backend developer' }, report: { result: validReport } }],
+      });
+      const adapter = new ClaudeCodeAdapter({ bin: fakeBin('claude'), factoryHome: tmp(), killGraceMs: 200 });
+      const r = await adapter.run(
+        request(gitRepo(), {
+          env: { FAKE_SCENARIO: sc },
+          role: role({
+            tools: {
+              allow: ['Read', 'Grep', 'Glob', 'Task', 'Write'],
+              deny: deny ? ['Read(private/**)'] : [],
+            },
+          }),
+          outputSchema: {
+            title: 'TaskExecution',
+            type: 'object',
+            properties: { result: { anyOf: [dereference(getSchema('work_report'))] } },
+            required: ['result'],
+          },
+          firstOutput: { afterMs: 30_000, hasChanged: async () => true },
+        }),
+        () => {},
+        new AbortController().signal,
+      );
+      expect(r.status, r.error ?? r.validationErrors.join('\n')).toBe('succeeded');
+      const agents = JSON.parse(readFileSync(r.argv[r.argv.indexOf('--agents') + 1]!, 'utf8'));
+      expect(Object.hasOwn(agents, 'readonly-evidence-lookup')).toBe(!deny);
+      const prompt = readFileSync(r.argv[r.argv.indexOf('--append-system-prompt-file') + 1]!, 'utf8');
+      expect(prompt.includes('You may delegate one bounded, read-only lookup')).toBe(!deny);
+    },
+  );
 });

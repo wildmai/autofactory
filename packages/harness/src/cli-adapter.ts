@@ -25,6 +25,7 @@ import {
   wrapUpPrompt,
 } from './progress';
 import { redactArgv, redactText, secretValues } from './redact';
+import { candidateFingerprint } from './test-progress';
 import { type ToolRefusal, refusalText } from './tool-rules';
 import {
   type HarnessAdapter,
@@ -168,7 +169,13 @@ export abstract class CliAdapter implements HarnessAdapter {
     // going, and a wrap-up turn in the same session asks for the report. A timeout no longer throws the work away.
     const policy = req.wrapUp ?? defaultWrapUp(req.timeoutMs);
     const workDeadline = deadline - policy.reserveMs;
-    const monitor = new ProgressMonitor(req.checkCommands ?? [], policy.quietCallsAfterGreen);
+    const monitor = new ProgressMonitor(
+      req.checkCommands ?? [],
+      policy.quietCallsAfterGreen,
+      req.fullTestCommand
+        ? { command: req.fullTestCommand, fingerprint: () => candidateFingerprint(req.cwd) }
+        : undefined,
+    );
     let wrappedUp: string | null = null;
     let firstOutputMissing = false;
     let sessionId: string | null = req.resumeSessionId ?? null;

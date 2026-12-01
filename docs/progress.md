@@ -1529,3 +1529,30 @@ A browser test checks the live label, log entries and the completed transcript l
 Published the tested package to npm and verified that the latest tag points to 0.11.31.
 The package passed lint, type checking and the npm install and startup test.
 The registry integrity matched the tested tarball, and both global CLI commands reported 0.11.31 after installation.
+
+## Select test scope before running a suite
+
+Intermediate TODO probes defer the full suite when their acceptance criteria require no tests.
+Behavior steps use changed test files for supported Node, Vitest and Jest commands, and uncertain scope retains the configured suite.
+Final checks retain the full suite and reuse evidence for the same candidate and execution inputs.
+TODO and final checks now share the same filtered environment.
+The harness collects a report when a worker attempts a repeated-suite loop or reruns the full command on unchanged candidate inputs.
+See [ADR 0119](decisions/0119-test-scope-and-repeated-suites.md).
+
+## Shorter task execution and ten Claude Code slots
+
+Low-risk single-area plans can use one implementation task with independent verification.
+Factory supplies recorded command evidence to eligible direct tasks after checking their candidate.
+Claude Code slots default to ten and are capped at ten across scheduling and settings.
+Clarification posts include the complete question list in one message.
+See [ADR 0118](decisions/0118-short-plans-and-factory-check-evidence.md).
+
+## Resolve failed tracker write attention
+
+Failed tracker write cards now offer Skip and Delete alongside Retry.
+Skipping prevents automatic revival, and both actions retain an audit event and remove the attention card.
+The browser scenario covers cancellation, successful deletion, reload persistence and a narrow viewport.
+See [ADR 0120](decisions/0120-dismiss-failed-tracker-writes.md).
+
+Release verification also corrected the CLI schema for nullable coordination fields while preserving historical reports that omit them.
+Mock CLI version tests now use explicit adapter inputs, and prompt assertions follow the current execution guidance.

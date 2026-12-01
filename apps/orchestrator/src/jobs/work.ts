@@ -61,7 +61,6 @@ import {
   codexCommands,
   isUnrestricted,
   namedEnv,
-  passthroughEnv,
   refusalText,
   roleDenies,
   throttleEvents,
@@ -89,6 +88,7 @@ import {
 } from '../context';
 import { peopleComments } from '../conversation';
 import { latestRun } from '../effects';
+import { checkEnv } from '../env';
 import { activePreferences } from '../preferences';
 import { projectPath } from '../project-dir';
 import { projectMap } from '../project-map';
@@ -98,7 +98,7 @@ import { markResumed, waitOf, waitOnTimer, wakeNote } from '../timers';
 import { checkerOn } from './checker';
 import { CONTRACT_ALIGNMENT, checkContractAlignment, contractGate } from './contract-alignment';
 import { findingsFor, markFixed, needsBranchSync, recheckFor, recordFindings, unrouteRun } from './findings';
-import { runTaskTodos, taskTodoCheck } from './task-todos';
+import { type FactoryCriterion, runTaskTodos, taskTodoCheck } from './task-todos';
 
 async function loadTask(db: Db, taskId: string): Promise<{ task: TaskRow; item: WorkItemRow }> {
   const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
@@ -497,6 +497,7 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
         timeoutMs,
         env: agentEnv(ctx, config),
         checkCommands: projectChecks.map((c) => c.command),
+        fullTestCommand: projectChecks.find((c) => c.name === 'test')?.command,
         container: sandboxFor(ctx.env, config, role),
         // Docs/decisions/0080: a task can wait for a person, so a call the role's ask rules match holds it.
         canDefer: true,
@@ -794,10 +795,21 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
   const reproduces = (await reproduceKeys(ctx, task, item)).has(task.key);
   // Docs/decisions/0077: a stop or kill of the task ends its checks too.
   const controller = ctx.runs.register(`checks:${task.id}`, item.id, task.id);
+  const candidate = await headCommit(task.worktreePath!);
   const outcomes = await runChecks({
     signal: controller.signal,
     cache: checkCacheFor(ctx.db, project.id),
     env: checkEnv(config),
+    onTestScope: async (selection) => {
+      await appendEvent(ctx.db, {
+        projectId: project.id,
+        workItemId: item.id,
+        taskId: task.id,
+        runId: run?.id,
+        type: 'task.test.scope',
+        data: { cycle: task.cycle, ...selection },
+      });
+    },
     ...(reproduces ? { optional: ['test'] } : {}),
     cwd: task.worktreePath!,
     baseRef: integrationBranch(item.externalKey),
@@ -819,6 +831,44 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
   if (controller.signal.aborted) return;
   const todoCheck = await taskTodoCheck(ctx, task);
   if (todoCheck) outcomes.push(todoCheck);
+  let report = run?.output ?? null;
+  if (run && report && !readOnly) {
+    const [execution] = await ctx.db
+      .execute<{ data: { factoryChecks?: FactoryCriterion[] } }>(sql`
+      select data from events where run_id = ${run.id} and type = 'task.execution.direct'
+      order by id desc limit 1
+    `)
+      .then((result) => result.rows);
+    const assigned = execution?.data.factoryChecks ?? [];
+    if (assigned.length) {
+      const configured = docsOnly ? [] : commandChecks(config.checks);
+      const claims = assigned.map(({ id, name, command }) => {
+        const entries = configured.filter((check) => check.name === name);
+        const result =
+          entries.length === 1 && entries[0]?.command === command
+            ? outcomes.find((check) => check.name === name && check.required && !isSkippedCheck(check))
+            : undefined;
+        if (!result && allRequiredOk(outcomes)) {
+          outcomes.push({
+            name: 'execution_evidence',
+            ok: false,
+            required: true,
+            summary: `Factory check ${name} for ${id} was unavailable on this candidate.`,
+            detail: { criterion: id },
+            logPath: null,
+          });
+        }
+        return {
+          id,
+          met: result?.ok === true,
+          evidence: result?.summary ?? `Factory did not verify ${name}.`,
+        };
+      });
+      const work = report as WorkReport;
+      const ids = new Set(assigned.map((check) => check.id));
+      report = { ...work, acceptance: [...work.acceptance.filter((claim) => !ids.has(claim.id)), ...claims] };
+    }
+  }
   const noCommands = !readOnly && !docsOnly && !commandChecks(config.checks).length;
   if (noCommands)
     outcomes.push({
@@ -836,18 +886,27 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
       else
         c.summary = `${c.summary} (not required: this task reproduces the bug, so its new test is expected to fail)`;
     }
-  for (const c of outcomes) {
-    await ctx.db.insert(checks).values({
-      id: newId(),
-      taskId: task.id,
-      cycle: task.cycle,
-      name: c.name,
-      ok: c.ok,
-      summary: c.summary,
-      detail: { ...c.detail, required: c.required, attempt_run_id: run?.id ?? null },
-      logPath: c.logPath,
-    });
-  }
+  await ctx.db.transaction(async (tx) => {
+    await tx.insert(checks).values(
+      outcomes.map((c) => ({
+        id: newId(),
+        taskId: task.id,
+        cycle: task.cycle,
+        name: c.name,
+        ok: c.ok,
+        summary: c.summary,
+        detail: {
+          ...c.detail,
+          required: c.required,
+          attempt_run_id: run?.id ?? null,
+          candidate_commit: candidate,
+        },
+        logPath: c.logPath,
+      })),
+    );
+    if (run && report !== (run.output ?? null))
+      await tx.update(runs).set({ output: report }).where(eq(runs.id, run.id));
+  });
   // The gate findings already name what to fix. Do not pay to score the architect's report on a blocked candidate.
   if (outcomes.some((c) => c.name === CONTRACT_ALIGNMENT && !c.ok)) {
     await ctx.engine.task(task.id, { type: 'checks.done' });
@@ -876,7 +935,7 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
     item,
     task,
     cycle: task.cycle,
-    report: run?.output ?? null,
+    report,
     checks: outcomes
       .filter((c) => !isSkippedCheck(c) || c.name === 'execution_evidence')
       .map((c) => ({
@@ -1244,11 +1303,29 @@ export async function handoffOf(ctx: AppContext, t: TaskRow): Promise<Handoff> {
   const r = await latestRun(ctx, t.id);
   const out = (r?.output ?? null) as Partial<WorkReport> | null;
   const passed = await ctx.db
-    .select({ name: checks.name, summary: checks.summary, createdAt: checks.createdAt })
+    .select({
+      name: checks.name,
+      summary: checks.summary,
+      createdAt: checks.createdAt,
+      detail: checks.detail,
+    })
     .from(checks)
     .where(and(eq(checks.taskId, t.id), eq(checks.cycle, t.cycle), eq(checks.ok, true)))
     .orderBy(asc(checks.createdAt));
   const since = r?.startedAt ?? new Date(0);
+  const verified = passed.flatMap((check) => {
+    const detail = check.detail as {
+      attempt_run_id?: string | null;
+      candidate_commit?: string | null;
+    } | null;
+    if (
+      isRetiredCheck(check.name) ||
+      (detail?.attempt_run_id ? detail.attempt_run_id !== r?.id : check.createdAt < since)
+    )
+      return [];
+    const commit = detail?.candidate_commit;
+    return [`${check.name}${commit ? ` @ ${commit.slice(0, 12)}` : ''}: ${check.summary}`];
+  });
   return {
     key: t.key,
     title: t.title,
@@ -1261,9 +1338,7 @@ export async function handoffOf(ctx: AppContext, t: TaskRow): Promise<Handoff> {
       evidence: String(a.evidence ?? ''),
     })),
     commands: (out?.commands_run ?? []).map((c) => ({ cmd: c.cmd, exit_code: c.exit_code ?? null })),
-    verified: passed
-      .filter((c) => c.createdAt >= since && !isRetiredCheck(c.name))
-      .map((c) => `${c.name}: ${c.summary}`),
+    verified,
     risks: out?.risks ?? [],
   };
 }
@@ -1526,6 +1601,4 @@ export async function changePatch(
  * Docs/decisions/0077: the environment check commands run with: the agents' (process basics, model-provider settings,
  * the project's env_passthrough), never the orchestrator's own, which holds the factory's secrets.
  */
-export function checkEnv(config: FactoryConfig): Record<string, string> {
-  return { ...passthroughEnv(process.env), ...namedEnv(config.harnesses.env_passthrough) };
-}
+export { checkEnv } from '../env';

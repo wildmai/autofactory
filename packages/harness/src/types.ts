@@ -64,6 +64,8 @@ export type RunRequest = {
   env: Record<string, string>;
   /** The project's check commands, which a worker may run as they are (docs/decisions/0014). */
   checkCommands?: string[];
+  /** The configured full suite; repeated unchanged runs end work and hand the candidate to Factory. */
+  fullTestCommand?: string;
   /** Run inside this container (the project's Docker sandbox); absent means the local worktree. */
   container?: ContainerOptions;
   /** Factory-owned shared and per-task JSON memory, mounted read-only in a container. */

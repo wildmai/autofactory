@@ -162,7 +162,7 @@ const RECOVER_RULES = `## Rules\n\n${JUDGE_RULE}\n\nThe factory would escalate t
  */
 export const GOAL_RULES = [
   'Write each goal for an agent that has never seen this repository, in four parts: the files to read first (the spec, the code it changes), the files to create or change, what to do in them, and what done looks like. Name files by path; do not say "the spec" or "the page" without one.',
-  "Use as few tasks as the issue needs: the roles the playbook requires, and one task per area that changes. Do not split one area's change into several tasks, and add an architect or a separate spec only when the playbook or the issue calls for one.",
+  'Use as few tasks as the issue needs. Honor explicitly required roles and gates. Keep design decisions, implementation and focused tests in the same task when they concern one area and can be verified together. Add an architect or separate spec when an interface, unresolved requirement or explicit deliverable needs one.',
   'Acceptance criteria are checks on the result (a test passes, a file has this), each one sentence. Restate the spec criteria a task must meet rather than pointing at them by number alone.',
 ].join('\n');
 
@@ -199,7 +199,7 @@ export function checksSection(config: ReturnType<typeof configOf>): BriefingSect
   return {
     name: 'checks',
     full: named.length
-      ? `## Checks\n\nThe factory runs these commands on every task and on the merged work. Name these commands in goals and criteria, not others:\n${named.map((c) => `- ${c.name}: \`${c.command}\``).join('\n')}`
+      ? `## Checks\n\nFactory runs these configured checks on writing tasks and the merged work. Do not repeat standard check passes as criteria in every task. Keep the user's outcomes and explicitly required verification. If a criterion only requires an exact configured required command to pass, use verify: command and put only that command in backticks in its text. Factory will supply its result after direct execution. For a behavior test, name the behavior and the expected result.\n${named.map((c) => `- ${c.name}: \`${c.command}\``).join('\n')}`
       : '## Checks\n\nThe project configures no check commands.',
   };
 }
@@ -249,6 +249,12 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     const playbook = playbookFor(ctx.registry, item);
     const triage = item.triage as TriageResult | null;
     const small = playbook && triage?.size && smallIssue(playbook, item, config) ? playbook : null;
+    const singleArea =
+      playbook?.enforcement === 'recommended' &&
+      config.policies.checker &&
+      (item.kind === 'feature' || item.kind === 'bug') &&
+      triage?.highRisk === false &&
+      triage.areas.length === 1;
     const question = item.kind === 'question';
     const simpleQuestion = question && triage?.size === 'XS' && !triage.highRisk;
     const installed = (['claude_code', 'codex'] as const).filter((h) => ctx.harnessAvailable(h, config));
@@ -271,6 +277,14 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
               : '## Playbook\n\n(none for this kind)',
       },
       ...(small ? [smallIssueSection(small, triage!.size!)] : []),
+      ...(singleArea
+        ? [
+            {
+              name: 'single-area',
+              full: '## Single-area execution\n\nPrefer one implementation task that also owns its focused tests when the issue is actionable using existing interfaces. Put settled design decisions and acceptance criteria in that task. The independent checker verifies the integrated result. Add a separate task only for an explicit requirement, a contract change, or a concrete risk or evidence gap that needs a separate owner. Honor any explicit review or approval requirements.',
+            },
+          ]
+        : []),
       ...(simpleQuestion
         ? [
             {

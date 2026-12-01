@@ -67,6 +67,28 @@ export async function reviveOutbox(
     });
   return rows.length;
 }
+
+/** Resolve a dead write atomically with the user's decision and its attention event. */
+export async function dismissOutbox(db: Db, id: string, action: 'skip' | 'delete') {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select().from(outbox).where(eq(outbox.id, id)).for('update');
+    if (!row) return 'not_found' as const;
+    if (row.status !== 'dead') return 'conflict' as const;
+    if (action === 'skip') await tx.update(outbox).set({ status: 'skipped' }).where(eq(outbox.id, id));
+    else await tx.delete(outbox).where(eq(outbox.id, id));
+    await appendEvent(tx, {
+      projectId: row.projectId,
+      type: action === 'skip' ? 'outbox.skipped' : 'outbox.deleted',
+      data: { outbox_id: id, op: row.op, provider: row.provider },
+    });
+    await appendEvent(tx, {
+      projectId: row.projectId,
+      type: 'attention.changed',
+      data: { open: false, outbox_id: id, action },
+    });
+    return action === 'skip' ? ('skipped' as const) : ('deleted' as const);
+  });
+}
 const OPS_WITH_EXISTING = new Set(['comment.upsert', 'issue.create', 'milestone.upsert', 'pr.upsert']);
 
 export const hash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16);
@@ -186,7 +208,8 @@ export class OutboxSender {
   private async sendOne(id: string): Promise<boolean> {
     const now = this.opts.now?.() ?? Date.now();
     const [row] = await this.db.select().from(outbox).where(eq(outbox.id, id));
-    if (!row || row.nextAttemptAt.getTime() > now) return false;
+    if (!row || !['pending', 'failed'].includes(row.status) || row.nextAttemptAt.getTime() > now)
+      return false;
     const target = `${row.projectId}:${row.provider}`;
     if (now - (this.lastSent.get(target) ?? 0) < (this.opts.minIntervalMs ?? 1000)) return false;
     this.lastSent.set(target, now);

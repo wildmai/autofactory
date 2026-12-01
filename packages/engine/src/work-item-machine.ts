@@ -123,7 +123,6 @@ export type WorkItemEffect =
       template:
         | 'picked_up'
         | 'triaged'
-        | 'questions'
         | 'rejected'
         | 'no_change'
         | 'pr_closed'
@@ -273,12 +272,7 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
         return {
           next: 'needs_info',
           kind: event.kind,
-          effects: [
-            { type: 'analyst.clarify' },
-            comment('triaged'),
-            comment('questions'),
-            { type: 'status.sync' },
-          ],
+          effects: [{ type: 'analyst.clarify' }, comment('triaged'), { type: 'status.sync' }],
         };
       }
       // After one answered round the planner decides what is still open with best practice (0018).

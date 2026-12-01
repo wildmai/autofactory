@@ -18,7 +18,7 @@ import {
   workItems,
 } from '@factory/db';
 import { bareRemote } from '@factory/workspace/testing';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configOf } from '../src/context';
 import {
   calibration,
@@ -185,13 +185,13 @@ describe('pure helpers', () => {
 
 describe('harness health', () => {
   it('records a failed check, raises attention and an internal issue, then recovers', async () => {
-    process.env.FAKE_CLAUDE_VERSION = '2.1.400';
+    const version = vi.spyOn(app.ctx.harnesses.claude_code, 'version').mockResolvedValue('2.1.400');
     try {
       const [claude] = await harnessHealth(app.ctx, await project());
       expect(claude).toMatchObject({ ok: false, version: '2.1.400', pinned: '2.1.326' });
       expect(app.ctx.harnessAvailable('claude_code', configOf(await project()))).toBe(false);
     } finally {
-      Reflect.deleteProperty(process.env, 'FAKE_CLAUDE_VERSION');
+      version.mockRestore();
     }
     const attention = (await app.request('GET', '/api/attention')).json as Array<{
       kind: string;

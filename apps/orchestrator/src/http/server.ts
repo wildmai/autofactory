@@ -39,7 +39,7 @@ import Fastify, {
 import { z } from 'zod';
 import { applyCommand } from '../commands';
 import type { AppContext } from '../context';
-import { reviveOutbox } from '../outbox';
+import { dismissOutbox, reviveOutbox } from '../outbox';
 import {
   SetupError,
   bindGithub,
@@ -465,6 +465,21 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     ctx.notify();
     return { retried: true };
   });
+
+  const dismissWrite = async (req: FastifyRequest, reply: FastifyReply, action: 'skip' | 'delete') => {
+    const id = z
+      .string()
+      .uuid()
+      .safeParse((req.params as { id: string }).id);
+    if (!id.success) return bad(reply, 'invalid write id', 400);
+    const result = await dismissOutbox(ctx.db, id.data, action);
+    if (result === 'not_found') return bad(reply, 'not found', 404);
+    if (result === 'conflict') return bad(reply, 'only a dead write can be skipped or deleted', 409);
+    ctx.notify();
+    return { [result]: true };
+  };
+  app.post('/api/outbox/:id/skip', (req, reply) => dismissWrite(req, reply, 'skip'));
+  app.delete('/api/outbox/:id', (req, reply) => dismissWrite(req, reply, 'delete'));
 
   // Live events (section 13.2) ----------------------------------------------------------------------------
   app.get('/api/stream', async (req, reply) => {

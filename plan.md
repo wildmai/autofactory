@@ -576,7 +576,8 @@ The engine compiles `prompt.md` from the ledger, never from chat history. Sectio
 - Write every raw stream line to `artifacts/<run>/transcript.jsonl`. Map lines to `HarnessEvent { ts, kind: tool | message | error | usage | result, text }` and publish at most 2 per second per run to the console stream.
 - Invalid output gets one bounded report-only repair turn in the same session with the Ajv errors and existing evidence. Still invalid → `invalid_output`, handled by Act rule R3 (0088).
 - At boot and every hour, compare `claude --version` and `codex --version` with the pinned versions. A mismatch stops new runs for that harness and raises an attention item, unless `allow_unpinned: true`.
-- Harness slots come from Settings (default 4 each). The scheduler counts `running` runs per harness before starting another.
+- Harness slots come from Settings (Claude Code defaults to 10 and is capped at 10, Codex defaults to 4).
+  The scheduler counts `running` runs per harness before starting another.
 
 ## 9. Role, skill and prompt registry
 
@@ -991,7 +992,7 @@ sync:
   comment_commands: true
 
 harnesses:
-  claude_code: { pinned_version: "2.1.128", slots: 4, model: null }
+  claude_code: { pinned_version: "2.1.128", slots: 10, model: null }
   codex:       { pinned_version: null, slots: 4, model: null }
   allow_unpinned: false
 

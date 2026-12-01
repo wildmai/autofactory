@@ -300,8 +300,16 @@ function NumberField({
   value,
   onChange,
   min = 0,
+  max,
   step = 1,
-}: { text: string; value: number; onChange: (v: number) => void; min?: number; step?: number }) {
+}: {
+  text: string;
+  value: number;
+  onChange: (v: number) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+}) {
   return (
     <label className="field" style={{ flex: '1 1 180px' }}>
       {text}
@@ -309,9 +317,13 @@ function NumberField({
         className="input"
         type="number"
         min={min}
+        max={max}
         step={step}
         value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
+        onChange={(e) => {
+          const next = Number(e.target.value);
+          onChange(max === undefined ? next : Math.min(next, max));
+        }}
       />
     </label>
   );
@@ -797,7 +809,12 @@ export function Settings() {
                     </label>
                     <NumberField
                       text="Concurrent slots"
-                      value={c.harnesses?.[h]?.slots ?? 4}
+                      value={
+                        h === 'claude_code'
+                          ? Math.min(c.harnesses?.[h]?.slots ?? 10, 10)
+                          : (c.harnesses?.[h]?.slots ?? 4)
+                      }
+                      max={h === 'claude_code' ? 10 : undefined}
                       onChange={(v) => set(`harnesses.${h}.slots`, v)}
                     />
                     {live?.pinned && live.version && live.pinned !== live.version && (

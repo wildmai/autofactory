@@ -35,7 +35,10 @@ const clarify = {
     summary: 'The expected output format is not stated.',
     files_changed: [],
     acceptance: [],
-    open_questions: ['What should greet() return for an empty name?'],
+    open_questions: [
+      'What should greet() return for an empty name?',
+      'Should greet() trim whitespace from names?',
+    ],
   }),
 };
 
@@ -100,9 +103,22 @@ describe('the console as a channel (0058)', () => {
         { what: 'the questions in the conversation' },
       );
       expect(asked[0]).toMatchObject({ from: 'person', channel: 'console', note: 'opened an issue' });
-      expect(asked.find((e) => e.from === 'factory')).toMatchObject({
-        deliveries: [{ channel: provider, status: 'sent' }],
-      });
+      const clarifications = asked.filter(
+        (e) => e.from === 'factory' && e.text.includes('needs more detail'),
+      );
+      expect(clarifications).toMatchObject([
+        {
+          text: expect.stringContaining(
+            '1. What should greet() return for an empty name?\n2. Should greet() trim whitespace from names?',
+          ),
+          deliveries: [{ channel: provider, status: 'sent' }],
+        },
+      ]);
+      const comments = app.tracker
+        .commentsOn(issues[0]!.externalId)
+        .filter((c) => c.body.includes('needs more detail'));
+      expect(comments).toHaveLength(1);
+      expect(comments[0]!.body).toContain(clarifications[0]!.text);
 
       const reply = await app.request('POST', `/api/work-items/${item.id}/messages`, {
         text: 'An empty name gives "Hello, stranger!".',

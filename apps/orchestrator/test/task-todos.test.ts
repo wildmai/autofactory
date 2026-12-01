@@ -7,7 +7,12 @@ import {
   validateAgainst,
 } from '@factory/contracts';
 import { expect, it } from 'vitest';
-import { stepReportErrors, taskExecutionSchema, todoErrors } from '../src/jobs/task-todos';
+import {
+  factoryCriteriaFor,
+  stepReportErrors,
+  taskExecutionSchema,
+  todoErrors,
+} from '../src/jobs/task-todos';
 
 const task = {
   roleId: 'backend',
@@ -63,6 +68,25 @@ it('does not count one piece of evidence three times for a step refining the sam
   report.acceptance = [{ id: 'AC1-1', met: true, evidence: 'signatures match' }];
   expect(stepReportErrors(report, criteria)[0]).toContain('Allowed IDs: ["AC1"]');
   expect(stepReportErrors(report, criteria)[0]).toContain('Unknown IDs: ["AC1-1"]');
+});
+
+it('defers only unambiguous command-only claims backed by a configured required check', () => {
+  const criteria: Plan['tasks'][number]['acceptance'] = [
+    { id: 'AC1', verify: 'command', text: '`npm run build`' },
+    { id: 'AC2', verify: 'command', text: 'Check the response by running `npm run build`.' },
+    { id: 'AC3', verify: 'command', text: '`npm test`' },
+    { id: 'AC4', verify: 'test', text: '`npm run build`' },
+  ];
+  const managed = factoryCriteriaFor(criteria, [
+    { name: 'build', command: 'npm run build', required: true },
+    { name: 'test', command: 'npm test', required: false },
+  ]);
+  expect(managed).toEqual([{ id: 'AC1', name: 'build', command: 'npm run build' }]);
+  const report = { status: 'done', wait: null, acceptance: [] } as unknown as WorkReport;
+  expect(stepReportErrors(report, criteria, new Set(managed.map((check) => check.id)))).toEqual([
+    expect.stringContaining('["AC2","AC3","AC4"]'),
+  ]);
+  expect(stepReportErrors({ ...report, status: 'blocked' }, [criteria[0]!], new Set(['AC1']))).toEqual([]);
 });
 
 it('requires actionable review feedback before passing it to another agent', () => {

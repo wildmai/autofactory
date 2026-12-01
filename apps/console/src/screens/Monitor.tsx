@@ -90,6 +90,23 @@ function AttentionCard({ a }: { a: Attention }) {
           >
             Retry
           </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => act('Write skipped', () => api('POST', `/api/outbox/${a.outboxId}/skip`))}
+          >
+            Skip
+          </button>
+          <button
+            type="button"
+            className="btn danger"
+            onClick={() =>
+              window.confirm('Delete this failed tracker write?') &&
+              act('Write deleted', () => api('DELETE', `/api/outbox/${a.outboxId}`))
+            }
+          >
+            Delete
+          </button>
         </div>
       </div>
     );

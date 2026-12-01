@@ -844,12 +844,6 @@ async function planErrors(
   return errors;
 }
 
-/**
- * needs_info (section 6.1): a read-only analyst `clarify` run turns the issue into at most five questions,
- * posted as one comment. A human reply moves the item back to triage. The job is not retried by the queue and
- * is re-sent on restart, so it runs once per needs_info entry and posts a generic question when the run fails:
- * the "Questions follow" comment is never left without questions.
- */
 /** The clarify questions for this needs_info stay, already queued: the item waits on a person. */
 export async function clarifyQueued(
   ctx: AppContext,
@@ -864,6 +858,7 @@ export async function clarifyQueued(
 const clarifyKey = (item: { id: string; updatedAt: Date }) =>
   `${item.id}:comment:clarify:${item.updatedAt.getTime()}`;
 
+/** Publish the analyst's questions in one comment per needs_info entry, with a generic question if analysis fails. */
 export async function analystJob(ctx: AppContext, data: { workItemId: string }): Promise<void> {
   const [item] = await ctx.db.select().from(workItems).where(eq(workItems.id, data.workItemId));
   if (!item || item.state !== 'needs_info') return;

@@ -352,7 +352,12 @@ describe('historical role references do not decide execution (0108)', () => {
   });
 });
 
-describe('zero-cost observations (0108)', () => {});
+describe('zero-cost observations (0108)', () => {
+  it('accepts verified work and preserves a failed check as a blocker', () => {
+    expect(rule(base({ spentUsd: 0, freeRound: true }))).toBe('R5:accept');
+    expect(rule(failing({ spentUsd: 0, freeRound: true }))).not.toBe('R5:accept');
+  });
+});
 
 describe('F1 (docs/decisions/0028)', () => {
   it('names every owner once and the problems in the reason', () => {

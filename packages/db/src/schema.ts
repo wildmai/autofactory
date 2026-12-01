@@ -103,7 +103,7 @@ export const findingStatus = pgEnum('finding_status', ['open', 'routed', 'fixed'
 export const decidedBy = pgEnum('decided_by', ['rule', 'supervisor', 'human']);
 export const judgeRoute = pgEnum('judge_route', ['auto', 'supervisor', 'human']);
 export const judgeSource = pgEnum('judge_source', ['jev', 'llm_fallback', 'cache']);
-export const outboxStatus = pgEnum('outbox_status', ['pending', 'sent', 'failed', 'dead']);
+export const outboxStatus = pgEnum('outbox_status', ['pending', 'sent', 'failed', 'dead', 'skipped']);
 
 export const projects = pgTable('projects', {
   id: uuid('id').primaryKey(),

@@ -1,6 +1,13 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { namedEnv, passthroughEnv } from '@factory/harness';
+import type { FactoryConfig } from '@factory/registry';
 import { z } from 'zod';
+
+/** The same filtered execution inputs for TODO, task and integration checks. */
+export function checkEnv(config: FactoryConfig): Record<string, string> {
+  return { ...passthroughEnv(process.env), ...namedEnv(config.harnesses.env_passthrough) };
+}
 
 const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1),

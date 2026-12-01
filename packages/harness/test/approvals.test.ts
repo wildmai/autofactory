@@ -158,8 +158,8 @@ describe('a deferred result', () => {
 });
 
 describe('a run with ask rules (fake Claude runs the hooks from --settings)', () => {
-  const adapter = () =>
-    new ClaudeCodeAdapter({ bin: fakeBin('claude'), factoryHome: tmp(), killGraceMs: 200 });
+  const adapter = (baseEnv: Record<string, string> = {}) =>
+    new ClaudeCodeAdapter({ bin: fakeBin('claude'), factoryHome: tmp(), killGraceMs: 200, baseEnv });
   const asking = role({ tools: { allow: ['Read', 'Edit', 'Bash'], deny: [], ask: ['Bash(npm publish:*)'] } });
   const turn = {
     events: [
@@ -173,20 +173,15 @@ describe('a run with ask rules (fake Claude runs the hooks from --settings)', ()
   };
 
   it('fails rather than run with a Claude Code too old to defer a call (0086)', async () => {
-    process.env.FAKE_CLAUDE_VERSION = '2.1.309';
-    try {
-      const cwd = gitRepo();
-      const r = await adapter().run(
-        request(cwd, { role: asking, canDefer: true, env: { FAKE_SCENARIO: scenario({ turns: [turn] }) } }),
-        () => {},
-        new AbortController().signal,
-      );
-      expect(r.status).toBe('failed');
-      expect(r.error).toMatch(/need Claude Code 2\.1\.326 or later; this one is 2\.1\.309/);
-      expect(existsSync(join(cwd, 'PUBLISHED.md'))).toBe(false);
-    } finally {
-      Reflect.deleteProperty(process.env, 'FAKE_CLAUDE_VERSION');
-    }
+    const cwd = gitRepo();
+    const r = await adapter({ FAKE_CLAUDE_VERSION: '2.1.309' }).run(
+      request(cwd, { role: asking, canDefer: true, env: { FAKE_SCENARIO: scenario({ turns: [turn] }) } }),
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r.status).toBe('failed');
+    expect(r.error).toMatch(/need Claude Code 2\.1\.326 or later; this one is 2\.1\.309/);
+    expect(existsSync(join(cwd, 'PUBLISHED.md'))).toBe(false);
   });
 
   it('ends deferred on the held call, with no repair turn, and goes on in the same session once allowed', async () => {

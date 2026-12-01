@@ -2,6 +2,7 @@ import {
   AGENTS_FILE_SINCE,
   agentName,
   agentPrompt,
+  agentTools,
   mcpToolRules,
   runAgentDefinition,
   versionAtLeast,
@@ -422,14 +423,35 @@ export class ClaudeCodeAdapter extends CliAdapter {
   }
 
   protected materialize(req: RunRequest, paths: RunPaths, resolve: SecretResolver): Promise<void> {
-    const extra = scratchNote(req, paths);
+    const agents = this.features().agents;
+    const allowed = agentTools(req.role).tools;
+    const readers = ['Read', 'Grep', 'Glob'];
+    const explore =
+      agents &&
+      !req.container &&
+      req.role.group === 'worker' &&
+      req.role.workspace === 'worktree' &&
+      req.role.outputSchema === 'work_report' &&
+      (req.outputSchema as { title?: string }).title === 'TaskExecution' &&
+      !!req.firstOutput &&
+      (!allowed ||
+        (readers.every((tool) => allowed.includes(tool)) &&
+          ['Task', 'Agent'].some((tool) => allowed.includes(tool)))) &&
+      ![...req.role.tools.deny, ...(req.role.tools.ask ?? [])].some((rule) =>
+        [...readers, 'Task', 'Agent'].includes(ruleTool(rule)),
+      );
+    const extra =
+      scratchNote(req, paths) +
+      (explore
+        ? '\n\nYou may delegate one bounded, read-only lookup to readonly-evidence-lookup if it can run while you make progress on the task. Give it a specific question and ask for file locations and evidence. Keep implementation and required verification in this session.'
+        : '');
     return materializeClaude(
       req,
       paths,
       resolve,
       agentPrompt(req.role, extra),
       this.opts.operator,
-      this.features().agents ? runAgentDefinition(req.role) : null,
+      agents ? runAgentDefinition(req.role, explore) : null,
     );
   }
 

@@ -4,6 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { appendEvent, newId, outbox } from '@factory/db';
 import { LogBuffer, createLogger } from '@factory/orchestrator/logger';
 import { greetFiles, report } from '../fake/helpers';
 import { featurePlan, startStack, turns } from '../fake/pdca';
@@ -84,6 +85,30 @@ createServer(async (req, res) => {
     if (req.method === 'POST' && req.url === '/open-issue') {
       const issue = await stack.openIssue();
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(issue));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/failed-writes') {
+      const ids = [newId(), newId()];
+      await stack.app.ctx.db.insert(outbox).values(
+        ids.map((id) => ({
+          id,
+          projectId: stack.projectId,
+          provider: 'github' as const,
+          op: 'milestone.upsert',
+          payload: { op: { op: 'milestone.upsert', title: 'Failed milestone' } },
+          idempotencyKey: `console-fixture:${id}`,
+          status: 'dead' as const,
+          attempts: 8,
+          lastError: 'gh: Validation Failed (HTTP 422)',
+        })),
+      );
+      await appendEvent(stack.app.ctx.db, {
+        projectId: stack.projectId,
+        type: 'attention.changed',
+        data: { open: true, outbox_id: ids[0] },
+      });
+      stack.app.ctx.notify();
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ids }));
       return;
     }
     res.writeHead(404).end();

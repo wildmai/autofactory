@@ -13,6 +13,7 @@ export const costLimit = (fallback: number | null) =>
     .transform((v): number | null => (v === 'unlimited' ? null : v));
 
 const nullableString = z.string().nullable().default(null);
+export const MAX_CLAUDE_CODE_SLOTS = 10;
 
 /**
  * Docs/decisions/0071: model tiers. A role names a tier, not a model; each harness maps the tiers to models. `deep`
@@ -116,7 +117,12 @@ export const FactoryConfigSchema = z.object({
       claude_code: z
         .object({
           pinned_version: nullableString,
-          slots: z.number().int().min(0).default(4),
+          slots: z
+            .number()
+            .int()
+            .min(0)
+            .default(MAX_CLAUDE_CODE_SLOTS)
+            .transform((slots) => Math.min(slots, MAX_CLAUDE_CODE_SLOTS)),
           // Docs/decisions/0071: set, every role without a model of its own runs on it, whatever its tier.
           model: nullableString,
           tiers: tierModels({ deep: 'opus', standard: 'sonnet', light: 'haiku' }),

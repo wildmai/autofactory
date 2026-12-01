@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathGlobs } from '@factory/contracts';
 import { changedFiles } from '@factory/workspace';
 import { execa } from 'execa';
 import picomatch from 'picomatch';
+import { focusedTestCommand } from './test-scope';
 
 export type CheckName =
   | 'build'
@@ -51,6 +53,14 @@ export type ChecksInput = {
   env?: Record<string, string>;
   /** Command checks made optional before they run (a bug's reproduce task expects its test to fail, 0044). */
   optional?: string[];
+  /** Intermediate TODO verification; omitted for final candidate and integration gates. */
+  testScope?: { required: boolean };
+  onTestScope?: (selection: {
+    scope: 'deferred' | 'focused' | 'full';
+    command: string;
+    changed: string[];
+    reason: string;
+  }) => Promise<void>;
 };
 
 /** Docs/decisions/0074: where passed command checks are remembered, by git tree and command. */
@@ -108,8 +118,13 @@ async function cachedCommand(
   required: boolean,
   tree: string | null,
 ): Promise<CheckOutcome> {
-  // Old exits of zero could have run no tests. Cache test passes under the evidence rule that verified them.
-  const cacheKey = name === 'test' ? JSON.stringify(['test-evidence-v1', command]) : command;
+  const environment = { ...(input.env ?? process.env), CI: '1', FORCE_COLOR: '0' };
+  const fingerprint = createHash('sha256')
+    .update(
+      JSON.stringify([process.version, process.platform, process.arch, Object.entries(environment).sort()]),
+    )
+    .digest('hex');
+  const cacheKey = JSON.stringify(['check-evidence-v2', name, command, fingerprint]);
   const hit = tree && input.cache ? await input.cache.get(tree, cacheKey).catch(() => null) : null;
   if (hit)
     return {
@@ -121,7 +136,9 @@ async function cachedCommand(
       required,
     };
   const out = await runCommand(name, command, input, required);
-  if (out.ok && tree && input.cache) await input.cache.put(tree, cacheKey, out.summary).catch(() => {});
+  // A check that changes its inputs cannot establish a pass for the original candidate.
+  if (out.ok && tree && input.cache && (await cleanTree(input.cwd)) === tree)
+    await input.cache.put(tree, cacheKey, out.summary).catch(() => {});
   return out;
 }
 
@@ -264,10 +281,26 @@ export async function runChecks(input: ChecksInput): Promise<CheckOutcome[]> {
     });
   }
   const optional = new Set(input.optional ?? []);
-  const tree = input.cache ? await cleanTree(input.cwd) : null;
   let failedFirst: string | null = null;
   for (const c of commandChecks(input.config)) {
     const required = c.required && !optional.has(c.name);
+    if (c.name === 'test' && input.testScope && !input.testScope.required) {
+      await input.onTestScope?.({
+        scope: 'deferred',
+        command: c.command,
+        changed,
+        reason: 'This step has no test criterion; the final candidate runs the full suite.',
+      });
+      out.push({
+        name: c.name,
+        ok: false,
+        summary: `${c.command} deferred: this step has no test criterion; the final candidate runs the full suite`,
+        detail: { exit_code: null, skipped: true, scope: 'deferred', changed },
+        logPath: null,
+        required: false,
+      });
+      continue;
+    }
     // Docs/decisions/0074: after a required failure, the rest would only report on code that is already sent back.
     if (failedFirst) {
       out.push({
@@ -280,7 +313,25 @@ export async function runChecks(input: ChecksInput): Promise<CheckOutcome[]> {
       });
       continue;
     }
-    const r = await cachedCommand(c.name, c.command, input, required, c.cache === false ? null : tree);
+    const focused =
+      c.name === 'test' && input.testScope ? await focusedTestCommand(input.cwd, c.command, changed) : null;
+    const scope = focused ? 'focused' : 'full';
+    const reason = focused
+      ? 'Verify changed test files for this intermediate step; the final candidate runs the full suite.'
+      : input.testScope
+        ? 'The test runner or affected test files could not be narrowed reliably.'
+        : 'Verify the final candidate against the configured suite.';
+    if (c.name === 'test')
+      await input.onTestScope?.({ scope, command: focused ?? c.command, changed, reason });
+    const r = await runCommandCheck({ ...c, command: focused ?? c.command, required }, input);
+    if (c.name === 'test')
+      r.detail = {
+        ...r.detail,
+        scope,
+        command: focused ?? c.command,
+        changed,
+        reason,
+      };
     out.push(r);
     if (!r.ok && required) failedFirst = c.name;
   }

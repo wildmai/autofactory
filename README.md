@@ -4,6 +4,8 @@ Turns labelled GitHub or Linear issues into reviewed pull requests. It triages e
 Code and Codex agents in git worktrees, checks their work in PDCA cycles, and opens a pull request for a person to
 approve. The spec is [plan.md](plan.md); deviations from it are in [docs/decisions](docs/decisions).
 
+The project's long-term vision, mission and guiding principles are in [mission.md](mission.md).
+
 ## Run it
 
 ```sh

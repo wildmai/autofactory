@@ -57,7 +57,7 @@ export async function hasTaskIssue(tx: Pick<TxContext, 'db'>, taskId: string): P
   const r = await tx.db.execute<{ n: number }>(sql`
     select count(*)::int as n from outbox
     where op = 'issue.create' and payload->'link'->>'entityType' = 'task' and payload->'link'->>'entityId' = ${taskId}
-      and status <> 'dead'`);
+      and status not in ('dead', 'skipped')`);
   return (r.rows[0]?.n ?? 0) > 0;
 }
 
@@ -368,6 +368,7 @@ export class TrackerSync {
     const key = [...actual].sort().join(',');
     return rows.some(
       (r) =>
+        r.status !== 'skipped' &&
         ((r.payload as { op: { labels: string[] } }).op.labels ?? [])
           .filter((l) => l.startsWith('factory:'))
           .sort()

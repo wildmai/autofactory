@@ -48,7 +48,7 @@ describe('work item transitions (section 6.1)', () => {
       w('triaging'),
       routed({ readiness: 2 }),
       'needs_info',
-      ['analyst.clarify', 'comment:triaged', 'comment:questions', 'status.sync'],
+      ['analyst.clarify', 'comment:triaged', 'status.sync'],
     ],
     [
       'triage auto, readiness 2 after answered questions',

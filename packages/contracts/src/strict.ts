@@ -49,9 +49,22 @@ export function dereference(schema: JsonSchema): JsonSchema {
 
 /**
  * The schema as handed to a harness CLI: Claude Code 2.1.x rejects the draft 2020-12 `$schema`
- * meta-URI (docs/decisions/0001), so it is removed. Validation in code still uses the full schema.
+ * meta-URI (docs/decisions/0001), so it is removed. Nullable fields omitted by historical reports are explicit
+ * required fields on the wire. Validation in code still uses the backward-compatible schema.
  */
 export function harnessSchema(schema: JsonSchema): JsonSchema {
-  const { $schema: _meta, ...rest } = schema;
-  return rest;
+  const wire = structuredClone(schema);
+  const requireProperties = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const child of node) requireProperties(child);
+      return;
+    }
+    const object = node as JsonSchema;
+    Reflect.deleteProperty(object, '$schema');
+    if (object.properties) object.required = Object.keys(object.properties as JsonSchema);
+    for (const child of Object.values(object)) requireProperties(child);
+  };
+  requireProperties(wire);
+  return wire;
 }

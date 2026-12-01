@@ -38,9 +38,28 @@ describe('factory config', () => {
     const c = parseFactoryConfig({ project: { slug: 'demo', name: 'Demo' } });
     expect(c.triggers.label).toBe('factory');
     expect(c.policies.max_parallel_tasks).toBe(3);
+    expect(c.harnesses.claude_code.slots).toBe(10);
+    expect(c.harnesses.codex.slots).toBe(4);
     expect(c.budgets.per_work_item_usd).toBe(40);
     expect(c.checks).not.toHaveProperty('max_diff_lines');
     expect(thresholdsFor(c, 'intake.triage')).toEqual({ auto: 0.8, supervisor: 0.5 });
+  });
+
+  it('caps legacy Claude Code slot settings while preserving explicit lower values and Codex settings', () => {
+    const project = { slug: 'demo', name: 'Demo' };
+    for (const [value, slots] of [
+      [0, 0],
+      [4, 4],
+      [10, 10],
+      [20, 10],
+    ]) {
+      const c = parseFactoryConfig({
+        project,
+        harnesses: { claude_code: { slots: value }, codex: { slots: 12 } },
+      });
+      expect(c.harnesses.claude_code.slots).toBe(slots);
+      expect(c.harnesses.codex.slots).toBe(12);
+    }
   });
 
   it('loads an old max_diff_lines and drops it: there is no change-size limit (0066)', () => {

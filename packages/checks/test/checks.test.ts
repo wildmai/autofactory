@@ -210,6 +210,68 @@ describe('check cache and first failure (docs/decisions/0074)', () => {
     expect(allRequiredOk(res)).toBe(false);
   });
 
+  it('invalidates a passing result when the execution environment or command changes', async () => {
+    const { dir } = repo();
+    const { cache } = memory();
+    const config = { test: `node -e "process.exit(process.env.CHECK_INPUT === 'pass' ? 0 : 1)"` };
+    const env = { PATH: process.env.PATH!, CHECK_INPUT: 'pass' };
+    expect((await runChecks(input(dir, config, { cache, env }))).at(-1)?.ok).toBe(true);
+    const failed = await runChecks(input(dir, config, { cache, env: { ...env, CHECK_INPUT: 'fail' } }));
+    expect(failed.at(-1)).toMatchObject({ ok: false, detail: { exit_code: 1 } });
+    const changed = await runChecks(input(dir, { test: 'node -e "process.exit(2)"' }, { cache, env }));
+    expect(changed.at(-1)).toMatchObject({ ok: false, detail: { exit_code: 2 } });
+  });
+
+  it('does not cache a check that changes the candidate while running', async () => {
+    const { dir } = repo();
+    const { m, cache } = memory();
+    await runChecks(
+      input(dir, { test: `node -e "require('fs').writeFileSync('a.txt', 'changed')"` }, { cache }),
+    );
+    expect(m.size).toBe(0);
+  });
+
+  it('does not reuse a later check when an earlier command changed its inputs', async () => {
+    const { dir } = repo();
+    const { cache } = memory();
+    const test = `node -e "process.exit(require('fs').readFileSync('a.txt', 'utf8') === 'a\\n' ? 0 : 1)"`;
+    expect((await runChecks(input(dir, { test }, { cache }))).at(-1)?.ok).toBe(true);
+    const result = await runChecks(
+      input(
+        dir,
+        {
+          build: `node -e "require('fs').writeFileSync('a.txt', 'changed')"`,
+          test,
+        },
+        { cache },
+      ),
+    );
+    expect(result.at(-1)).toMatchObject({ ok: false, detail: { exit_code: 1 } });
+  });
+
+  it('narrows intermediate test steps and keeps the final suite as an independent command', async () => {
+    const { dir, git } = repo();
+    const { m, cache } = memory();
+    writeFileSync(join(dir, 'example.test.js'), '');
+    git('add', '.');
+    git('commit', '-qm', 'add test');
+    const config = { test: 'node --test *.test.js' };
+    const focused = await runChecks({
+      ...input(dir, config, { cache }),
+      baseRef: 'HEAD~1',
+      testScope: { required: true },
+    });
+    expect(focused.at(-1)).toMatchObject({
+      ok: true,
+      detail: { scope: 'focused', command: 'node --test "./example.test.js"' },
+    });
+    const full = await runChecks(input(dir, config, { cache }));
+    expect(full.at(-1)).toMatchObject({ ok: true, detail: { scope: 'full' } });
+    expect(full.at(-1)?.detail?.cached).not.toBe(true);
+    expect(m.size).toBe(2);
+    expect((await runChecks(input(dir, config, { cache }))).at(-1)?.detail?.cached).toBe(true);
+  });
+
   it('an optional check fails without stopping the rest', async () => {
     const { dir } = repo();
     const res = await runChecks(

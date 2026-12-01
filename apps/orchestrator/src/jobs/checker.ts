@@ -354,6 +354,7 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
         timeoutMs: Math.min(role.budget.max_minutes, config.budgets.task_wall_clock_minutes) * 60_000,
         env: agentEnv(ctx, config),
         checkCommands: projectChecks.map((c) => c.command),
+        fullTestCommand: projectChecks.find((c) => c.name === 'test')?.command,
         container: sandboxFor(ctx.env, config, role),
       },
       publish,

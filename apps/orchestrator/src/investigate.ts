@@ -210,6 +210,7 @@ export async function investigate(
           ) * 60_000,
         env: agentEnv(ctx, config),
         checkCommands: projectChecks.map((c) => c.command),
+        fullTestCommand: projectChecks.find((c) => c.name === 'test')?.command,
         container: sandboxFor(ctx.env, config, role),
       },
       publish,

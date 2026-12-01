@@ -19,7 +19,7 @@ import {
 } from '@factory/db';
 import { Engine } from '@factory/engine';
 import { ClaudeCodeAdapter, CodexAdapter, type HarnessAdapter, type HarnessKind } from '@factory/harness';
-import { type FactoryConfig, loadPlaybooks, seedRoles } from '@factory/registry';
+import { type FactoryConfig, MAX_CLAUDE_CODE_SLOTS, loadPlaybooks, seedRoles } from '@factory/registry';
 import {
   CachedTracker,
   GithubClient,
@@ -373,7 +373,6 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
           const project = await projectOfJob(database.db, d);
           await (project ? lanes.run(`${lane}:${project}`, LANED[lane].perProject, () => fn(d)) : fn(d));
         })(data);
-    const claudeSlots = 4;
     await queue.work(
       'memory',
       { concurrency: 4 },
@@ -414,7 +413,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     );
     await queue.work(
       'harness',
-      { concurrency: claudeSlots * 2 },
+      { concurrency: MAX_CLAUDE_CODE_SLOTS + 4 },
       wrap(
         'harness',
         taskCycle('harness', (d) => harnessJob(ctx, d)),

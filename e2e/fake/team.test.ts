@@ -26,6 +26,10 @@ const sized = (size: string) => ({
     kind: choice(KINDS, 'bug', 0.95),
     high_risk: { noul: 0.05 },
     size: choice(['XS', 'S', 'M', 'L', 'XL'], size, 0.9),
+    area_backend: { noul: 0.95 },
+    area_frontend: { noul: 0.05 },
+    area_data: { noul: 0.05 },
+    area_infra: { noul: 0.05 },
   },
 });
 
@@ -39,6 +43,45 @@ type Timing = {
 };
 
 describe('a team toward one objective (0066)', () => {
+  it('runs ten independent Claude Code tasks and holds the eleventh for a slot', async () => {
+    const parallel = plan(
+      Array.from({ length: 11 }, (_, i) => ({
+        key: `worker${i}`,
+        role: 'backend',
+        title: `Worker ${i}`,
+        depends_on: [],
+        allowed_paths: [`src/worker${i}.js`],
+      })),
+    );
+    stack = await startStack(
+      scratch,
+      [],
+      {
+        turns: [
+          turns.plan(parallel),
+          {
+            when: { prompt_includes: 'Mode: task execution worker' },
+            times: 11,
+            sleep_ms: 45_000,
+            report: { result: report() },
+          },
+        ],
+      },
+      { policies: { max_parallel_tasks: 11 }, harnesses: { claude_code: { slots: 10 } } },
+    );
+    const s = stack;
+    const issue = await s.openIssue();
+    const detail = await waitFor(
+      async () => {
+        const current = await s.detail(issue.externalKey);
+        return current.runs.filter((run) => run.status === 'running').length === 10 && current;
+      },
+      { what: 'ten started Claude Code runs' },
+    );
+    expect(detail.tasks.filter((task) => task.state === 'running')).toHaveLength(10);
+    expect(detail.tasks.filter((task) => task.state === 'ready')).toHaveLength(1);
+  });
+
   it('asks for evidence and changes approach when a worker spends its first-output window reading', async () => {
     stack = await startStack(
       scratch,
@@ -146,8 +189,7 @@ describe('a team toward one objective (0066)', () => {
       [sized('S')],
       {
         turns: [
-          // Only a plan briefing that names the small-issue path gets this one-task plan.
-          { when: { prompt_includes: '## Small issue (size S)' }, report: one },
+          { when: { prompt_includes: '## Single-area execution' }, report: one },
           turns.task('fix', greetFiles),
           // Only a checker briefing that says the full checks already passed on its commit gets an answer.
           {

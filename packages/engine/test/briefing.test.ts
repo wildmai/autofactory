@@ -84,7 +84,7 @@ describe('compileWorkerPrompt (section 8.3)', () => {
     const start = p.slice(p.indexOf('## Start here'), p.indexOf('## How to work'));
     expect(start).toContain('- docs/specs/gh-142.md\n- docs/contracts/export.md');
     expect(start.match(/gh-142\.md/g)).toHaveLength(1);
-    expect(p).toContain('2. Make the smallest change that meets every acceptance criterion');
+    expect(p).toContain('Make the smallest change that meets every acceptance criterion');
     const order = [
       '## Paths',
       '## Start here',
@@ -310,7 +310,8 @@ describe('handoffs and the team (docs/decisions/0066)', () => {
     expect(p).toContain('Risks it noted: large exports are not paged');
     // A read-only checker of that work relies on the evidence instead of proving it again.
     expect(howToWork(true)).toMatch(/rely on it; check yourself only what it does not cover/);
-    expect(howToWork(false)).toMatch(/stop and report: do not widen the investigation/);
+    expect(howToWork(false)).toContain('stop and report for Factory verification');
+    expect(howToWork(false)).toContain('Do not widen the investigation beyond the acceptance criteria');
   });
 
   it("shows the plan's shared objective and who owns which task", () => {

@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import { validateAgainst } from '@factory/contracts';
 import { sql } from '@factory/db';
 import { choice } from '@factory/fake-jev';
+import { waitFor } from '@factory/orchestrator/testing';
 import { afterEach, expect, it } from 'vitest';
 import { taskMemory } from '../../apps/orchestrator/src/task-memory';
 import { greetFiles, report } from './helpers';
-import { type Stack, edgeTest, featurePlan, startStack, turns } from './pdca';
+import { KINDS, type Stack, edgeTest, featurePlan, startStack, turns } from './pdca';
 
 const scratch = mkdtempSync(join(tmpdir(), 'todo-e2e-'));
 let stack: Stack | null = null;
@@ -46,12 +47,19 @@ it.each(['claude_code', 'codex'] as const)(
       [
         {
           checkpoint: 'intake.triage',
-          answers: { high_risk: { noul: 0.05 }, size: choice(['XS', 'S', 'M', 'L', 'XL'], 'S', 0.9) },
+          answers: {
+            high_risk: { noul: 0.05 },
+            size: choice(['XS', 'S', 'M', 'L', 'XL'], 'S', 0.9),
+            area_backend: { noul: 0.95 },
+            area_frontend: { noul: 0.05 },
+            area_data: { noul: 0.05 },
+            area_infra: { noul: 0.05 },
+          },
         },
       ],
       {
         turns: [
-          { when: { prompt_includes: '## Small issue (size S)' }, report: one },
+          { when: { prompt_includes: '## Single-area execution' }, report: one },
           {
             when: { prompt_includes: 'Mode: task execution be\n' },
             files: greetFiles,
@@ -100,6 +108,96 @@ it.each(['claude_code', 'codex'] as const)(
     expect(workerCalls).toBe(1);
   },
 );
+
+it.each([0, 1])('uses Factory command evidence in a single-area medium issue (exit %i)', async (exit) => {
+  const build = `node -e "process.exit(${exit})"`;
+  const one = {
+    ...parent,
+    tasks: [
+      {
+        ...parent.tasks[0]!,
+        acceptance: [...parent.tasks[0]!.acceptance, { id: 'AC2', text: `\`${build}\``, verify: 'command' }],
+      },
+    ],
+  };
+  stack = await startStack(
+    scratch,
+    [
+      {
+        checkpoint: 'intake.triage',
+        answers: {
+          kind: choice(KINDS, 'feature', 0.95),
+          size: choice(['XS', 'S', 'M', 'L', 'XL'], 'M', 0.9),
+          high_risk: { noul: 0.05 },
+          area_backend: { noul: 0.95 },
+          area_frontend: { noul: 0.05 },
+          area_data: { noul: 0.05 },
+          area_infra: { noul: 0.05 },
+        },
+      },
+    ],
+    {
+      turns: [
+        { when: { prompt_includes: '## Single-area execution' }, report: one },
+        {
+          when: { prompt_includes: 'Mode: task execution be\n' },
+          files: greetFiles,
+          report: { result: report({ commands_run: [] }) },
+        },
+        {
+          when: { prompt_includes: 'already ran the full checks on this merged commit' },
+          report: report({ acceptance: [{ id: 'ISSUE', met: true, evidence: 'greet() works.' }] }),
+        },
+        {
+          ...stop,
+          report: {
+            ...stop.report,
+            action: 'accept',
+            reason: 'The proposed change looks ready.',
+            question_for_human: null,
+            assessment: {
+              goal_gap: 'The required build failed.',
+              observed_change: 'The candidate implements greet().',
+              next_action: 'Accept the candidate.',
+              expected_evidence: 'The build check must still enforce its result.',
+            },
+          },
+        },
+      ],
+    },
+    { policies: { checker: true }, checks: { build } },
+  );
+  const s = stack;
+  const adapter = s.app.ctx.harnesses.claude_code;
+  const run = adapter.run.bind(adapter);
+  adapter.run = (req, publish, signal) => {
+    if (req.role.id === 'backend' && req.prompt.includes('Mode: task execution be\n'))
+      expect(req.prompt).toContain('Factory will verify these command-only criteria');
+    return run(req, publish, signal);
+  };
+  const issue = await s.openIssue();
+  if (exit === 0) await s.reach(issue.externalKey, 'awaiting_approval');
+  else
+    await waitFor(async () => (await s.detail(issue.externalKey)).decisions.length > 0, {
+      what: 'Act after a failed check',
+    });
+  const detail = await s.detail(issue.externalKey);
+  expect(detail.tasks.map((task) => task.key)).toEqual(['be']);
+  const worker = detail.runs.find((run) => run.roleId === 'backend' && run.status === 'succeeded');
+  expect(worker).toBeDefined();
+  const row = await s.app.ctx.db.execute<{ output: { acceptance: unknown[]; commands_run: unknown[] } }>(
+    sql`select output from runs where id = ${worker!.id}`,
+  );
+  expect(row.rows[0]!.output.commands_run).toEqual([]);
+  expect(row.rows[0]!.output.acceptance).toContainEqual({
+    id: 'AC2',
+    met: exit === 0,
+    evidence: expect.stringContaining(build),
+  });
+  expect(detail.decisions.some((decision) => decision.action === 'accept')).toBe(exit === 0);
+  if (exit === 1) expect(detail.decisions[0]?.reason).toContain('a required check failed');
+  expect(detail.runs.some((run) => run.kind === 'checker')).toBe(exit === 0);
+});
 
 it('recovers a malformed completed probe from its own observed command and still requires independent review', async () => {
   const probe = {
@@ -602,17 +700,56 @@ it('corrects a completed step reported as a parent-level partial wait inside its
   expect(detail.tasks.find((task) => task.key === 'be')?.cycle).toBe(1);
 });
 
-it('keeps zero tests informational for a command-only probe and requires real tests for the following implementation', async () => {
+it('runs changed test files for an intermediate step and the full suite once for the final candidate', async () => {
+  const one = { ...parent, tasks: [parent.tasks[0]!] };
+  stack = await startStack(scratch, [], {
+    turns: [
+      turns.plan(one),
+      {
+        when: { prompt_includes: 'Mode: task execution be\n' },
+        report: { ...one, tasks: [step('implement'), step('extend', ['implement'])] },
+      },
+      execution('implement', greetFiles),
+      execution('extend', edgeTest),
+    ],
+  });
+  const issue = await stack.openIssue();
+  await stack.reach(issue.externalKey, 'awaiting_approval', 40_000);
+  const detail = await stack.detail(issue.externalKey);
+  const verified = await stack.app.ctx.db.execute<{ data: { checks: unknown[] } }>(
+    sql`select data from events where work_item_id=${detail.item.id} and type='task.todo.verified' order by id`,
+  );
+  expect(verified.rows).toHaveLength(2);
+  expect(verified.rows[0]!.data.checks).toContainEqual(
+    expect.objectContaining({
+      name: 'test',
+      ok: true,
+      required: true,
+      detail: expect.objectContaining({ scope: 'focused', command: 'node --test "./tests/greet.test.js"' }),
+    }),
+  );
+  expect(verified.rows[1]!.data.checks).toContainEqual(
+    expect.objectContaining({ name: 'test', ok: true, detail: expect.objectContaining({ scope: 'full' }) }),
+  );
+  const checked = await stack.app.ctx.db.execute<{ detail: { cached?: boolean } }>(
+    sql`select detail from checks where task_id=${detail.tasks[0]!.id} and name='test'`,
+  );
+  expect(checked.rows[0]!.detail.cached).toBe(true);
+});
+
+it('defers the full suite during a command-only probe and reuses the final candidate test result', async () => {
+  const marker = join(scratch, `suite-${Date.now()}.log`).replaceAll('\\', '/');
+  const one = { ...parent, tasks: [parent.tasks[0]!] };
   stack = await startStack(
     scratch,
     [],
     {
       turns: [
-        turns.plan(parent),
+        turns.plan(one),
         {
           when: { prompt_includes: 'Mode: task execution be\n' },
           report: {
-            ...parent,
+            ...one,
             tasks: [
               {
                 ...step('probe'),
@@ -634,13 +771,11 @@ it('keeps zero tests informational for a command-only probe and requires real te
           },
         ),
         execution('implement', greetFiles),
-        turns.task('qa', edgeTest),
-        turns.review('rv'),
       ],
     },
     {
       checks: {
-        test: "node -e \"require('fs').existsSync('tests/greet.test.js') ? require('child_process').execFileSync(process.execPath, ['--test', 'tests/greet.test.js'], {stdio:'inherit'}) : console.log('No test files found, exiting with code 0')\"",
+        test: `node -e "require('fs').appendFileSync(process.argv[1], 'run\\n'); require('fs').existsSync('tests/greet.test.js') ? require('child_process').execFileSync(process.execPath, ['--test', 'tests/greet.test.js'], {stdio:'inherit'}) : console.log('No test files found, exiting with code 0')" "${marker}"`,
       },
     },
   );
@@ -662,11 +797,14 @@ it('keeps zero tests informational for a command-only probe and requires real te
   expect(verified[0]!.data.checks?.find((check) => check.name === 'test')).toMatchObject({
     ok: false,
     required: false,
+    detail: { skipped: true, scope: 'deferred' },
   });
   expect(verified[1]!.data.checks?.find((check) => check.name === 'test')).toMatchObject({
     ok: true,
     required: true,
   });
+  // Backend final step, backend Check and integration reuse the same candidate evidence.
+  expect(readFileSync(marker, 'utf8').trim().split('\n')).toHaveLength(1);
 });
 
 it('repairs failing execution evidence internally before advancing the TODO', async () => {

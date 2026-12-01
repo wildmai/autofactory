@@ -189,9 +189,9 @@ export function howToWork(readOnly: boolean): string {
         'Read the files under "Start here", if any, and the ones your goal names. Open other files only when you need them; do not survey the whole repository.',
         'Identify the gap between your assigned outcome and the current evidence. Choose the next useful action yourself: implement, investigate, verify or change your method. Explain failed approaches from observations, not from a renamed TODO or finding.',
         "Make the smallest change that meets every acceptance criterion, inside your paths, in the project's existing style and structure.",
-        'Run the checks as written and fix what fails in your paths.',
+        'Run focused checks that prove the changed behavior or diagnose a failure in your paths. Use the recorded results before repeating a check.',
         'Report, for each criterion, where it is met (file:line) or the command you ran and what it showed.',
-        'Once every criterion is met and the checks pass, stop and report: do not widen the investigation or polish beyond the criteria. Follow-ups go under follow_ups.',
+        'When your deliverable and its evidence are ready, stop and report for Factory verification. Do not widen the investigation beyond the acceptance criteria. Put additional ideas under follow_ups.',
         'If progress requires a changed assignment, dependency, role or verification strategy, report partial or blocked with next_step explaining the goal gap, proposed action and expected evidence. The coordinator applies changes; do not change the user goal, permissions or other tasks yourself. Ordinary technical choices within your scope are yours to resolve.',
         'If only time will settle what blocks you (an upstream release that is due, CI on another pull request, a deploy that is propagating), do not wait inside the run: report `blocked` with `wait` (`minutes`, `reason`) and you are woken to check again. Otherwise `wait` is null.',
       ];
@@ -313,10 +313,9 @@ export function workerBriefing(i: WorkerBriefingInput): Briefing {
       'checks',
       [
         '## Checks',
-        'When you finish, the factory runs these commands in your worktree; a required one that fails sends the task back:',
+        'Factory runs these project checks on the candidate you submit and records the results:',
         list(i.checks.map((c) => `${c.name}${c.required ? '' : ' (optional)'}: \`${c.command}\``)),
-        'Run them yourself as written. If a permission prompt stops one, say so under risks and do not work around it. ' +
-          "An unrun check alone does not make your work partial: the factory's own run decides.",
+        'Before testing, assess the changed behavior and select the smallest test files or cases that establish it. State the scope and reason in the execution log. Factory handles the full configured suite on the final candidate. Reuse passing evidence while its code, command and execution inputs are unchanged. Investigate a failed case with its complete output; expand testing only for a concrete uncovered impact. Shell loops that repeat the full suite do not establish new behavior. Report the checks you actually ran.',
       ].join('\n\n'),
     );
   }

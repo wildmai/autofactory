@@ -86,22 +86,16 @@ export function Logs() {
       <div className="page-head">
         <div className="stack">
           <h1>Logs</h1>
-          <p className="muted">
-            The orchestrator's last {KEEP.toLocaleString()} lines, newest at the bottom.
-            {file && (
-              <>
-                {' '}
-                Also in{' '}
-                <span className="mono" style={{ overflowWrap: 'anywhere' }}>
-                  {file}
-                </span>{' '}
-                (<span className="mono">factory logs -f</span>).
-              </>
-            )}
-          </p>
+          <p className="muted">A live view of what’s happening behind the scenes.</p>
         </div>
         <span className={`tag ${live ? 'tone-ok' : 'tone-idle'}`}>{live ? 'Live' : 'Connecting…'}</span>
       </div>
+      {file && (
+        <details className="technical-detail">
+          <summary>Log file location</summary>
+          <p className="mono small">{file}</p>
+        </details>
+      )}
 
       <div className="card" style={{ gap: 12 }}>
         <div className="row" style={{ flexWrap: 'wrap', gap: 12 }}>

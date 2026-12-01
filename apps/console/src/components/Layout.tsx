@@ -1,4 +1,5 @@
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { Activity, Bot, History, Settings2, SquareTerminal } from 'lucide-react';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { ApiError, type Project, useHealth, useProjects } from '../api';
 import { useStream } from '../stream';
@@ -73,51 +74,57 @@ export function Layout() {
             <Logo />
             Factory
           </Link>
+          <span className="workspace-label">Workspace</span>
+          {list.length > 0 && (
+            <select
+              className="select project-select"
+              value={project?.id ?? ''}
+              onChange={(e) => {
+                if (e.target.value === NEW) void navigate({ to: '/setup' });
+                else setProjectId(e.target.value);
+              }}
+              aria-label="Project"
+            >
+              {list.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+              <option value={NEW}>New project…</option>
+            </select>
+          )}
           <nav aria-label="Primary" className="nav">
             <Link to="/" activeOptions={{ exact: true }} activeProps={{ 'aria-current': 'page' }}>
+              <Activity size={18} aria-hidden="true" />
               Monitor
             </Link>
             <Link to="/runs" activeProps={{ 'aria-current': 'page' }}>
+              <History size={18} aria-hidden="true" />
               Runs
             </Link>
             <Link to="/agents" activeProps={{ 'aria-current': 'page' }}>
+              <Bot size={18} aria-hidden="true" />
               Agents
             </Link>
             <Link to="/settings" activeProps={{ 'aria-current': 'page' }}>
+              <Settings2 size={18} aria-hidden="true" />
               Settings
             </Link>
             <Link to="/logs" activeProps={{ 'aria-current': 'page' }}>
+              <SquareTerminal size={18} aria-hidden="true" />
               Logs
             </Link>
           </nav>
           <div className="header-right">
-            {list.length > 0 && (
-              <label className="row s13 muted">
-                Project
-                <select
-                  className="select"
-                  value={project?.id ?? ''}
-                  onChange={(e) => {
-                    if (e.target.value === NEW) void navigate({ to: '/setup' });
-                    else setProjectId(e.target.value);
-                  }}
-                  aria-label="Project"
-                >
-                  {list.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.slug}
-                    </option>
-                  ))}
-                  <option value={NEW}>New project…</option>
-                </select>
-              </label>
-            )}
             <span
               className={`health ${healthy ? 'ok' : 'down'}`}
               title={connected ? 'Live updates on' : 'Live updates reconnecting'}
             >
               <span className="dot" aria-hidden="true" />
-              {healthy ? 'Orchestrator healthy' : 'Orchestrator unreachable'}
+              {healthy ? 'Factory is online' : 'Factory is offline'}
+            </span>
+            <span className="small muted">
+              {connected ? 'Updates in real time' : 'Reconnecting to live updates…'}
             </span>
           </div>
         </div>

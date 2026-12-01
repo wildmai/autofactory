@@ -1,8 +1,9 @@
 // Docs/decisions/0058: a work item's conversation on its run page. What the factory asked or reported and what people
 // answered, on every channel (the issue, Feishu, this console), with a reply box: an answer to needs_info, or
 // `/factory` commands, as the operator. The reply is mirrored onto the issue, like a Feishu reply.
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import { type ConversationEntry, type WorkItem, clock, reply, useConversation } from '../api';
+import { Markdown } from './Markdown';
 import { act } from './Toast';
 import { channelName, label } from './ui';
 
@@ -49,12 +50,6 @@ export function Conversation({ item, open }: { item: WorkItem; open: boolean }) 
   const entries = q.data ?? [];
   const asking = ASKING[item.state];
 
-  // The list scrolls on its own (the run page's Conversation tab fits one screen); keep the newest message in view.
-  const list = useRef<HTMLOListElement>(null);
-  useEffect(() => {
-    if (entries.length && list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [entries.length]);
-
   if (!entries.length && !open) return <p className="muted">No messages for this work item.</p>;
 
   const send = async (e?: FormEvent) => {
@@ -81,9 +76,7 @@ export function Conversation({ item, open }: { item: WorkItem; open: boolean }) 
     >
       <div className="spread">
         <h2 id="conv-h">Conversation</h2>
-        <span className="small muted">
-          Everything here is on {item.externalKey} too, so the issue keeps the whole conversation.
-        </span>
+        <span className="small muted">Synced with {item.externalKey}</span>
       </div>
       {asking && (
         <p className="s13" data-testid="asking">
@@ -92,12 +85,12 @@ export function Conversation({ item, open }: { item: WorkItem; open: boolean }) 
       )}
       <details className="s13">
         <summary className="ink-2">Issue description</summary>
-        <p className="msg-body" style={{ marginTop: 8 }}>
+        <Markdown>
           {item.body.replace(/^<!-- factory:v1 [^>]*-->\n?/, '').trim() || 'No description.'}
-        </p>
+        </Markdown>
       </details>
       {entries.length === 0 && <p className="s13 muted">No messages yet.</p>}
-      <ol className="conversation" ref={list}>
+      <ol className="conversation">
         {entries.map((e) => (
           <li key={e.id} className={`msg ${e.from}`} data-testid={`msg-${e.from}`}>
             <div className="spread" style={{ alignItems: 'center' }}>
@@ -114,7 +107,7 @@ export function Conversation({ item, open }: { item: WorkItem; open: boolean }) 
                 <span className="small muted">{clock(e.at)}</span>
               </span>
             </div>
-            <p className="msg-body">{e.text}</p>
+            <Markdown>{e.text}</Markdown>
           </li>
         ))}
       </ol>
@@ -136,10 +129,7 @@ export function Conversation({ item, open }: { item: WorkItem; open: boolean }) 
             />
           </label>
           <div className="spread" style={{ alignItems: 'center' }}>
-            <span className="small muted">
-              Posted to the issue as yours. Write as you would to a colleague: the factory answers here and
-              does what you ask (change the plan, pause, stop, approve). Ctrl+Enter sends.
-            </span>
+            <span className="small muted">Your reply is shared with the issue. Ctrl+Enter to send.</span>
             <button type="submit" className="btn primary" disabled={busy || !text.trim()}>
               {item.state === 'needs_info' ? 'Send answer' : 'Send'}
             </button>

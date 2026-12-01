@@ -23,7 +23,7 @@ test('signs in with the admin token', async () => {
   await page.getByLabel('Admin token').fill(TOKEN);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Monitor' })).toBeVisible();
-  await expect(page.getByText('Orchestrator healthy')).toBeVisible();
+  await expect(page.getByText('Factory is online')).toBeVisible();
 });
 
 test('watches a fake run move across the board without a reload', async () => {
@@ -164,7 +164,7 @@ test('turns every permission check off for a role in one click (0062)', async ()
   await page.getByTestId('role-tester').click();
   await expect(page.getByTestId('role-status')).toHaveText(/Published v1/);
   await page.getByTestId('unrestrict').click();
-  await expect(page.getByTestId('unrestricted')).toContainText('every permission check is off');
+  await expect(page.getByTestId('unrestricted')).toContainText('without permission checks');
   await expect(page.getByLabel('Permissions')).toHaveValue('bypassPermissions');
   await page.getByRole('button', { name: 'Save draft' }).click();
   await expect(page.getByTestId('role-status')).toHaveText('Draft v2');
@@ -189,15 +189,27 @@ test('changes a Jev threshold and saves the settings', async () => {
   await nav('Settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await expect(page.getByTestId('binding-github')).toContainText('Verified');
+  await page
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('link', { name: 'Jev judgments' })
+    .click();
   await expect(page.getByTestId('auto-value')).toHaveText('0.80');
 
   await page.getByTestId('threshold-auto').fill('90');
   await expect(page.getByTestId('auto-value')).toHaveText('0.90');
   await expect(page.getByText('At or above 0.90 the orchestrator routes on its own.')).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('link', { name: 'Policies and budgets' })
+    .click();
   await page.getByLabel('Daily cost reference (USD)').fill('75');
   await page.getByTestId('budget-item').getByLabel('No reference').check();
   // Docs/decisions/0066: there is no change-size limit to set.
   await expect(page.getByText('Max changed lines per task')).toHaveCount(0);
+  await page
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('link', { name: 'Harnesses' })
+    .click();
   const claudeSlots = page.getByTestId('harness-claude_code').getByLabel('Concurrent slots');
   await expect(claudeSlots).toHaveAttribute('max', '10');
   await claudeSlots.fill('20');
@@ -226,12 +238,20 @@ test('changes a Jev threshold and saves the settings', async () => {
   expect(config.harnesses.claude_code.slots).toBe(10);
 
   // Re-verify goes through the verify job and comes back verified.
+  await page
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('link', { name: 'Project and bindings' })
+    .click();
   await page.getByTestId('binding-github').getByRole('button', { name: 'Re-verify' }).click();
   await expect(page.getByTestId('binding-github')).toContainText('Verified');
 });
 
 test('sets up the Feishu channel, people, and the learning, watching and autonomy policies', async () => {
   await nav('Settings');
+  await page
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('link', { name: 'Feishu', exact: true })
+    .click();
   // The fake stack has no FACTORY_FEISHU_CLI, so Settings says the bot is missing.
   await expect(page.getByTestId('feishu-bot')).toHaveText('No bot on this factory');
 
@@ -248,12 +268,20 @@ test('sets up the Feishu channel, people, and the learning, watching and autonom
   await page.getByLabel('A message to the bot can open an issue').uncheck();
 
   // Docs/decisions/0060: one person, every channel.
+  await page
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('link', { name: 'People', exact: true })
+    .click();
   await page.locator('#people').getByRole('button', { name: 'Add person' }).click();
   const linked = page.getByTestId('person');
   await expect(linked.getByText('A name is needed.')).toBeVisible();
   await linked.getByPlaceholder('Alice', { exact: true }).fill('Alice Wong');
   await linked.getByLabel('GitHub login').fill('alice');
   await linked.getByLabel('Feishu open id').fill('ou_alice1');
+  await page
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('link', { name: 'Policies and budgets' })
+    .click();
 
   await page.getByLabel('Remember what people decide for later work').uncheck();
   await page.getByLabel('Watch the default branch').check();
@@ -302,6 +330,14 @@ test('sets up the Feishu channel, people, and the learning, watching and autonom
   // The saved values survive a reload.
   await page.reload();
   await nav('Settings');
+  await page
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('link', { name: 'Feishu', exact: true })
+    .click();
   await expect(page.getByTestId('feishu-chat')).toHaveValue('oc_a1b2c3');
+  await page
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('link', { name: 'Policies and budgets' })
+    .click();
   await expect(page.getByTestId('autonomy-docs')).toBeChecked();
 });

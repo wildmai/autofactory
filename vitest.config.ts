@@ -4,6 +4,7 @@ const unitInclude = [
   'packages/*/test/**/*.test.ts',
   'apps/orchestrator/test/**/*.test.ts',
   'apps/cli/test/**/*.test.ts',
+  'apps/console/src/**/*.test.tsx',
   'tools/*/test/**/*.test.ts',
 ];
 

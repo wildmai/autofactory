@@ -1,6 +1,7 @@
 // Monitor (`/`): KPI tiles, the pipeline board by PDCA stage, the attention queue, capacity and recent events.
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { ArrowUpRight, CircleCheck, Pause, Play } from 'lucide-react';
+import { type CSSProperties, useState } from 'react';
 import {
   type Attention,
   type FactoryEvent,
@@ -24,11 +25,11 @@ import { act } from '../components/Toast';
 import { KindPill, describeEvent, limitText } from '../components/ui';
 
 const STAGES = [
-  { name: 'Triage', hint: 'Jev classifies, code routes', cls: 'ph-triage' },
-  { name: 'Plan', hint: 'Supervisor decomposes the work', cls: 'ph-plan' },
-  { name: 'Do', hint: 'Role agents in isolated worktrees', cls: 'ph-do' },
-  { name: 'Check', hint: 'Tests, Jev gates, cross-review', cls: 'ph-check' },
-  { name: 'Act', hint: 'Accept, rework, replan or escalate', cls: 'ph-act' },
+  { name: 'Triage', hint: 'Getting started', cls: 'ph-triage' },
+  { name: 'Plan', hint: 'Shaping the work', cls: 'ph-plan' },
+  { name: 'Do', hint: 'Building', cls: 'ph-do' },
+  { name: 'Check', hint: 'Checking quality', cls: 'ph-check' },
+  { name: 'Act', hint: 'Ready for a decision', cls: 'ph-act' },
 ] as const;
 const SOURCES = [
   { label: 'All sources', value: null },
@@ -79,9 +80,15 @@ function AttentionCard({ a }: { a: Attention }) {
   if (a.kind === 'outbox')
     return (
       <div className="card inner" data-testid={`attention-outbox-${a.outboxId}`}>
-        <span className="tag tone-fail">Tracker write failed</span>
-        <span className="strong">{a.op}</span>
-        <span className="s13 ink-2">{a.reason}</span>
+        <span className="tag tone-warn">Sync needs attention</span>
+        <span className="strong">
+          {a.op?.startsWith('milestone.') ? 'Milestone could not sync' : 'Tracker update could not sync'}
+        </span>
+        <details className="technical-detail">
+          <summary>View error details</summary>
+          <p className="mono small">{a.op}</p>
+          <p className="s13 ink-2">{a.reason}</p>
+        </details>
         <div className="row" style={{ marginTop: 4 }}>
           <button
             type="button"
@@ -207,9 +214,7 @@ export function Monitor() {
       <div className="page-head">
         <div className="stack">
           <h1>Monitor</h1>
-          <p className="muted">
-            Every work item in {project?.slug}, by PDCA stage. Updates as agents report.
-          </p>
+          <p className="muted">A clear view of your work, from idea to delivery.</p>
         </div>
         <div className="row">
           {/* biome-ignore lint/a11y/useSemanticElements: a segmented control, styled as one group of buttons */}
@@ -226,6 +231,7 @@ export function Monitor() {
             ))}
           </div>
           <button type="button" className="btn" onClick={toggleIntake}>
+            {paused ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}
             {paused ? 'Resume intake' : 'Pause intake'}
           </button>
           <NewIssue />
@@ -238,10 +244,10 @@ export function Monitor() {
           <span className="value" data-testid="kpi-active">
             {m?.activeItems ?? '–'}
           </span>
-          <span className="hint">Across {m?.stages ?? 0} stages</span>
+          <span className="hint">In progress across your workspace</span>
         </div>
         <div className="tile">
-          <span className="label">Agents running</span>
+          <span className="label">Team capacity</span>
           <span className="value">
             {running} / {slots}
           </span>
@@ -259,7 +265,9 @@ export function Monitor() {
         <div className="tile">
           <span className="label">Spend today</span>
           <span className="value">{money(m?.spendToday)}</span>
-          <span className="hint">Daily cost reference: {limitText(m?.dailyCap)} (observation only)</span>
+          <span className="hint" title="Cost references are for observation and do not stop work">
+            Reference {limitText(m?.dailyCap)}
+          </span>
           <div className="bar thin">
             <div style={{ width: `${spendPct}%` }} />
           </div>
@@ -281,49 +289,100 @@ export function Monitor() {
         </output>
       )}
 
-      <div className="columns">
-        <section aria-labelledby="board-h" className="wide stack-12">
-          <div className="spread">
-            <h2 id="board-h">Pipeline</h2>
-            <span className="small muted">Select a card to open its run</span>
-          </div>
-          <div className="scroll-x">
-            <div className="board">
-              {STAGES.map((s) => {
-                const lane = cards.filter((c) => c.board!.stage === s.name);
-                return (
-                  <div key={s.name} className="lane" data-testid={`lane-${s.name}`}>
-                    <div className="lane-head">
-                      <div className="spread" style={{ alignItems: 'center' }}>
-                        <span className={`lane-name ${s.cls}`}>{s.name}</span>
-                        <span className="s13 ink-2 strong">{lane.length}</span>
-                      </div>
-                      <span className="small ink-2">{s.hint}</span>
-                    </div>
-                    {lane.length === 0 && <div className="empty">Nothing in this stage</div>}
-                    {lane.map((i) => (
-                      <Card key={i.id} item={i} />
-                    ))}
-                  </div>
-                );
-              })}
+      <div className="columns monitor-columns">
+        <div className="wide stack-20">
+          <section aria-labelledby="board-h" className="card pipeline">
+            <div className="spread">
+              <h2 id="board-h">Pipeline</h2>
+              <span className="small muted">
+                {cards.length} active {cards.length === 1 ? 'item' : 'items'}
+              </span>
             </div>
-          </div>
-        </section>
+            <div className="scroll-x">
+              <div
+                className="board"
+                style={
+                  {
+                    '--stage-columns': STAGES.map((s) =>
+                      cards.some((c) => c.board!.stage === s.name)
+                        ? 'minmax(170px, 2fr)'
+                        : 'minmax(80px, 1fr)',
+                    ).join(' '),
+                  } as CSSProperties
+                }
+              >
+                {STAGES.map((s) => {
+                  const lane = cards.filter((c) => c.board!.stage === s.name);
+                  return (
+                    <div
+                      key={s.name}
+                      className={`lane${lane.length ? ' has-items' : ''}`}
+                      data-testid={`lane-${s.name}`}
+                    >
+                      <div className="lane-head">
+                        <div className="spread" style={{ alignItems: 'center' }}>
+                          <span className={`lane-name ${s.cls}`}>{s.name}</span>
+                          <span className="s13 ink-2 strong">{lane.length}</span>
+                        </div>
+                        <span className="small ink-2">{s.hint}</span>
+                      </div>
+                      {lane.length === 0 && <div className="empty">All clear</div>}
+                      {lane.map((i) => (
+                        <Card key={i.id} item={i} />
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <Link className="pipeline-link" to="/runs">
+              View all work <ArrowUpRight size={14} aria-hidden="true" />
+            </Link>
+          </section>
+
+          <AskFactory />
+
+          <section aria-labelledby="ev-h" className="card activity-card">
+            <div className="spread">
+              <h2 id="ev-h">Recent activity</h2>
+              <Link to="/logs" className="small">
+                View logs
+              </Link>
+            </div>
+            <ol className="activity-list">
+              {(events.data ?? [])
+                .filter((e) => e.type !== 'run.log')
+                .slice(0, 6)
+                .map((e) => (
+                  <EventLine key={e.id} e={e} />
+                ))}
+            </ol>
+            {!events.data?.length && (
+              <p className="small muted">Activity will appear as work gets underway.</p>
+            )}
+          </section>
+        </div>
 
         <aside className="side">
-          <section aria-labelledby="att-h" className="card">
+          <section
+            aria-labelledby="att-h"
+            className={`card attention-panel${waiting.length ? ' has-attention' : ''}`}
+          >
             <div className="spread" style={{ alignItems: 'center' }}>
               <h2 id="att-h">Needs your attention</h2>
               <span className="pill tone-warn bold">{waiting.length}</span>
             </div>
-            {waiting.length === 0 && <p className="s13 muted">Nothing waits on you.</p>}
+            {waiting.length === 0 && (
+              <div className="all-clear">
+                <CircleCheck size={24} aria-hidden="true" />
+                <span>You’re all caught up</span>
+                <p className="small muted">We’ll let you know when a decision is needed.</p>
+              </div>
+            )}
             {waiting.map((a) => (
-              <AttentionCard key={a.workItemId ?? a.harness ?? a.op ?? a.since} a={a} />
+              <AttentionCard key={a.outboxId ?? a.workItemId ?? a.harness ?? a.since} a={a} />
             ))}
           </section>
-
-          <AskFactory />
 
           <HowLoud projectId={project?.id} />
 
@@ -353,17 +412,6 @@ export function Monitor() {
                 {m?.jev.fallbacks ?? 0} fallbacks
               </span>
             </div>
-          </section>
-
-          <section aria-labelledby="ev-h" className="card" style={{ gap: 10 }}>
-            <h2 id="ev-h">Recent events</h2>
-            <ol className="stack" style={{ listStyle: 'none', margin: 0, padding: 0, gap: 10 }}>
-              {(events.data ?? [])
-                .filter((e) => e.type !== 'run.log')
-                .map((e) => (
-                  <EventLine key={e.id} e={e} />
-                ))}
-            </ol>
           </section>
         </aside>
       </div>

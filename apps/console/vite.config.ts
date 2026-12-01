@@ -10,5 +10,9 @@ export default defineConfig({
     port: 7310,
     proxy: { '/api': { target: api, changeOrigin: false }, '/health': api },
   },
-  build: { outDir: 'dist', sourcemap: true },
+  build: {
+    outDir: 'dist',
+    sourcemap: true,
+    rollupOptions: { output: { manualChunks: { markdown: ['react-markdown', 'remark-gfm'] } } },
+  },
 });

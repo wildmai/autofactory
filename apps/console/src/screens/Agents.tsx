@@ -280,18 +280,15 @@ function Editor({ role }: { role: Role }) {
         {open && (
           <div className="card inner unrestricted" data-testid="unrestricted">
             <div className="spread" style={{ alignItems: 'center' }}>
-              <span className="s13 bold">Unrestricted: every permission check is off</span>
+              <span className="s13 bold">Unrestricted access</span>
               <button type="button" className="btn small" onClick={restrict} data-testid="restrict">
                 Turn off
               </button>
             </div>
-            <span className="s13">
-              Claude Code runs with <span className="mono">--permission-mode bypassPermissions</span> (what{' '}
-              <span className="mono">--dangerously-skip-permissions</span> sets) and Codex with{' '}
-              <span className="mono">--sandbox danger-full-access</span>: the agent may run any command, write
-              anywhere its user can and use the network. The tool rules below are kept but not applied. Meant
-              for testing; save and publish to use it.
-            </span>
+            <p className="small">
+              This role can run commands, edit files and access the network without permission checks. Tool
+              rules are not applied.
+            </p>
           </div>
         )}
         <div className="row-16">
@@ -314,9 +311,7 @@ function Editor({ role }: { role: Role }) {
               ))}
             </div>
             <span className="small muted" style={{ fontWeight: 400 }}>
-              {harness === 'claude_code'
-                ? 'Runs claude -p with --append-system-prompt, --allowedTools, --mcp-config and --json-schema.'
-                : 'Runs codex exec with a role preamble, --sandbox, --output-schema and -o.'}
+              The coding agent that runs this role.
             </span>
           </fieldset>
           <label className="field">
@@ -364,8 +359,7 @@ function Editor({ role }: { role: Role }) {
               onChange={(e) => set({ model: e.target.value.trim() || null })}
             />
             <span className="small muted" style={{ fontWeight: 400 }}>
-              {harness === 'claude_code' ? 'Passed as claude --model' : 'Passed as codex --model'}. Empty uses
-              the harness default in Settings.
+              Leave empty to use the default from Settings.
             </span>
           </label>
         </div>
@@ -390,12 +384,7 @@ function Editor({ role }: { role: Role }) {
           <label htmlFor="prompt-editor" style={{ fontSize: 15, fontWeight: 600 }}>
             System prompt
           </label>
-          <span className="small muted">
-            {harness === 'claude_code'
-              ? 'Passed with --append-system-prompt'
-              : 'Sent as a preamble to codex exec'}{' '}
-            · {d.prompt.split('\n').length} lines
-          </span>
+          <span className="small muted">{d.prompt.split('\n').length} lines</span>
         </div>
         <textarea
           id="prompt-editor"
@@ -625,10 +614,7 @@ export function Agents({ roleId }: { roleId: string | null }) {
       <div className="page-head">
         <div className="stack" style={{ maxWidth: 760 }}>
           <h1>Agent roles</h1>
-          <p className="muted">
-            Prompts, skills, tools and budgets for every role the supervisor can call. Every publish is a new
-            version; running tasks keep the version they started with.
-          </p>
+          <p className="muted">Shape your team’s roles, instructions and capabilities.</p>
         </div>
         <div className="row">
           <button
@@ -640,8 +626,28 @@ export function Agents({ roleId }: { roleId: string | null }) {
           </button>
         </div>
       </div>
-      <div className="columns">
-        <nav aria-label="Roles" className="stack-8" style={{ flex: '1 1 280px' }}>
+      <div className="columns agents-layout">
+        <label className="field mobile-role-picker">
+          Select role
+          <select
+            className="select"
+            value={selected?.id ?? ''}
+            onChange={(e) => navigate({ to: '/agents/$roleId', params: { roleId: e.target.value } })}
+          >
+            {(['control', 'worker'] as const).map((group) => (
+              <optgroup key={group} label={group === 'control' ? 'Control' : 'Workers'}>
+                {list
+                  .filter((r) => r.current.spec.group === group)
+                  .map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.current.spec.name}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+        <nav aria-label="Roles" className="stack-8 role-nav">
           {(['control', 'worker'] as const).map((g) => (
             <div key={g} className="stack-8">
               <span className="small bold ink-2" style={{ padding: '0 4px' }}>

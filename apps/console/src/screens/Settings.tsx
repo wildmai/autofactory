@@ -135,17 +135,20 @@ export function BindingCard({ b }: { b: Binding }) {
         <span className={`tag ${status[0]}`}>{status[1]}</span>
       </div>
       <span className="mono s13">{bindingTarget(b)}</span>
-      <ul className="stack s13 ink-2" style={{ margin: 0, padding: 0, listStyle: 'none', gap: 6 }}>
-        {(b.verification ?? []).map((v) => (
-          <li key={v.check}>
-            <span className={v.ok ? '' : v.warning ? 'tone-warn' : 'tone-fail'}>
-              {v.ok ? 'Pass' : v.warning ? 'Warning' : 'Fail'}
-            </span>{' '}
-            · {v.detail}
-            {!v.ok && v.fix && <span className="small muted"> Fix: {v.fix}</span>}
-          </li>
-        ))}
-      </ul>
+      <details className="technical-detail" open={b.status !== 'verified'}>
+        <summary>Connection checks</summary>
+        <ul className="stack s13 ink-2" style={{ margin: 0, padding: 0, listStyle: 'none', gap: 6 }}>
+          {(b.verification ?? []).map((v) => (
+            <li key={v.check}>
+              <span className={v.ok ? '' : v.warning ? 'tone-warn' : 'tone-fail'}>
+                {v.ok ? 'Pass' : v.warning ? 'Warning' : 'Fail'}
+              </span>{' '}
+              · {v.detail}
+              {!v.ok && v.fix && <span className="small muted"> Fix: {v.fix}</span>}
+            </li>
+          ))}
+        </ul>
+      </details>
       <div className="row">
         <button
           type="button"
@@ -578,6 +581,12 @@ export function Settings() {
   const savedJson = project ? JSON.stringify(project.config) : null;
   const saved = useMemo(() => (savedJson ? (JSON.parse(savedJson) as Config) : null), [savedJson]);
   const [c, setC] = useState<Config | null>(saved);
+  const [section, setSection] = useState(() => window.location.hash.slice(1) || 'bindings');
+  useEffect(() => {
+    const change = () => setSection(window.location.hash.slice(1) || 'bindings');
+    window.addEventListener('hashchange', change);
+    return () => window.removeEventListener('hashchange', change);
+  }, []);
   useEffect(() => setC(saved), [saved]);
   if (!project || !c || !saved) return <p className="muted">Loading…</p>;
 
@@ -603,9 +612,7 @@ export function Settings() {
       <div className="page-head">
         <div className="stack">
           <h1>Settings</h1>
-          <p className="muted">
-            Changes apply to new runs. Running tasks keep the settings they started with.
-          </p>
+          <p className="muted">Make Factory work the way your team does.</p>
         </div>
         <div className="row">
           {dirty && <span className="tag tone-warn">Unsaved changes</span>}
@@ -624,16 +631,24 @@ export function Settings() {
         </div>
       </div>
 
-      <div className="columns">
+      <div className="columns settings-layout">
         <nav aria-label="Settings sections" className="section-nav">
           {SECTIONS.map(([id, text]) => (
-            <a key={id} href={`#${id}`}>
+            <a
+              key={id}
+              href={`#${id}`}
+              aria-current={section === id ? 'page' : undefined}
+              onClick={() => setSection(id)}
+            >
               {text}
             </a>
           ))}
         </nav>
 
-        <div className="wide stack-20">
+        <div
+          className="wide stack-20 settings-content"
+          data-section={SECTIONS.some(([id]) => id === section) ? section : 'bindings'}
+        >
           <section id="bindings" aria-labelledby="bind-h" className="card" style={{ gap: 16 }}>
             <h2 id="bind-h">Project and bindings</h2>
             <label className="field" style={{ maxWidth: 360 }}>
@@ -648,11 +663,14 @@ export function Settings() {
               {project.bindings.map((b) => (
                 <BindingCard key={b.id} b={b} />
               ))}
-              <BindForm projectId={project.id} config={c} bound={project.bindings.map((b) => b.provider)} />
+              <details className="card inner connect-tracker">
+                <summary>Connect another tracker</summary>
+                <BindForm projectId={project.id} config={c} bound={project.bindings.map((b) => b.provider)} />
+              </details>
             </div>
 
-            <div className="stack-8">
-              <h3 style={{ fontSize: 14 }}>Status mapping</h3>
+            <details className="technical-detail">
+              <summary>Status mapping</summary>
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -688,26 +706,25 @@ export function Settings() {
                   </tbody>
                 </table>
               </div>
-            </div>
-
-            <fieldset style={{ margin: 0, padding: 0, border: 0 }} disabled={!bothBound}>
-              <legend className="strong" style={{ marginBottom: 8 }}>
-                Source of truth for status when both are bound
-              </legend>
-              <div className="row">
-                {(['github', 'linear'] as const).map((p) => (
-                  <label key={p} className="radio">
-                    <input
-                      type="radio"
-                      name="truth"
-                      checked={c.bindings?.status_source === p}
-                      onChange={() => set('bindings.status_source', p)}
-                    />
-                    {p === 'github' ? 'GitHub (Linear mirrors)' : 'Linear (GitHub mirrors)'}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
+              <fieldset style={{ margin: 0, padding: 0, border: 0 }} disabled={!bothBound}>
+                <legend className="strong" style={{ marginBottom: 8 }}>
+                  Source of truth for status when both are bound
+                </legend>
+                <div className="row">
+                  {(['github', 'linear'] as const).map((p) => (
+                    <label key={p} className="radio">
+                      <input
+                        type="radio"
+                        name="truth"
+                        checked={c.bindings?.status_source === p}
+                        onChange={() => set('bindings.status_source', p)}
+                      />
+                      {p === 'github' ? 'GitHub (Linear mirrors)' : 'Linear (GitHub mirrors)'}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </details>
           </section>
 
           <section id="pm-sync" aria-labelledby="pm-h" className="card" style={{ gap: 14 }}>
@@ -1275,7 +1292,7 @@ export function Settings() {
           </section>
         </div>
       </div>
-      <div style={{ marginTop: 16 }}>
+      <div hidden={section !== 'policies'}>
         <Preferences projectId={project.id} />
       </div>
     </>

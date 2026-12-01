@@ -4,6 +4,7 @@
 import { type FormEvent, useState } from 'react';
 import { ask, clock, useProjectConversation } from '../api';
 import { uuid } from './Conversation';
+import { ExpandableText } from './ExpandableText';
 import { useProject } from './Layout';
 import { act } from './Toast';
 import { channelName } from './ui';
@@ -51,7 +52,7 @@ export function AskFactory() {
               </span>
               <span className="small muted">{clock(e.at)}</span>
             </div>
-            <p className="msg-body">{e.text}</p>
+            <ExpandableText text={e.text} />
           </li>
         ))}
       </ol>

@@ -24,6 +24,7 @@ import {
   useWorkItem,
 } from '../api';
 import { Conversation } from '../components/Conversation';
+import { ExpandableText } from '../components/ExpandableText';
 import { useProject } from '../components/Layout';
 import { TimingPanel } from '../components/Timing';
 import { act } from '../components/Toast';
@@ -297,7 +298,7 @@ function CheckPanel({ detail, task }: { detail: WorkItemDetail; task: Task }) {
         </span>
       </div>
       <div className="stack" style={{ gap: 6 }}>
-        <h3 className="s13 ink-2">Factory checks</h3>
+        <h3 className="s13 ink-2">Quality checks</h3>
         {latest.size === 0 && <span className="s13 muted">Not run yet</span>}
         {[...latest.values()].map((c) => (
           <div key={c.name} className="spread s13" data-testid={`check-${c.name}`}>
@@ -310,12 +311,21 @@ function CheckPanel({ detail, task }: { detail: WorkItemDetail; task: Task }) {
       </div>
       <div className="stack-8 divider">
         <div className="spread">
-          <h3 className="s13 ink-2">Jev acceptance gate</h3>
-          {model && <span className="mono small muted">{model}</span>}
+          <h3 className="s13 ink-2">Acceptance criteria</h3>
+          <span className="small muted">
+            {[...acceptance.values()].filter((a) => a.p >= 0.5).length} of {acceptance.size} met
+          </span>
         </div>
         {acceptance.size === 0 && <span className="s13 muted">No answers yet</span>}
         {[...acceptance.entries()].map(([id, a]) => (
-          <div key={id} className="stack" style={{ gap: 4 }}>
+          <details key={id} className="criterion">
+            <summary>
+              <span className="criterion-name">{id === 'report' ? 'Evidence consistency' : id}</span>
+              <span className="criterion-preview">{a.text}</span>
+              <span className={`tag ${a.p >= 0.5 ? 'tone-ok' : 'tone-warn'}`}>
+                {a.p >= 0.5 ? 'Met' : 'Needs review'}
+              </span>
+            </summary>
             <div className="spread s13">
               <span>
                 {id === 'report' ? '' : `${id} · `}
@@ -326,8 +336,14 @@ function CheckPanel({ detail, task }: { detail: WorkItemDetail; task: Task }) {
               </span>
             </div>
             <Bar pct={a.p * 100} tone={a.p >= 0.5 ? 'good' : 'bad'} />
-          </div>
+          </details>
         ))}
+        {model && (
+          <details className="technical-detail">
+            <summary>Evaluation model</summary>
+            <span className="mono small muted">{model}</span>
+          </details>
+        )}
       </div>
       {Object.keys(probs).length > 0 && (
         <div className="stack divider" style={{ gap: 6 }}>
@@ -349,8 +365,11 @@ function CheckPanel({ detail, task }: { detail: WorkItemDetail; task: Task }) {
       )}
       {decision && (
         <div className="card inner ph-act" style={{ border: 0 }}>
-          <span className="small bold">Rule applied{decision.ruleId ? ` · ${decision.ruleId}` : ''}</span>
-          <span className="s13">{decision.reason}</span>
+          <span className="small bold">
+            Decision · {label(decision.action)}
+            {decision.ruleId ? ` · ${decision.ruleId}` : ''}
+          </span>
+          <ExpandableText text={decision.reason} title="Read decision details" />
         </div>
       )}
     </section>
@@ -404,8 +423,6 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
   const taskRuns = task ? d.runs.filter((r) => r.taskId === task.id) : [];
   const run = taskRuns[0];
   const role = roles.data?.find((r) => r.id === task?.roleId);
-  const triageJ = d.judgments.find((j) => j.checkpoint === 'intake.triage');
-  const kindP = triageJ?.answers.kind?.probabilities as Record<string, number> | undefined;
   const supervisorNote = d.decisions.filter((x) => x.decidedBy === 'supervisor').at(-1) ?? null;
   const isOpen = OPEN.includes(item.state);
   const spend = taskRuns.reduce((a, r) => a + Number(r.usage?.cost_usd ?? 0), 0);
@@ -460,20 +477,14 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
       <div className="page-head" style={{ alignItems: 'flex-start' }}>
         <div className="stack" style={{ gap: 10, flex: '1 1 520px', minWidth: 0 }}>
           <h1>{item.title}</h1>
-          <div className="row">
+          <div className="row run-meta">
             <span className="chip" style={{ background: '#fff', border: '1px solid var(--line-2)' }}>
               {item.externalKey}
             </span>
-            <KindPill
-              kind={item.kind}
-              extra={kindP && item.kind ? `Jev ${(kindP[item.kind] ?? 0).toFixed(2)}` : undefined}
-            />
-            {item.size && <span className="pill tone-idle">Size {item.size}</span>}
-            <span className="pill tone-idle">
-              {item.riskFlags.length
-                ? `Risk: ${item.riskFlags.join(', ').replace(/_/g, ' ')}`
-                : 'No risk flags'}
-            </span>
+            <KindPill kind={item.kind} />
+            {item.riskFlags.length > 0 && (
+              <span className="pill tone-warn">{item.riskFlags.join(', ').replace(/_/g, ' ')}</span>
+            )}
             <span
               className={`pill ${item.state === 'escalated' ? 'tone-fail' : item.state === 'done' ? 'tone-ok' : 'tone-run'}`}
               data-testid="item-state"
@@ -481,9 +492,16 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
               {label(item.state)}
             </span>
             <span className="s13 muted">
-              {since(item.createdAt)} · {money(item.spentUsd)} recorded · {limitText(item.budgetUsd)} cost
-              reference (observation only)
+              {since(item.createdAt) === 'Just now' ? 'Just started' : `Started ${since(item.createdAt)} ago`}{' '}
+              · {money(item.spentUsd)} recorded
             </span>
+            <details className="run-details">
+              <summary>Details</summary>
+              <div className="small ink-2">
+                Size {item.size ?? 'not estimated'} · Cost reference {limitText(item.budgetUsd)} (observation
+                only)
+              </div>
+            </details>
           </div>
         </div>
         <div className="row">
@@ -574,9 +592,9 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
               {task && (
                 <section aria-labelledby="pdca-h" className="card">
                   <div className="spread">
-                    <h2 id="pdca-h">PDCA cycles · {task.key}</h2>
+                    <h2 id="pdca-h">Progress · {task.key}</h2>
                     <span className="small muted">
-                      Each phase change is posted as a comment on {refOf(d, task.id) ?? item.externalKey}
+                      Cycle {task.cycle} · {label(task.state)}
                     </span>
                   </div>
                   {cyclesOf(task, d.runs, d.checks, d.decisions).map((phases, i) => (
@@ -615,46 +633,49 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
                     one to inspect its agent and checks.
                   </span>
                 </div>
-                {d.plan && <p className="ink-2">{d.plan.body.summary}</p>}
+                <div className="plan-progress">
+                  <span>
+                    {d.tasks.filter((t) => t.state === 'accepted').length} of {d.tasks.length} tasks completed
+                  </span>
+                  <Bar
+                    pct={
+                      d.tasks.length
+                        ? (100 * d.tasks.filter((t) => t.state === 'accepted').length) / d.tasks.length
+                        : 0
+                    }
+                    tone="good"
+                  />
+                </div>
+                {d.plan && <ExpandableText text={d.plan.body.summary} title="Read the full plan" />}
                 {d.tasks.length === 0 && <p className="muted">No plan yet.</p>}
                 <div className="scroll-x">
-                  <div
-                    className="board"
-                    style={{
-                      gridTemplateColumns: `repeat(${Math.max(1, stages.length)}, minmax(220px, 1fr))`,
-                      minWidth: 0,
-                    }}
-                  >
+                  <div className="task-plan">
                     {stages.map((stage, i) => (
-                      <div
-                        key={stage.map((t) => t.key).join()}
-                        className="lane"
-                        style={{ minHeight: 0, gap: 8 }}
-                      >
-                        <span className="small bold ink-2">
-                          {i + 1} · {[...new Set(stage.map((t) => label(t.roleId)))].join(', ')}
+                      <div key={stage.map((t) => t.key).join()} className="task-stage">
+                        <span className="stage-number" title="Dependency order">
+                          {i + 1}
                         </span>
-                        {stage.map((t) => (
-                          <button
-                            key={t.id}
-                            type="button"
-                            className="item-card"
-                            aria-pressed={t.id === task?.id}
-                            onClick={() => setSel(t.id)}
-                            data-testid={`task-${t.key}`}
-                          >
-                            <span className="spread" style={{ width: '100%', alignItems: 'center' }}>
-                              <span className="key">{refOf(d, t.id) ?? t.key}</span>
-                              <span className={`tag ${taskTone(t.state)}`}>{label(t.state)}</span>
-                            </span>
-                            <span className="title">
-                              {t.key}: {t.title}
-                            </span>
-                            <span className="small ink-2">
-                              {label(t.roleId)} · {HARNESS_NAME[t.harness]} · cycle {t.cycle}
-                            </span>
-                          </button>
-                        ))}
+                        <div className="stack-8 task-stage-items">
+                          {stage.map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              className="item-card"
+                              aria-pressed={t.id === task?.id}
+                              onClick={() => setSel(t.id)}
+                              data-testid={`task-${t.key}`}
+                            >
+                              <span className="spread" style={{ width: '100%', alignItems: 'center' }}>
+                                <span className="key">{refOf(d, t.id) ?? t.key}</span>
+                                <span className={`tag ${taskTone(t.state)}`}>{label(t.state)}</span>
+                              </span>
+                              <span className="title">{t.title}</span>
+                              <span className="small ink-2">
+                                {label(t.roleId)} · {HARNESS_NAME[t.harness]} · cycle {t.cycle}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -664,16 +685,20 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
 
             <aside className="side" style={{ flexBasis: 340 }}>
               <section aria-labelledby="sup-h" className="card" style={{ gap: 8 }}>
-                <h2 id="sup-h">Supervisor note</h2>
-                <p className="clamp">{supervisorNote?.reason ?? d.plan?.body.summary ?? 'No note yet.'}</p>
+                <h2 id="sup-h">Latest update</h2>
+                <ExpandableText
+                  text={
+                    supervisorNote?.reason ?? d.plan?.body.summary ?? 'Your team’s updates will appear here.'
+                  }
+                />
                 {d.plan && (
                   <span className="small muted">
-                    plan.json v{d.plan.version} · {clock(d.plan.createdAt)}
+                    Plan v{d.plan.version} · {clock(d.plan.createdAt)}
                   </span>
                 )}
               </section>
               <section aria-labelledby="sync-h" className="card" style={{ gap: 8 }}>
-                <h2 id="sync-h">Tracker mirror</h2>
+                <h2 id="sync-h">Connected work</h2>
                 <div className="spread s13">
                   <span className="ink-2">Sub-issues</span>
                   <span>
@@ -792,9 +817,11 @@ export function RunDetail({ workItemId }: { workItemId: string }) {
               </section>
               <section aria-labelledby="report-h" className="card" style={{ gap: 8 }}>
                 <h2 id="report-h">Latest work report</h2>
-                <p className="ink-2 report">
-                  {(run?.output as { summary?: string } | null)?.summary ?? run?.error ?? 'No report yet.'}
-                </p>
+                <ExpandableText
+                  text={
+                    (run?.output as { summary?: string } | null)?.summary ?? run?.error ?? 'No report yet.'
+                  }
+                />
               </section>
             </aside>
           </div>

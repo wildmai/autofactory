@@ -124,7 +124,18 @@ describe('npm package', () => {
     expect(run(['token', '--home', home])).toContain('Console login is disabled');
     const page = await fetch(`${base}/runs`);
     expect(page.headers.get('content-type')).toContain('text/html');
-    expect(await page.text()).toContain('<div id="root">');
+    const html = await page.text();
+    expect(html).toContain('<div id="root">');
+    // The installed console must serve its entry, stylesheet and preloaded Markdown chunk.
+    const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^\"]+)"/g)].map((match) => match[1]!);
+    expect(assets.length).toBeGreaterThan(0);
+    for (const path of assets) {
+      const response = await fetch(`${base}${path}`);
+      expect(response.status, path).toBe(200);
+      expect(response.headers.get('content-type'), path).toMatch(
+        path.endsWith('.css') ? /css/ : /javascript/,
+      );
+    }
 
     const api = async <T>(path: string): Promise<T> => {
       const response = await fetch(`${base}${path}`);

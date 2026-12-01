@@ -1566,3 +1566,19 @@ The local service restarted with a healthy database and the skipped-outbox migra
 GH #63 retained its five accepted tasks and remained in integrated verification after restart.
 The live Monitor displays Retry, Skip and Delete on both failed tracker writes, and the configured Claude Code capacity is ten.
 Release validation covered unit tests with targeted repairs, eight selected fake execution scenarios, four browser scenarios and the real npm installation and startup test.
+
+## A product-focused Console workbench
+
+The Console now uses a workspace sidebar, shared visual tokens and compact overview metrics.
+Active pipeline stages receive more room, and actionable attention moves first on narrow screens.
+Task plans show completion progress and dependency-ordered tasks, with long reports and acceptance detail available through disclosures.
+Conversation content renders safe GitHub-flavored Markdown and scrolls with the page.
+Settings categories retain draft edits while switching, and Runs support search.
+Role selection uses a dropdown on smaller screens.
+System fonts and a separate Markdown chunk keep startup independent of an external font request.
+See [ADR 0121](decisions/0121-product-console-workbench.md).
+
+Validation passed four renderer unit tests, all eighteen Console browser scenarios, type checking, lint and a production build.
+The final mobile navigation and attention ordering adjustments passed three targeted browser scenarios.
+The npm installation and startup test passed against the final tarball, including requests for the installed JavaScript, CSS and Markdown assets.
+No execution-engine or database behavior changed in this work.

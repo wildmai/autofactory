@@ -96,7 +96,7 @@ export function TimingPanel({ workItemId, live }: { workItemId: string; live: bo
     <div className="stack-16" data-testid="timing">
       <section aria-labelledby="timing-h" className="card stack-12">
         <h2 id="timing-h">Elapsed time</h2>
-        <div className="row-16">
+        <div className="timing-metrics">
           <div className="stack-8">
             <span className="small muted">Total{t.open ? ' so far' : ''}</span>
             <span className="strong" data-testid="timing-total">
@@ -104,7 +104,7 @@ export function TimingPanel({ workItemId, live }: { workItemId: string; live: bo
             </span>
           </div>
           <div className="stack-8">
-            <span className="small muted">Agent time (all runs added up)</span>
+            <span className="small muted">Combined agent time</span>
             <span className="strong" data-testid="timing-agent">
               {duration(t.agentMs)}
             </span>

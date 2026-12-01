@@ -1556,3 +1556,13 @@ See [ADR 0120](decisions/0120-dismiss-failed-tracker-writes.md).
 
 Release verification also corrected the CLI schema for nullable coordination fields while preserving historical reports that omit them.
 Mock CLI version tests now use explicit adapter inputs, and prompt assertions follow the current execution guidance.
+
+## autofactory 0.11.32
+
+Published 0.11.32 to npm and verified the latest tag and SHA-512 integrity against the tested tarball.
+The local installation uses that same tarball, and both CLI aliases report 0.11.32.
+The installed bundle matches the staged package by SHA-256.
+The local service restarted with a healthy database and the skipped-outbox migration applied.
+GH #63 retained its five accepted tasks and remained in integrated verification after restart.
+The live Monitor displays Retry, Skip and Delete on both failed tracker writes, and the configured Claude Code capacity is ten.
+Release validation covered unit tests with targeted repairs, eight selected fake execution scenarios, four browser scenarios and the real npm installation and startup test.

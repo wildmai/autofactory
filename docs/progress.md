@@ -1582,3 +1582,12 @@ Validation passed four renderer unit tests, all eighteen Console browser scenari
 The final mobile navigation and attention ordering adjustments passed three targeted browser scenarios.
 The npm installation and startup test passed against the final tarball, including requests for the installed JavaScript, CSS and Markdown assets.
 No execution-engine or database behavior changed in this work.
+
+## autofactory 0.11.33
+
+Published the Console workbench release to npm and verified that the latest tag points to 0.11.33.
+The public registry integrity matches the tested tarball installed locally.
+Both CLI aliases report 0.11.33, and the local service reports a healthy database after its graceful restart.
+The installed Console JavaScript matches the staged asset by SHA-256.
+Live desktop and narrow-screen checks confirmed the new layout and attention priority.
+GH #63 was already done before the upgrade and retained all five accepted tasks afterward.

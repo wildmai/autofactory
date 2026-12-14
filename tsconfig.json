@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.base.json",
+  "compilerOptions": { "incremental": true },
   "include": [
     "apps/orchestrator/src",
     "apps/cli/src",

@@ -1,19 +1,30 @@
 // Runs (`/runs`): every work item in the project, newest activity first.
 import { Link } from '@tanstack/react-router';
 import { Search } from 'lucide-react';
-import { useState } from 'react';
-import { money, since, useWorkItems } from '../api';
+import { useEffect, useState } from 'react';
+import { HISTORY_PAGE_SIZE, money, since, useHistoryPage } from '../api';
 import { useProject } from '../components/Layout';
 import { NewIssue } from '../components/NewIssue';
 import { KindPill, StateTag } from '../components/ui';
 
 export function Runs() {
   const { project } = useProject();
-  const items = useWorkItems(project?.id);
+  return <History key={project?.id} projectId={project?.id} />;
+}
+
+function History({ projectId }: { projectId: string | undefined }) {
   const [search, setSearch] = useState('');
-  const rows = (items.data ?? []).filter((item) =>
-    `${item.externalKey} ${item.title} ${item.state}`.toLowerCase().includes(search.toLowerCase()),
-  );
+  const [query, setQuery] = useState('');
+  const [offset, setOffset] = useState(0);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQuery(search);
+      setOffset(0);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+  const items = useHistoryPage(projectId, offset, query);
+  const rows = items.data?.items ?? [];
   return (
     <>
       <div className="page-head">
@@ -34,12 +45,38 @@ export function Runs() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
-        <span className="small muted">
-          {rows.length} work {rows.length === 1 ? 'item' : 'items'}
-        </span>
+        <div className="row">
+          {(offset > 0 || items.data?.hasMore) && (
+            <button
+              type="button"
+              className="btn"
+              disabled={!offset}
+              onClick={() => setOffset(offset - HISTORY_PAGE_SIZE)}
+            >
+              Previous
+            </button>
+          )}
+          <span className="small muted" aria-live="polite">
+            {items.isLoading
+              ? 'Loading…'
+              : offset || items.data?.hasMore
+                ? `Page ${offset / HISTORY_PAGE_SIZE + 1}`
+                : `${rows.length} work ${rows.length === 1 ? 'item' : 'items'}`}
+          </span>
+          {(offset > 0 || items.data?.hasMore) && (
+            <button
+              type="button"
+              className="btn"
+              disabled={!items.data?.hasMore}
+              onClick={() => setOffset(offset + HISTORY_PAGE_SIZE)}
+            >
+              Next
+            </button>
+          )}
+        </div>
       </div>
       <div className="table-wrap">
-        <table>
+        <table className="run-history">
           <thead>
             <tr>
               <th scope="col">Item</th>
@@ -69,16 +106,20 @@ export function Runs() {
                 <td>
                   <StateTag state={i.state} />
                 </td>
-                <td>{money(i.spentUsd)}</td>
-                <td>{since(i.updatedAt)}</td>
+                <td className="run-spend">{money(i.spentUsd)}</td>
+                <td className="run-updated">{since(i.updatedAt)}</td>
               </tr>
             ))}
             {!items.isLoading && rows.length === 0 && (
               <tr>
                 <td colSpan={6} className="muted">
-                  {search
-                    ? 'No work matches your search.'
-                    : 'Your first idea starts here. Create an issue to get going.'}
+                  {items.isError
+                    ? 'Could not load runs.'
+                    : offset
+                      ? 'No more runs.'
+                      : query
+                        ? 'No work matches your search.'
+                        : 'Your first idea starts here. Create an issue to get going.'}
                 </td>
               </tr>
             )}

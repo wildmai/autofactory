@@ -6,6 +6,7 @@ import {
   events,
   and,
   appendEvent,
+  asc,
   desc,
   eq,
   findings,
@@ -47,6 +48,7 @@ export async function watchPullRequest(
   if (pr.checks?.state === 'failing' && pr.headSha) return ciFailed(ctx, item, number, pr);
   if (pr.mergeable === 'conflicting' || pr.mergeable === 'behind')
     await ctx.queue.send('pr-refresh', { workItemId: item.id } satisfies PrRefreshData, {
+      projectId: item.projectId,
       singletonKey: `pr-refresh:${item.id}`,
     });
   return false;
@@ -369,7 +371,9 @@ export async function proposeFollowUps(ctx: AppContext, now = new Date()): Promi
       .select({ output: runs.output })
       .from(runs)
       .innerJoin(tasks, eq(tasks.id, runs.taskId))
-      .where(and(eq(runs.workItemId, item.id), eq(tasks.state, 'accepted'), eq(runs.outputValid, true)));
+      .where(and(eq(runs.workItemId, item.id), eq(tasks.state, 'accepted'), eq(runs.outputValid, true)))
+      // First spelling wins when separate reports propose the same follow-up.
+      .orderBy(asc(runs.createdAt), asc(runs.id));
     const items = new Map<string, string>();
     for (const r of reported)
       for (const f of followUpsOf(r.output))

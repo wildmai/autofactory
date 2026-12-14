@@ -27,6 +27,12 @@ import {
   transitionWorkItem,
 } from './work-item-machine';
 
+/** Shared by the scheduler prefilter and transactional recheck. The candidate task is aliased p. */
+export const promotableTask = sql`p.state = 'pending'
+  and not exists (
+    select 1 from unnest(p.depends_on) as d(key)
+    where not exists (select 1 from tasks q where q.plan_id = p.plan_id and q.key = d.key and q.state = 'accepted'))`;
+
 export type WorkItemRow = typeof workItems.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 
@@ -270,10 +276,7 @@ export class Engine {
       if (!plan?.active) return 0;
       const ready = await t.db.execute<{ id: string }>(sql`
         select p.id from tasks p
-        where p.plan_id = ${planId} and p.state = 'pending'
-          and not exists (
-            select 1 from unnest(p.depends_on) as d(key)
-            where not exists (select 1 from tasks q where q.plan_id = p.plan_id and q.key = d.key and q.state = 'accepted'))`);
+        where p.plan_id = ${planId} and ${promotableTask}`);
       let n = 0;
       for (const r of ready.rows) if (await this.task(r.id, { type: 'deps.accepted' }, { tx: t })) n++;
       return n;

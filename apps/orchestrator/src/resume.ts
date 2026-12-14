@@ -33,7 +33,7 @@ export const MAX_RESUMES = 3;
  */
 export async function resumeTask(ctx: AppContext, t: TaskRow, error: string): Promise<string | null> {
   const [parent] = await ctx.db
-    .select({ state: workItems.state })
+    .select({ state: workItems.state, projectId: workItems.projectId })
     .from(workItems)
     .where(eq(workItems.id, t.workItemId));
   if (parent?.state !== 'in_progress') return null;
@@ -53,7 +53,7 @@ export async function resumeTask(ctx: AppContext, t: TaskRow, error: string): Pr
   await ctx.queue.send(
     queue,
     { taskId: t.id, cycle: t.cycle },
-    { singletonKey: `${queue}:${t.id}:${t.cycle}:${n}` },
+    { projectId: parent.projectId, singletonKey: `${queue}:${t.id}:${t.cycle}:${n}` },
   );
   return `${t.key}: ${queue}`;
 }
@@ -75,7 +75,11 @@ export async function resumeItemStep(ctx: AppContext, w: WorkItemRow): Promise<s
     case 'needs_info':
       // Asked already: the item waits for an answer.
       if (await clarifyQueued(ctx, w)) return null;
-      await ctx.queue.send('analyst', { workItemId: w.id }, { singletonKey: `analyst:${w.id}:${stamp}` });
+      await ctx.queue.send(
+        'analyst',
+        { workItemId: w.id },
+        { projectId: w.projectId, singletonKey: `analyst:${w.id}:${stamp}` },
+      );
       return 'clarify';
     case 'planning':
     case 'replanning': {
@@ -90,7 +94,11 @@ export async function resumeItemStep(ctx: AppContext, w: WorkItemRow): Promise<s
       return mode;
     }
     case 'accepting':
-      await ctx.queue.send('integrate', { workItemId: w.id }, { singletonKey: `integrate:${w.id}:${stamp}` });
+      await ctx.queue.send(
+        'integrate',
+        { workItemId: w.id },
+        { projectId: w.projectId, singletonKey: `integrate:${w.id}:${stamp}` },
+      );
       return 'integrate';
     default:
       return null;

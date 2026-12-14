@@ -81,7 +81,16 @@ const detail = {
 
 async function prepare(page: Page) {
   await page.request.post('/api/session', { data: { token: 'test-admin-token' } });
-  await page.route('**/api/projects/*/work-items', (route) => route.fulfill({ json: [item] }));
+  await page.route('**/api/projects/*/work-items*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('view') !== 'history') return route.fulfill({ json: [item] });
+    const search = params.get('q') ?? '';
+    const next = params.get('offset') === '50';
+    const rows = next ? [{ ...item, id: 'older', externalKey: 'GH #99' }] : [item];
+    return route.fulfill({
+      json: { items: rows.filter((row) => row.title.includes(search)), hasMore: !next && !search },
+    });
+  });
   await page.route('**/api/work-items/design-preview', (route) => route.fulfill({ json: detail }));
   await page.route('**/api/work-items/design-preview/conversation', (route) =>
     route.fulfill({
@@ -140,6 +149,8 @@ test('keeps reports readable, criteria expandable and work searchable', async ({
     .getByRole('navigation', { name: 'Primary' })
     .getByRole('link', { name: 'Runs', exact: true })
     .click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByRole('row', { name: /GH #99/ })).toBeVisible();
   await page.getByLabel('Search work').fill('no match');
   await expect(page.getByText('No work matches your search.')).toBeVisible();
   await page.getByLabel('Search work').fill('simpler');
@@ -170,6 +181,10 @@ test('fits every console screen on a phone and preserves settings while switchin
       await page.evaluate('document.documentElement.scrollWidth <= innerWidth'),
       `${name} should fit`,
     ).toBe(true);
+    if (name === 'runs') {
+      await expect(page.getByRole('row', { name: /GH #123/ })).toBeVisible();
+      expect(await page.locator('.table-wrap').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
     await page.screenshot({ path: testInfo.outputPath(`${name}-mobile.png`), fullPage: true });
   }
   await page.goto('/agents');

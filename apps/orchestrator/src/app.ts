@@ -190,7 +190,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       o.harnesses?.codex ??
       new CodexAdapter({ ...adapterOpts, bin: fakeDir ? join(fakeDir, `codex${fakeExtension}`) : 'codex' }),
   };
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(projectId?: string) => void>();
   const trackerCache = new Map<string, TrackerClient>();
   const workspaceCache = new Map<string, WorkspaceManager>();
 
@@ -312,10 +312,10 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     handleComment: (workItemId, comment, tracker) => handleTrackerComment(ctx, workItemId, comment, tracker),
     lark: o.lark !== undefined ? o.lark : env.FACTORY_FEISHU_CLI ? new LarkCli(env.FACTORY_FEISHU_CLI) : null,
     channels: [feishuChannel, consoleChannel],
-    notify() {
+    notify(projectId) {
       for (const l of listeners)
         try {
-          l();
+          l(projectId);
         } catch (err) {
           logger.warn({ err }, 'live event listener failed');
         }
@@ -336,6 +336,8 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
   // Docs/decisions/0085: lanes hold slots in the database, so their limits hold across processes.
   const lanes = new Lanes({ db: database.db, owner: ctx.leaseOwner });
 
+  let sender: OutboxSender;
+  let stopOutbox: (() => Promise<void>) | undefined;
   async function startWorkers(): Promise<void> {
     const wrap =
       <T>(name: string, fn: (data: T) => Promise<void>) =>
@@ -452,7 +454,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     );
     await queue.work(
       'reconcile',
-      { concurrency: 1 },
+      { concurrency: 2 },
       wrap('reconcile', (d: { bindingId: string }) => reconcileJob(ctx, d)),
     );
     await queue.work(
@@ -508,7 +510,8 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
       wrap('kill', (d: { workItemId?: string; taskId?: string; before?: string }) => killJob(ctx, d)),
     );
 
-    const sender = new OutboxSender(database.db, ctx.trackers.forProject, logger, {
+    sender = new OutboxSender(database.db, ctx.trackers.forProject, logger, {
+      owner: ctx.leaseOwner,
       minIntervalMs: o.loops?.outboxIntervalMs,
       onSent: async (row, payload, result) => {
         // Docs/decisions/0058: a comment that asks or tells a person is a message, delivered on every channel.
@@ -564,9 +567,55 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
         }, ms),
       );
     };
-    every(o.loops?.outboxMs ?? 500, async () => {
-      if ((await sender.pass()) > 0) ctx.notify();
+    const interval = o.loops?.outboxMs ?? 500;
+    let delay = interval;
+    let timer: NodeJS.Timeout;
+    let stopped = false;
+    let current: Promise<void> | undefined;
+    let wake = false;
+    function schedule(ms: number) {
+      clearTimeout(timer);
+      if (!stopped) timer = setTimeout(pump, ms);
+    }
+    function pump() {
+      if (current) {
+        wake = true;
+        return;
+      }
+      current = sender
+        .pass()
+        .then((sent) => {
+          if (sent) ctx.notify();
+          delay = sender.idle ? Math.min(10000, delay * 2) : interval;
+        })
+        .catch((err) => logger.error({ err }, 'outbox pass failed'))
+        .finally(() => {
+          current = undefined;
+          schedule(wake ? 0 : delay);
+          wake = false;
+        });
+    }
+    // Notifications are delivered only after commit. Polling still covers lost notifications.
+    const listener = await database.pool.connect();
+    let listening = true;
+    listener.on('error', (err) => {
+      if (!listening) return;
+      listening = false;
+      listener.release(true);
+      logger.warn({ err }, 'outbox notifications unavailable, polling');
     });
+    listener.on('notification', () => schedule(0));
+    await listener.query('listen factory_outbox');
+    schedule(interval);
+    stopOutbox = async () => {
+      stopped = true;
+      clearTimeout(timer);
+      if (listening) {
+        listening = false;
+        listener.release(true);
+      }
+      await current;
+    };
     every(o.loops?.tickMs ?? 5_000, () => queue.send('tick', {}, { singletonKey: 'tick' }));
     every(o.loops?.schedulesMs ?? 30_000, async () => {
       // A schedule that fails does not keep workers' timers from firing (docs/decisions/0086).
@@ -636,7 +685,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
           {
             liveIds: () => ctx.runs.liveIds(),
             abort: (id) => ctx.runs.abort(id),
-            heldSlots: () => lanes.heldSlots(),
+            heldSlots: () => [...lanes.heldSlots(), ...(sender?.heldSlots() ?? [])],
           },
           logger,
           async () => {
@@ -676,6 +725,7 @@ export async function createApp(env: Env, o: AppOverrides = {}): Promise<App> {
     },
     async stop() {
       watchdog?.stop();
+      await stopOutbox?.();
       stopLeases?.();
       for (const t of timers) clearInterval(t);
       consumer.abort();

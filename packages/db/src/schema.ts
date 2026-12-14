@@ -219,7 +219,11 @@ export const tasks = pgTable(
     createdAt: tstz('created_at').notNull().defaultNow(),
     updatedAt: tstz('updated_at').notNull().defaultNow(),
   },
-  (t) => [unique().on(t.planId, t.key), index('tasks_work_item_id_state_idx').on(t.workItemId, t.state)],
+  (t) => [
+    unique().on(t.planId, t.key),
+    index('tasks_work_item_id_state_idx').on(t.workItemId, t.state),
+    index('tasks_pending_plan_idx').on(t.planId).where(sql`state = 'pending'`),
+  ],
 );
 
 export const runs = pgTable(
@@ -254,7 +258,10 @@ export const runs = pgTable(
     error: text('error'),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
-  (t) => [index('runs_task_id_created_at_idx').on(t.taskId, t.createdAt.desc())],
+  (t) => [
+    index('runs_task_id_created_at_idx').on(t.taskId, t.createdAt.desc()),
+    index('runs_item_created_idx').on(t.workItemId, t.createdAt.desc()),
+  ],
 );
 
 export const checks = pgTable('checks', {
@@ -296,6 +303,7 @@ export const judgments = pgTable(
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (t) => [
+    index('judgments_project_created_idx').on(t.projectId, t.createdAt),
     index('judgments_checkpoint_created_at_idx').on(t.checkpoint, t.createdAt.desc()),
     uniqueIndex('judgments_cache')
       .on(t.checkpoint, t.catalogVersion, t.modelRequested, t.stateHash)
@@ -383,24 +391,35 @@ export const trackerLinks = pgTable(
     lastSyncedHash: text('last_synced_hash'),
     lastSyncedAt: tstz('last_synced_at'),
   },
-  (t) => [unique().on(t.provider, t.entityType, t.entityId)],
+  (t) => [
+    unique().on(t.provider, t.entityType, t.entityId),
+    index('tracker_links_entity_idx').on(t.entityType, t.entityId),
+  ],
 );
 
-export const outbox = pgTable('outbox', {
-  id: uuid('id').primaryKey(),
-  projectId: uuid('project_id')
-    .notNull()
-    .references(() => projects.id),
-  provider: provider('provider').notNull(),
-  op: text('op').notNull(),
-  payload: jsonb('payload').notNull(),
-  idempotencyKey: text('idempotency_key').notNull().unique(),
-  status: outboxStatus('status').notNull().default('pending'),
-  attempts: integer('attempts').notNull().default(0),
-  nextAttemptAt: tstz('next_attempt_at').notNull().defaultNow(),
-  lastError: text('last_error'),
-  createdAt: tstz('created_at').notNull().defaultNow(),
-});
+export const outbox = pgTable(
+  'outbox',
+  {
+    id: uuid('id').primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    provider: provider('provider').notNull(),
+    op: text('op').notNull(),
+    payload: jsonb('payload').notNull(),
+    idempotencyKey: text('idempotency_key').notNull().unique(),
+    status: outboxStatus('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: tstz('next_attempt_at').notNull().defaultNow(),
+    lastError: text('last_error'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('outbox_heads_idx')
+      .on(t.projectId, t.provider, t.createdAt, t.id)
+      .where(sql`status in ('pending','failed')`),
+  ],
+);
 
 export const inboundEvents = pgTable('inbound_events', {
   id: uuid('id').primaryKey(),
@@ -455,6 +474,7 @@ export const events = pgTable(
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (t) => [
+    index('events_run_type_id_idx').on(t.runId, t.type, t.id).where(sql`run_id is not null`),
     index('events_project_id_id_idx').on(t.projectId, t.id),
     // Docs/decisions/0066: a work item's timeline (PDCA timing) reads its events in order.
     index('events_work_item_id_id_idx').on(t.workItemId, t.id),

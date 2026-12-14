@@ -8,8 +8,18 @@ import { Toaster } from './Toast';
 import { ToolApprovals } from './ToolApprovals';
 import { ToolRequests } from './ToolRequests';
 
-type ProjectCtx = { project: Project | undefined; projects: Project[]; setProjectId: (id: string) => void };
-const Ctx = createContext<ProjectCtx>({ project: undefined, projects: [], setProjectId: () => {} });
+type ProjectCtx = {
+  connected: boolean;
+  project: Project | undefined;
+  projects: Project[];
+  setProjectId: (id: string) => void;
+};
+const Ctx = createContext<ProjectCtx>({
+  connected: false,
+  project: undefined,
+  projects: [],
+  setProjectId: () => {},
+});
 export const useProject = () => useContext(Ctx);
 
 const STORE = 'factory.project';
@@ -67,7 +77,7 @@ export function Layout() {
   };
   const healthy = health.data?.ok === true;
   return (
-    <Ctx.Provider value={{ project, projects: list, setProjectId }}>
+    <Ctx.Provider value={{ connected, project, projects: list, setProjectId }}>
       <header className="header">
         <div className="header-inner">
           <Link to="/" className="brand">

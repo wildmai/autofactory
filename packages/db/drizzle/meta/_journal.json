@@ -113,6 +113,13 @@
       "when": 1796093630268,
       "tag": "0015_outbox_skipped",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797210861855,
+      "tag": "0016_hot_queries",
+      "breakpoints": true
     }
   ]
 }

@@ -18,7 +18,7 @@ import { earnedAutonomy } from '../autonomy';
 import type { AppContext } from '../context';
 import { loadProject } from '../context';
 import { enqueueOutbox, linkRef, linkText } from '../outbox';
-import { hasTaskIssue } from '../sync';
+import { taskIssues } from '../sync';
 
 type WorkItemRow = typeof workItems.$inferSelect;
 
@@ -65,11 +65,15 @@ export async function publishPr(
     .select({ id: bindings.id })
     .from(bindings)
     .where(and(eq(bindings.projectId, project.id), eq(bindings.provider, 'github')));
+  const linked = await taskIssues(
+    { db: ctx.db },
+    planTasks.map((t) => t.id),
+  );
   const taskRefs = [];
   for (const t of planTasks)
     taskRefs.push({
       title: `${t.key}: ${t.title}`,
-      ref: (await hasTaskIssue({ db: ctx.db }, t.id))
+      ref: linked.has(t.id)
         ? provider === 'github'
           ? `#${linkText('task', t.id, 'external_number')}`
           : linkText('task', t.id, 'external_number')

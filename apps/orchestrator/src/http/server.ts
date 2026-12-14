@@ -49,13 +49,13 @@ import {
   updateProjectSettings,
 } from '../projects';
 import { workItemTiming } from '../timing';
-import { boardCards, registerConsoleApi } from './console-api';
+import { boardCards, openItem, registerConsoleApi } from './console-api';
 import { registerConversationApi } from './conversation-api';
 import { eventStreams } from './event-streams';
 import { serveConsole } from './static';
 import { registerSystemApi } from './system-api';
 
-export type ServerDeps = { ctx: AppContext; version: string; listeners: Set<() => void> };
+export type ServerDeps = { ctx: AppContext; version: string; listeners: Set<(projectId?: string) => void> };
 
 const SESSION_COOKIE = 'factory_session';
 
@@ -261,13 +261,68 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       .orderBy(asc(schedules.name)),
   );
 
-  app.get('/api/projects/:id/work-items', async (req) => {
+  app.get('/api/projects/:id/work-items', async (req, reply) => {
     const { id } = req.params as { id: string };
-    const q = req.query as { state?: string; source?: string };
+    const q = req.query as {
+      state?: string;
+      source?: string;
+      view?: string;
+      q?: string;
+      limit?: string;
+      offset?: string;
+    };
     const conds = [eq(workItems.projectId, id)];
     if (q.state)
       conds.push(inArray(workItems.state, q.state.split(',') as Array<typeof workItems.$inferSelect.state>));
     if (q.source === 'github' || q.source === 'linear') conds.push(eq(workItems.provider, q.source));
+    if (q.view === 'history') {
+      const page = z
+        .object({
+          limit: z.coerce.number().int().min(1).max(100).default(50),
+          offset: z.coerce.number().int().min(0).max(2147483647).default(0),
+          q: z.string().default(''),
+        })
+        .safeParse(q);
+      if (!page.success) return bad(reply, 'invalid page');
+      const { limit, offset, q: search } = page.data;
+      if (search) conds.push(sql`strpos(lower(concat_ws(' ',external_key,title,state)),lower(${search}))>0`);
+      const rows = await ctx.db
+        .select({
+          id: workItems.id,
+          externalKey: workItems.externalKey,
+          title: workItems.title,
+          kind: workItems.kind,
+          state: workItems.state,
+          spentUsd: workItems.spentUsd,
+          updatedAt: workItems.updatedAt,
+        })
+        .from(workItems)
+        .where(and(...conds))
+        .orderBy(desc(workItems.updatedAt), desc(workItems.id))
+        .limit(limit + 1)
+        .offset(offset);
+      return { items: rows.slice(0, limit), hasMore: rows.length > limit };
+    }
+    if (q.view === 'board') {
+      const rows = await ctx.db
+        .select({
+          id: workItems.id,
+          provider: workItems.provider,
+          externalKey: workItems.externalKey,
+          title: workItems.title,
+          kind: workItems.kind,
+          state: workItems.state,
+          pausedFrom: workItems.pausedFrom,
+          riskFlags: workItems.riskFlags,
+          createdAt: workItems.createdAt,
+          spentUsd: workItems.spentUsd,
+        })
+        .from(workItems)
+        .where(and(...conds, openItem))
+        .orderBy(desc(workItems.updatedAt));
+      const cards = await boardCards(ctx, rows);
+      return rows.map((i) => ({ ...i, board: cards.get(i.id) }));
+    }
     const items = await ctx.db
       .select()
       .from(workItems)
@@ -516,15 +571,19 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         pumping = false;
       }
     };
-    deps.listeners.add(pump);
+    const notify = (projectId?: string) => {
+      if (!projectId || !q.project || projectId === q.project)
+        void pump().catch((err) => ctx.logger.warn({ err }, 'stream refresh failed'));
+    };
+    deps.listeners.add(notify);
     const heartbeat = setInterval(() => {
       reply.raw.write(': ping\n\n');
-      void pump();
+      notify();
     }, 15_000);
     reply.raw.once('close', () => {
       closed = true;
       clearInterval(heartbeat);
-      deps.listeners.delete(pump);
+      deps.listeners.delete(notify);
     });
     await pump();
     return reply;

@@ -6,8 +6,11 @@ import {
   bindings,
   desc,
   eq,
+  inArray,
   inboundEvents,
   newId,
+  notInArray,
+  or,
   outbox,
   plans,
   roleVersions,
@@ -34,9 +37,10 @@ import {
   renderEscalation,
   renderPickedUp,
 } from '@factory/trackers';
-import { itemForPr, pollPullRequests, prNumberOf, syncPullRequest } from '../autonomy';
+import { itemForPr, pollPullRequests, syncPullRequest } from '../autonomy';
 import { CHANNEL_LABEL } from '../channels/channel';
 import { botLoginOf, claimIssue, recordClaim } from '../claims';
+import { mapConcurrent } from '../concurrent';
 import {
   type AppContext,
   type BindingRow,
@@ -415,16 +419,7 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
   const [binding] = await ctx.db.select().from(bindings).where(eq(bindings.id, data.bindingId));
   if (!binding || binding.status !== 'verified') return;
   const tracker = await ctx.trackers.forBinding(binding);
-  const [last] = await ctx.db
-    .select()
-    .from(events)
-    .where(and(eq(events.projectId, binding.projectId), eq(events.type, 'reconcile.cursor')))
-    .orderBy(desc(events.id))
-    .limit(1);
-  const cursors =
-    (last?.data as { binding: string; issues: string; comments: string } | undefined)?.binding === binding.id
-      ? (last!.data as { issues: string; comments: string; polled?: string })
-      : await latestCursor(ctx, binding);
+  const cursors = await latestCursor(ctx, binding);
 
   const { issues, cursor } = await tracker.listIssuesUpdatedSince(cursors.issues);
   // What this poll read of each issue, for the resume pass (docs/decisions/0033).
@@ -440,14 +435,23 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
     );
 
   let commentCursor = cursors.comments;
+  const listed = new Set(issues.map((i) => i.externalId));
   const tracked = await ctx.db
     .select()
     .from(workItems)
-    .where(and(eq(workItems.projectId, binding.projectId), eq(workItems.provider, binding.provider)));
-  const open = tracked.filter((w) => !['done', 'rejected', 'cancelled', 'failed'].includes(w.state));
+    .where(
+      and(
+        eq(workItems.projectId, binding.projectId),
+        eq(workItems.provider, binding.provider),
+        or(
+          notInArray(workItems.state, [...TERMINAL_WORK_STATES]),
+          and(eq(workItems.state, 'rejected'), inArray(workItems.externalId, [...listed])),
+        ),
+      ),
+    );
+  const open = tracked.filter((w) => w.state !== 'rejected');
   // The listing only covers open, labelled issues: re-read tracked items and the sub-issues of unfinished
   // tasks, so label edits and hand closes are seen without webhooks (7.6). Deduplicated by updatedAt.
-  const listed = new Set(issues.map((i) => i.externalId));
   const subIssues = await ctx.db.execute<{ external_id: string }>(sql`
     select l.external_id from tracker_links l join tasks t on t.id = l.entity_id
     where l.project_id = ${binding.projectId} and l.provider = ${binding.provider} and l.entity_type = 'task'
@@ -458,9 +462,15 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
   const since = cursors.polled ? new Date(Date.parse(cursors.polled) - 60_000).toISOString() : null;
   const changed = since && tracker.changedSince ? await tracker.changedSince(since).catch(() => null) : null;
   const polledAt = new Date().toISOString();
-  for (const ref of refs.filter((r) => !listed.has(r))) {
-    if (!changed || changed.has(ref)) forgetIssue(tracker, ref);
-    const issue = await tracker.getIssue(ref).catch(() => null);
+  const reads = await mapConcurrent(
+    [...new Set(refs)].filter((r) => !listed.has(r)),
+    4,
+    async (ref) => {
+      if (!changed || changed.has(ref)) forgetIssue(tracker, ref);
+      return tracker.getIssue(ref).catch(() => null);
+    },
+  );
+  for (const issue of reads) {
     if (!issue) continue;
     seen.set(issue.externalId, issue);
     ingested += await ingest(
@@ -473,38 +483,63 @@ export async function reconcileJob(ctx: AppContext, data: { bindingId: string })
   }
   // Docs/decisions/0036: a rejected item's issue stays open, and a comment on it (`/factory replan`) lists it again;
   // its comments are read so a person can overrule the rejection.
-  const reopenable = tracked.filter((w) => w.state === 'rejected' && listed.has(w.externalId));
-  for (const wi of [...open, ...reopenable]) {
-    for (const c of await tracker.listCommentsSince(wi.externalId, cursors.comments)) {
-      ingested += await ingest(ctx, binding, `poll:${binding.id}:comment:${c.id}`, 'comment.polled', {
-        source: 'poll',
-        bindingId: binding.id,
-        comment: c,
-      });
-      if (c.createdAt > commentCursor) commentCursor = c.createdAt;
-    }
+  const reopenable = tracked.filter((w) => w.state === 'rejected');
+  const links = open.length
+    ? await ctx.db
+        .select({ id: trackerLinks.entityId, number: trackerLinks.externalNumber })
+        .from(trackerLinks)
+        .where(
+          and(
+            eq(trackerLinks.entityType, 'pr'),
+            inArray(
+              trackerLinks.entityId,
+              open.map((w) => w.id),
+            ),
+          ),
+        )
+    : [];
+  const numbers = new Map(links.map((l) => [l.id, l.number]));
+  // Read concurrently, but ingest in the original order. Failed PR reads must not advance the shared cursor.
+  const targets = [...open, ...reopenable].map((w) => ({ ref: w.externalId, pr: false }));
+  for (const w of open) {
+    const ref = numbers.get(w.id);
+    if (ref) targets.push({ ref, pr: true });
   }
-  // Docs/decisions/0052: comments in the conversation of the factory's pull requests are the item's comments too.
-  for (const wi of open) {
-    const number = await prNumberOf(ctx.db, wi.id);
-    if (!number) continue;
-    for (const c of await tracker.listCommentsSince(number, cursors.comments).catch(() => [])) {
+  let complete = true;
+  const batches = await mapConcurrent(targets, 4, async ({ ref, pr }) => {
+    const read = tracker.listCommentsSince(ref, cursors.comments);
+    return pr
+      ? read.catch(() => {
+          complete = false;
+          return [];
+        })
+      : read;
+  });
+  for (const [i, comments] of batches.entries()) {
+    const target = targets[i]!;
+    for (const c of comments) {
       ingested += await ingest(ctx, binding, `poll:${binding.id}:comment:${c.id}`, 'comment.polled', {
         source: 'poll',
         bindingId: binding.id,
         comment: c,
-        pr: number,
+        ...(target.pr ? { pr: target.ref } : {}),
       });
       if (c.createdAt > commentCursor) commentCursor = c.createdAt;
     }
   }
   // Docs/decisions/0050: a person merged or closed the factory's pull request.
-  await pollPullRequests(ctx, tracker, open);
+  await pollPullRequests(ctx, tracker, open, numbers);
   // Docs/decisions/0077: the nightly cleanup keeps only the newest of these per binding.
   await appendEvent(ctx.db, {
     projectId: binding.projectId,
     type: 'reconcile.cursor',
-    data: { binding: binding.id, issues: cursor, comments: commentCursor, ingested, polled: polledAt },
+    data: {
+      binding: binding.id,
+      issues: cursor,
+      comments: complete ? commentCursor : cursors.comments,
+      ingested,
+      polled: polledAt,
+    },
   });
   await resumeStalled(ctx, binding, tracker, seen);
 }
@@ -513,13 +548,18 @@ async function latestCursor(
   ctx: AppContext,
   binding: BindingRow,
 ): Promise<{ issues: string; comments: string; polled?: string }> {
-  const rows = await ctx.db
-    .select()
+  const [mine] = await ctx.db
+    .select({ data: events.data })
     .from(events)
-    .where(and(eq(events.projectId, binding.projectId), eq(events.type, 'reconcile.cursor')))
+    .where(
+      and(
+        eq(events.projectId, binding.projectId),
+        eq(events.type, 'reconcile.cursor'),
+        sql`${events.data}->>'binding' = ${binding.id}`,
+      ),
+    )
     .orderBy(desc(events.id))
-    .limit(50);
-  const mine = rows.find((r) => (r.data as { binding?: string }).binding === binding.id);
+    .limit(1);
   return (
     (mine?.data as { issues: string; comments: string; polled?: string } | undefined) ?? {
       issues: '',

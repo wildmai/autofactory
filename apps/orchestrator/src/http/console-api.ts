@@ -11,6 +11,7 @@ import {
   eq,
   inArray,
   newId,
+  notInArray,
   preferences,
   projects,
   roleVersions,
@@ -20,7 +21,7 @@ import {
   withTx,
   workItems,
 } from '@factory/db';
-import { WAITING_ON_PERSON } from '@factory/engine';
+import { TERMINAL_WORK_STATES, WAITING_ON_PERSON } from '@factory/engine';
 import { claudeSettingsFiles, claudeSettingsRules, isToolRule } from '@factory/harness';
 import { loadCatalog } from '@factory/jev';
 import {
@@ -45,7 +46,7 @@ import { spendToday } from '../spend';
 import { allowTool, dismissTool, pendingToolRequests } from '../tool-requests';
 import { registerAgentResources, withAgentResources } from './agent-resources';
 
-const TERMINAL = ['done', 'rejected', 'cancelled', 'failed'] as const;
+export const openItem = notInArray(workItems.state, [...TERMINAL_WORK_STATES]);
 const HARNESSES = ['claude_code', 'codex'] as const;
 
 function bad(reply: FastifyReply, error: string, code = 400) {
@@ -74,14 +75,19 @@ const STAGE_OF: Record<string, BoardCard['stage']> = {
   escalated: 'Act',
 };
 
+function stageOf(state: string, running: boolean, checking: boolean) {
+  if (state === 'in_progress' && !running && checking) return 'Check';
+  return STAGE_OF[state] ?? null;
+}
+
 const HARNESS_NAME = { claude_code: 'Claude Code', codex: 'Codex' } as const;
 
 /** Monitor board fields for open work items (stage by PDCA phase, who is working, and why it may be stuck). */
 export async function boardCards(
   ctx: AppContext,
-  items: Array<typeof workItems.$inferSelect>,
+  items: Array<Pick<typeof workItems.$inferSelect, 'id' | 'state' | 'pausedFrom' | 'riskFlags'>>,
 ): Promise<Map<string, BoardCard>> {
-  const open = items.filter((i) => !(TERMINAL as readonly string[]).includes(i.state));
+  const open = items.filter((i) => !TERMINAL_WORK_STATES.has(i.state));
   const out = new Map<string, BoardCard>();
   if (!open.length) return out;
   const rows = await ctx.db
@@ -140,13 +146,18 @@ export async function boardCards(
       .reverse()
       .map((w) => [w.workItemId, w]),
   );
+  const grouped = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const group = grouped.get(row.workItemId);
+    if (group) group.push(row);
+    else grouped.set(row.workItemId, [row]);
+  }
   for (const i of open) {
-    const mine = rows.filter((t) => t.workItemId === i.id);
+    const mine = grouped.get(i.id) ?? [];
     const running = mine.filter((t) => t.state === 'running');
     const checking = mine.filter((t) => t.state === 'checking' || t.state === 'deciding');
     const state = i.state === 'paused' ? (i.pausedFrom ?? 'in_progress') : i.state;
-    let stage = STAGE_OF[state] ?? null;
-    if (state === 'in_progress' && !running.length && checking.length) stage = 'Check';
+    const stage = stageOf(state, !!running.length, !!checking.length);
     const cycle = Math.max(1, ...mine.map((t) => t.cycle));
     const active = running.length ? running : checking;
     let agents = active
@@ -212,9 +223,23 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
     if (!project) return bad(reply, 'no project', 404);
     const config = configOf(project);
     const since = new Date(Date.now() - days * 86_400_000);
-    const items = await ctx.db.select().from(workItems).where(eq(workItems.projectId, project.id));
-    const open = items.filter((i) => !(TERMINAL as readonly string[]).includes(i.state));
-    const cards = await boardCards(ctx, open);
+    const open = await ctx.db
+      .select({
+        state: workItems.state,
+        pausedFrom: workItems.pausedFrom,
+        running: sql<boolean>`bool_or(${tasks.state} = 'running')`,
+        checking: sql<boolean>`bool_or(${tasks.state} in ('checking','deciding'))`,
+      })
+      .from(workItems)
+      .leftJoin(
+        tasks,
+        and(eq(tasks.workItemId, workItems.id), inArray(tasks.state, ['running', 'checking', 'deciding'])),
+      )
+      .where(and(eq(workItems.projectId, project.id), openItem))
+      .groupBy(workItems.id);
+    const stages = open.map((i) =>
+      stageOf(i.state === 'paused' ? (i.pausedFrom ?? 'in_progress') : i.state, i.running, i.checking),
+    );
     const running = await ctx.db.execute<{ harness: string; n: number }>(sql`
       select r.harness, count(*)::int as n from runs r join work_items w on w.id = r.work_item_id
       where r.status = 'running' and w.project_id = ${project.id} group by r.harness`);
@@ -247,7 +272,7 @@ export function registerConsoleApi(app: FastifyInstance, ctx: AppContext): void 
       project: { id: project.id, slug: project.slug, name: project.name },
       days,
       activeItems: open.length,
-      stages: new Set([...cards.values()].map((c) => c.stage).filter(Boolean)).size,
+      stages: new Set(stages.filter(Boolean)).size,
       agents: Object.fromEntries(
         HARNESSES.map((h) => [
           h,

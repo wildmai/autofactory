@@ -239,7 +239,7 @@ export type AppContext = {
   /** A comment on a tracked issue: commands (section 7.5) or new information for needs_info. */
   handleComment(workItemId: string, comment: NormalizedComment, tracker: TrackerClient): Promise<void>;
   /** Wakes /api/stream listeners after events rows are written. */
-  notify(): void;
+  notify(projectId?: string): void;
   /** Docs/decisions/0054: the Feishu bot (FACTORY_FEISHU_CLI), or null when the factory has none. */
   lark: Lark | null;
   /** Docs/decisions/0058: the channels besides the tracker that people use; each delivers what the factory posts. */
@@ -360,7 +360,7 @@ export function logAgentEvents(log: Logger, runId: string, next: (e: HarnessEven
  */
 export function storeRunLog(ctx: AppContext, e: EventInput): void {
   appendEvent(ctx.db, e).then(
-    () => ctx.notify(),
+    () => ctx.notify(e.projectId),
     (err) => ctx.logger.warn({ err, run: e.runId, type: e.type }, 'run log event not stored'),
   );
 }

@@ -1,5 +1,12 @@
 import { defineConfig } from 'vitest/config';
 
+// Opt in only suites that do not reset the shared DB or require process isolation.
+const pure = [
+  'apps/console/src/**/*.test.tsx',
+  'packages/contracts/test/**/*.test.ts',
+  'packages/engine/test/{act,briefing,check,findings,machines,plan,retired,sections,timing}.test.ts',
+];
+
 const unitInclude = [
   'packages/*/test/**/*.test.ts',
   'apps/orchestrator/test/**/*.test.ts',
@@ -10,15 +17,22 @@ const unitInclude = [
 
 export default defineConfig({
   test: {
-    // One fork at a time keeps memory low and lets DB tests share one database.
+    // The shared DB stays in one fork. Pure suites have a separate bounded thread pool.
     pool: 'forks',
-    poolOptions: { forks: { singleFork: true } },
+    poolOptions: { forks: { singleFork: true }, threads: { minThreads: 1, maxThreads: 3 } },
     // Docs/decisions/0077: one temporary root per run, removed at the end (FACTORY_KEEP_TEST_TMP=1 keeps it).
     globalSetup: ['./tools/vitest/tmp-root.ts'],
     testTimeout: 20_000,
     hookTimeout: 30_000,
     projects: [
-      { extends: true, test: { name: 'unit', include: unitInclude, exclude: ['**/*.live.test.ts'] } },
+      {
+        extends: true,
+        test: { name: 'unit', include: unitInclude, exclude: ['**/*.live.test.ts', ...pure] },
+      },
+      {
+        extends: true,
+        test: { name: 'pure', pool: 'threads', include: pure, exclude: ['**/*.live.test.ts'] },
+      },
       {
         extends: true,
         test: { name: 'live', include: ['packages/*/test/**/*.live.test.ts'], testTimeout: 300_000 },

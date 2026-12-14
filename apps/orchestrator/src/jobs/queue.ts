@@ -1,5 +1,6 @@
 import type { SqlExecutor } from '@factory/db';
 import { PgBoss } from 'pg-boss';
+import { LANED } from './lanes';
 
 /** Section 3: pg-boss queues. One exclusive queue per job kind, so a duplicate singleton key is a no-op. */
 export const QUEUES = [
@@ -31,6 +32,7 @@ export type QueueName = (typeof QUEUES)[number];
 
 export type SendOptions = {
   singletonKey: string;
+  projectId?: string;
   startAfter?: Date | number;
   tx?: { exec: SqlExecutor };
 };
@@ -172,6 +174,7 @@ export class PgBossQueue implements JobQueue {
   async send<T extends object>(queue: QueueName, data: T, opts: SendOptions): Promise<void> {
     await this.boss.send(queue, data, {
       singletonKey: opts.singletonKey,
+      ...(opts.projectId ? { group: { id: opts.projectId } } : {}),
       ...(opts.startAfter !== undefined
         ? { startAfter: opts.startAfter instanceof Date ? opts.startAfter : opts.startAfter }
         : {}),
@@ -223,11 +226,15 @@ export class PgBossQueue implements JobQueue {
   }
 
   async work<T>(queue: QueueName, opts: { concurrency: number }, handler: JobHandler<T>): Promise<void> {
+    // Skip saturated projects before claiming jobs. Lanes still protect shared worktrees and older jobs.
+    const lane = queue === 'pr-refresh' || queue === 'tidy' ? 'integrate' : queue;
+    const capacity = lane in LANED ? LANED[lane as keyof typeof LANED].perProject : undefined;
     await this.boss.work<T>(
       queue,
       {
         batchSize: 1,
         localConcurrency: opts.concurrency,
+        ...(capacity ? { groupConcurrency: capacity } : {}),
         pollingIntervalSeconds: this.opts.pollingIntervalSeconds ?? 2,
         ...(this.opts.heartbeatRefreshSeconds
           ? { heartbeatRefreshSeconds: this.opts.heartbeatRefreshSeconds }

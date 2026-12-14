@@ -57,10 +57,32 @@ export const STREAM_TYPES = [
   'proactive.resumed',
 ] as const;
 
-function apply(e: FactoryEvent): void {
-  const inv = (key: unknown[]) => void queryClient.invalidateQueries({ queryKey: key });
+export function streamBatch() {
+  const pending = new Map<string, unknown[]>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function flush() {
+    timer = undefined;
+    for (const queryKey of pending.values()) void queryClient.invalidateQueries({ queryKey });
+    pending.clear();
+  }
+  function inv(key: unknown[]) {
+    pending.set(JSON.stringify(key), key);
+    timer ??= setTimeout(flush, 200);
+  }
+  return {
+    push: (e: FactoryEvent) => apply(e, inv),
+    close: () => {
+      clearTimeout(timer);
+      pending.clear();
+    },
+  };
+}
+
+function apply(e: FactoryEvent, inv: (key: unknown[]) => void): void {
   if (e.type === 'run.log' && e.runId) {
-    queryClient.setQueryData<FactoryEvent[]>(['run-log', e.runId], (old) => (old ? [...old, e] : old));
+    queryClient.setQueryData<FactoryEvent[]>(['run-log', e.runId], (old) =>
+      old && (!old.length || old[old.length - 1]!.id < e.id) ? [...old.slice(-499), e] : old,
+    );
     return;
   }
   if (e.type.startsWith('role.test_run')) {
@@ -73,10 +95,13 @@ function apply(e: FactoryEvent): void {
   if (e.type.startsWith('preference.')) inv(['preferences', e.projectId]);
   if (e.type.startsWith('proactive.') || e.type.startsWith('message.') || e.type === 'reminder.sent')
     inv(['noise', e.projectId]);
-  inv(['work-items', e.projectId]);
-  inv(['metrics', e.projectId]);
-  inv(['events']);
-  inv(['attention']);
+  inv(['events', e.projectId]);
+  if (e.workItemId || e.type.startsWith('work_item.') || e.type.startsWith('task.'))
+    inv(['work-items', e.projectId]);
+  if (e.workItemId || /^(run\.|judgment\.|budget\.|harness\.|message\.|task\.|work_item\.)/.test(e.type))
+    inv(['metrics', e.projectId]);
+  if (e.workItemId || /^(attention\.|outbox\.|harness\.|watchdog\.|work_item\.)/.test(e.type))
+    inv(['attention']);
   if (e.workItemId) inv(['work-item', e.workItemId]);
   else if (e.type.startsWith('message.') || e.type === 'issue.requested')
     inv(['project', e.projectId, 'conversation']);
@@ -89,9 +114,10 @@ export function useStream(projectId: string | undefined): boolean {
   useEffect(() => {
     if (!projectId) return;
     const source = new EventSource(`/api/stream?project=${projectId}`, { withCredentials: true });
+    const batch = streamBatch();
     const onMessage = (m: MessageEvent<string>) => {
       try {
-        apply(JSON.parse(m.data) as FactoryEvent);
+        batch.push(JSON.parse(m.data) as FactoryEvent);
       } catch {
         // Ignore malformed frames; the 30 s refetch covers gaps.
       }
@@ -106,6 +132,7 @@ export function useStream(projectId: string | undefined): boolean {
     };
     source.onerror = () => setConnected(false);
     return () => {
+      batch.close();
       source.close();
       setConnected(false);
     };

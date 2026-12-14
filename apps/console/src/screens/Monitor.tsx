@@ -4,8 +4,8 @@ import { ArrowUpRight, CircleCheck, Pause, Play } from 'lucide-react';
 import { type CSSProperties, useState } from 'react';
 import {
   type Attention,
+  type BoardItem,
   type FactoryEvent,
-  type WorkItem,
   api,
   clock,
   command,
@@ -13,9 +13,9 @@ import {
   queryClient,
   since,
   useAttention,
+  useBoard,
   useEvents,
   useMetrics,
-  useWorkItems,
 } from '../api';
 import { AskFactory } from '../components/AskFactory';
 import { HowLoud } from '../components/HowLoud';
@@ -37,7 +37,7 @@ const SOURCES = [
   { label: 'Linear', value: 'linear' },
 ] as const;
 
-function Card({ item }: { item: WorkItem }) {
+function Card({ item }: { item: BoardItem }) {
   const b = item.board!;
   return (
     <Link
@@ -187,10 +187,10 @@ function EventLine({ e }: { e: FactoryEvent }) {
 }
 
 export function Monitor() {
-  const { project } = useProject();
+  const { project, connected } = useProject();
   const [source, setSource] = useState<string | null>(null);
-  const metrics = useMetrics(project?.id);
-  const items = useWorkItems(project?.id);
+  const metrics = useMetrics(project?.id, connected);
+  const items = useBoard(project?.id, connected);
   const attention = useAttention();
   const events = useEvents(project?.id, undefined, 12);
   const m = metrics.data;

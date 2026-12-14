@@ -12,7 +12,7 @@
     "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present run typecheck",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "test": "vitest run --project unit",
+    "test": "vitest run --project unit --project pure",
     "test:live": "FACTORY_LIVE_TESTS=1 vitest run --project live",
     "db:migrate": "tsx --env-file-if-exists=.env packages/db/src/migrate-cli.ts",
     "db:generate": "drizzle-kit generate --config packages/db/drizzle.config.ts",

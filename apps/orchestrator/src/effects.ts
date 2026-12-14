@@ -48,8 +48,14 @@ export class FactorySink implements EffectSink {
     this.sync = new TrackerSync(ctx);
   }
 
-  private send(tx: TxContext, queue: QueueName, data: object, singletonKey: string): Promise<void> {
-    return this.ctx.queue.send(queue, data, { singletonKey, tx });
+  private send(
+    tx: TxContext,
+    queue: QueueName,
+    data: object,
+    singletonKey: string,
+    projectId?: string,
+  ): Promise<void> {
+    return this.ctx.queue.send(queue, data, { singletonKey, tx, projectId });
   }
 
   private async comment(
@@ -116,7 +122,13 @@ export class FactorySink implements EffectSink {
           );
           break;
         case 'analyst.clarify':
-          await this.send(tx, 'analyst', { workItemId: item.id }, `analyst:${item.id}:${stamp}`);
+          await this.send(
+            tx,
+            'analyst',
+            { workItemId: item.id },
+            `analyst:${item.id}:${stamp}`,
+            item.projectId,
+          );
           break;
         case 'comment':
           await this.renderComment(tx, item, e.template, e.reason ?? null, stamp);
@@ -131,10 +143,22 @@ export class FactorySink implements EffectSink {
           await this.applyPlan(tx, item);
           break;
         case 'integrate':
-          await this.send(tx, 'integrate', { workItemId: item.id }, `integrate:${item.id}:${stamp}`);
+          await this.send(
+            tx,
+            'integrate',
+            { workItemId: item.id },
+            `integrate:${item.id}:${stamp}`,
+            item.projectId,
+          );
           break;
         case 'checker.run':
-          await this.send(tx, 'checker', { workItemId: item.id }, `checker:${item.id}:${stamp}`);
+          await this.send(
+            tx,
+            'checker',
+            { workItemId: item.id },
+            `checker:${item.id}:${stamp}`,
+            item.projectId,
+          );
           break;
         case 'subissues.close':
           await this.sync.closeAll(tx, item);
@@ -227,7 +251,7 @@ export class FactorySink implements EffectSink {
       await this.sync.closeAll(tx, item);
     // Docs/decisions/0069: settled, it cleans up after itself (a done item: its PR, worktrees and branches too).
     if (TERMINAL_ITEM.includes(item.state) && !TERMINAL_ITEM.includes(a.from))
-      await this.send(tx, 'tidy', { workItemId: item.id }, `tidy:${item.id}:${stamp}`);
+      await this.send(tx, 'tidy', { workItemId: item.id }, `tidy:${item.id}:${stamp}`, item.projectId);
     // A scheduled job's issue closes when its run settles (7.4).
     if (TERMINAL_ITEM.includes(item.state) && item.kind === 'scheduled')
       await enqueueOutbox(tx.db, {
@@ -272,6 +296,7 @@ export class FactorySink implements EffectSink {
             'checks',
             { taskId: task.id, cycle: task.cycle },
             `checks:${task.id}:${task.cycle}:${n}`,
+            item.projectId,
           );
           break;
         case 'act.decide':
@@ -280,6 +305,7 @@ export class FactorySink implements EffectSink {
             'act',
             { taskId: task.id, cycle: task.cycle },
             `act:${task.id}:${task.cycle}:${n}`,
+            item.projectId,
           );
           break;
         case 'comment.escalation': {

@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { runChecks } from '@factory/checks';
 import { and, appendEvent, asc, eq, plans, sql, tasks, withTx, workItems } from '@factory/db';
+import { promotableTask } from '@factory/engine';
 import { marker } from '@factory/trackers';
 import type { Provider } from '@factory/trackers';
 import { integrationBranch } from '@factory/workspace';
@@ -110,8 +111,9 @@ async function postAnswer(ctx: AppContext, item: typeof workItems.$inferSelect):
  */
 export async function tickJob(ctx: AppContext): Promise<void> {
   const active = await ctx.db.execute<{ plan_id: string }>(sql`
-    select p.id as plan_id from plans p join work_items w on w.id = p.work_item_id
-    where p.active and w.state = 'in_progress'`);
+    select distinct p.plan_id from tasks p join plans a on a.id = p.plan_id
+    join work_items w on w.id = a.work_item_id
+    where a.active and w.state = 'in_progress' and ${promotableTask}`);
   for (const r of active.rows) await ctx.engine.promoteReady(r.plan_id);
 
   const ready = await ctx.db.execute<{
@@ -141,6 +143,7 @@ export async function tickJob(ctx: AppContext): Promise<void> {
   );
   const projectCache = new Map<string, Awaited<ReturnType<typeof loadProject>>>();
 
+  let started = 0;
   for (const t of ready.rows) {
     let p = projectCache.get(t.project_id);
     if (!p) {
@@ -153,11 +156,12 @@ export async function tickJob(ctx: AppContext): Promise<void> {
     if (!ctx.harnessAvailable(t.harness, p.config)) continue;
     const moved = await ctx.engine.task(t.id, { type: 'slot.acquired' });
     if (moved) {
+      started++;
       running[t.harness] = (running[t.harness] ?? 0) + 1;
       itemActive[t.work_item_id] = (itemActive[t.work_item_id] ?? 0) + 1;
     }
   }
-  ctx.notify();
+  if (started || active.rows.length) ctx.notify();
 }
 
 export async function killJob(

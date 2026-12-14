@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS events_run_type_id_idx, judgments_project_created_idx, outbox_heads_idx, runs_item_created_idx, tasks_pending_plan_idx, tracker_links_entity_idx;

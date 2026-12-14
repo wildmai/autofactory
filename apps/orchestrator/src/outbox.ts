@@ -20,6 +20,8 @@ import {
   type TrackerClient,
   TrackerHttpError,
 } from '@factory/trackers';
+import { mapConcurrent } from './concurrent';
+import { type HeldSlot, newLeaseOwner, tryLane } from './leases';
 import type { Logger } from './logger';
 
 export type OutboxLink = { entityType: string; entityId: string };
@@ -117,7 +119,8 @@ export async function enqueueOutbox(
       payload,
       idempotencyKey: row.idempotencyKey,
     })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ wake: sql`pg_notify('factory_outbox','')` });
 }
 
 export type TrackerResolver = (projectId: string, provider: Provider) => Promise<TrackerClient | null>;
@@ -169,7 +172,13 @@ async function resolveRefs(db: Db, projectId: string, provider: Provider, op: Ou
  * target, exponential backoff that honors Retry-After, and `dead` after 8 attempts.
  */
 export class OutboxSender {
-  private readonly lastSent = new Map<string, number>();
+  private readonly held = new Set<string>();
+  private readonly owner: string;
+  idle = false;
+
+  heldSlots(): HeldSlot[] {
+    return [...this.held].map((lane) => ({ lane, slot: 0 }));
+  }
   private running = false;
 
   constructor(
@@ -177,6 +186,7 @@ export class OutboxSender {
     private readonly trackers: TrackerResolver,
     private readonly logger: Logger,
     private readonly opts: {
+      owner?: string;
       minIntervalMs?: number;
       now?: () => number;
       /** Called after a row is sent (outside its transaction), e.g. to ingest an issue the factory opened. */
@@ -186,34 +196,68 @@ export class OutboxSender {
         result: ApplyResult,
       ) => Promise<void>;
     } = {},
-  ) {}
+  ) {
+    this.owner = opts.owner ?? newLeaseOwner();
+  }
 
   /** One pass: sends at most one due row per target. Returns how many rows it sent. */
   async pass(): Promise<number> {
     if (this.running) return 0;
     this.running = true;
     try {
-      const heads = await this.db.execute<{ id: string }>(sql`
-        select distinct on (project_id, provider) id from outbox
+      const now = this.opts.now?.() ?? Date.now();
+      const heads = await this.db.execute<{ project_id: string; provider: Provider; due: boolean }>(sql`
+        select distinct on (project_id, provider) project_id,provider,next_attempt_at <= ${new Date(now)} as due from outbox
         where status in ('pending', 'failed')
         order by project_id, provider, created_at, id`);
-      let sent = 0;
-      for (const { id } of heads.rows) if (await this.sendOne(id)) sent++;
-      return sent;
+      this.idle = !heads.rows.length;
+      const due = heads.rows.filter((h) => h.due);
+      const sent = await mapConcurrent(due, 4, (h) => this.sendHead(h.project_id, h.provider));
+      return sent.filter(Boolean).length;
     } finally {
       this.running = false;
     }
   }
 
-  private async sendOne(id: string): Promise<boolean> {
-    const now = this.opts.now?.() ?? Date.now();
-    const [row] = await this.db.select().from(outbox).where(eq(outbox.id, id));
-    if (!row || !['pending', 'failed'].includes(row.status) || row.nextAttemptAt.getTime() > now)
-      return false;
-    const target = `${row.projectId}:${row.provider}`;
-    if (now - (this.lastSent.get(target) ?? 0) < (this.opts.minIntervalMs ?? 1000)) return false;
-    this.lastSent.set(target, now);
+  private async sendHead(projectId: string, provider: Provider): Promise<boolean> {
+    // Hold the target across network I/O without tying up a database connection.
+    const lane = `outbox:${projectId}:${provider}`;
+    const at = this.opts.now ? new Date(this.opts.now()) : undefined;
+    if ((await tryLane(this.db, lane, 1, this.owner, at)) === null) return false;
+    this.held.add(lane);
+    const now = at?.getTime() ?? Date.now();
+    try {
+      // Another worker may have advanced this target since the initial scan.
+      const [row] = await this.db
+        .select()
+        .from(outbox)
+        .where(
+          and(
+            eq(outbox.projectId, projectId),
+            eq(outbox.provider, provider),
+            sql`status in ('pending','failed')`,
+          ),
+        )
+        .orderBy(asc(outbox.createdAt), asc(outbox.id))
+        .limit(1);
+      if (!row || row.nextAttemptAt.getTime() > now) return false;
+      return await this.sendOne(row, now);
+    } finally {
+      this.held.delete(lane);
+      // Keep the rate limit across workers, even when the write took less than one interval.
+      const remaining = Math.max(
+        0,
+        (this.opts.minIntervalMs ?? 1000) - ((this.opts.now?.() ?? Date.now()) - now),
+      );
+      const until = at
+        ? sql`${new Date(this.opts.now!() + remaining)}::timestamptz`
+        : sql`now()+${remaining} * interval '1 millisecond'`;
+      await this.db.execute(sql`update lane_leases set owner='',lease_until=${until}
+        where lane=${lane} and slot=0 and owner=${this.owner}`);
+    }
+  }
 
+  private async sendOne(row: typeof outbox.$inferSelect, now: number): Promise<boolean> {
     const payload = row.payload as OutboxPayload;
     const log = this.logger.child({ project: row.projectId, outbox: row.id, op: row.op });
     try {

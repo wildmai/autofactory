@@ -16,7 +16,6 @@ import {
   sql,
   stableUuid,
   tasks,
-  trackerLinks,
 } from '@factory/db';
 import { type TaskRow, type WorkItemRow, dueDate } from '@factory/engine';
 import type { FactoryConfig } from '@factory/registry';
@@ -49,16 +48,31 @@ export const taskLabels = (t: Pick<TaskRow, 'roleId' | 'harness' | 'cycle'>) => 
 
 /** True when a sub-issue was (or will be) created for the task, so ops may reference its link. */
 export async function hasTaskIssue(tx: Pick<TxContext, 'db'>, taskId: string): Promise<boolean> {
-  const [l] = await tx.db
-    .select({ id: trackerLinks.id })
-    .from(trackerLinks)
-    .where(and(eq(trackerLinks.entityType, 'task'), eq(trackerLinks.entityId, taskId)));
-  if (l) return true;
-  const r = await tx.db.execute<{ n: number }>(sql`
-    select count(*)::int as n from outbox
-    where op = 'issue.create' and payload->'link'->>'entityType' = 'task' and payload->'link'->>'entityId' = ${taskId}
-      and status not in ('dead', 'skipped')`);
-  return (r.rows[0]?.n ?? 0) > 0;
+  return (await taskIssues(tx, [taskId])).has(taskId);
+}
+
+export async function taskIssues(tx: Pick<TxContext, 'db'>, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const list = sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `,
+  );
+  const links = await tx.db.execute<{ id: string }>(
+    sql`select entity_id as id from tracker_links where entity_type='task' and entity_id in (${list})`,
+  );
+  const found = new Set(links.rows.map((l) => l.id));
+  const missing = ids.filter((id) => !found.has(id));
+  if (missing.length) {
+    const pending = await tx.db.execute<{ id: string }>(sql`
+      select payload->'link'->>'entityId' as id from outbox
+      where op='issue.create' and payload->'link'->>'entityType'='task' and status not in ('dead','skipped')
+        and payload->'link'->>'entityId' in (${sql.join(
+          missing.map((id) => sql`${id}`),
+          sql`, `,
+        )})`);
+    for (const row of pending.rows) found.add(row.id);
+  }
+  return found;
 }
 
 export class TrackerSync {
@@ -134,7 +148,9 @@ export class TrackerSync {
               `task:${t.id}:blocked-by:${b.id}`,
             );
       }
-      for (const id of superseded) await this.closeTaskIssue(tx, item, { id, cycle: 1 }, 'not_planned');
+      const linked = await taskIssues(tx, superseded);
+      for (const id of superseded)
+        if (linked.has(id)) await this.closeTaskIssue(tx, item, { id, cycle: 1 }, 'not_planned');
     }
     await this.planComment(tx, item);
 
@@ -186,9 +202,7 @@ export class TrackerSync {
       .from(tasks)
       .where(eq(tasks.planId, plan.id))
       .orderBy(asc(tasks.createdAt));
-    const withIssue = new Set<string>();
-    for (const t of rows)
-      if (config.sync.subissues_for_tasks && (await hasTaskIssue(tx, t.id))) withIssue.add(t.id);
+    const withIssue = await taskIssues(tx, config.sync.subissues_for_tasks ? rows.map((t) => t.id) : []);
     const text = renderPlanComment({
       version: plan.version,
       summary: body.summary,
@@ -295,13 +309,12 @@ export class TrackerSync {
       : ['No decision recorded.'];
   }
 
-  async closeTaskIssue(
+  private async closeTaskIssue(
     tx: TxContext,
     item: WorkItemRow,
     task: Pick<TaskRow, 'id' | 'cycle'>,
     reason: 'completed' | 'not_planned',
   ): Promise<void> {
-    if (!(await hasTaskIssue(tx, task.id))) return;
     // Per cycle: a task reopened by findings (docs/decisions/0028) closes again when it is accepted again.
     await this.put(
       tx,
@@ -326,15 +339,21 @@ export class TrackerSync {
   /** Work item settled: close every sub-issue still open; accepted tasks as completed. */
   async closeAll(tx: TxContext, item: WorkItemRow): Promise<void> {
     const rows = await tx.db.select().from(tasks).where(eq(tasks.workItemId, item.id));
+    const linked = await taskIssues(
+      tx,
+      rows.map((t) => t.id),
+    );
     for (const t of rows)
-      await this.closeTaskIssue(tx, item, t, t.state === 'accepted' ? 'completed' : 'not_planned');
+      if (linked.has(t.id))
+        await this.closeTaskIssue(tx, item, t, t.state === 'accepted' ? 'completed' : 'not_planned');
     await this.planComment(tx, item, true);
   }
 
   /** Task left the board (accepted, failed, cancelled): close its sub-issue and tick the plan comment. */
   async taskSettled(tx: TxContext, item: WorkItemRow, task: TaskRow): Promise<void> {
     if (!TERMINAL_TASK.includes(task.state)) return;
-    await this.closeTaskIssue(tx, item, task, task.state === 'accepted' ? 'completed' : 'not_planned');
+    if (await hasTaskIssue(tx, task.id))
+      await this.closeTaskIssue(tx, item, task, task.state === 'accepted' ? 'completed' : 'not_planned');
     await this.planComment(tx, item, true);
   }
 

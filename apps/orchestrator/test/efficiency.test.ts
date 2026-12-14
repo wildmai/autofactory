@@ -1,10 +1,23 @@
 // Docs/decisions/0074–0077: check cache, usage limits on every run, slots, unchanged replans and ledger pruning.
-import { events, appendEvent, eq, newId, projects, sql, workItems } from '@factory/db';
+import {
+  events,
+  appendEvent,
+  bindings,
+  eq,
+  newId,
+  plans,
+  projects,
+  sql,
+  tasks,
+  trackerLinks,
+  workItems,
+} from '@factory/db';
 import { bareRemote } from '@factory/workspace/testing';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { checkCacheFor, pruneCheckCache } from '../src/check-cache';
 import { RunRegistry, noteUsageLimit } from '../src/context';
-import { planShape } from '../src/jobs/intake';
+import { planShape, reconcileJob } from '../src/jobs/intake';
+import { tickJob } from '../src/jobs/pipeline';
 import { pruneEvents } from '../src/prune';
 import { runRole } from '../src/strategies/role-run';
 import { type TestApp, createTestApp, skeleton } from '../src/testing';
@@ -28,6 +41,143 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await app.stop();
+});
+
+it('only promotes unblocked plans and keeps monitor stages consistent with the board', async () => {
+  const base = {
+    projectId,
+    provider: 'github' as const,
+    title: 'item',
+    url: '',
+    author: 'alice',
+    body: 'large body',
+  };
+  const [a, b, c] = [newId(), newId(), newId()] as const;
+  const db = app.ctx.db;
+  await db.insert(workItems).values(
+    [a, b, c].map((id) => ({
+      ...base,
+      id,
+      externalKey: id,
+      externalId: id,
+      state: id === c ? ('done' as const) : ('in_progress' as const),
+    })),
+  );
+  const pa = newId();
+  const pb = newId();
+  await db.insert(plans).values([
+    { id: pa, workItemId: a, version: 1, body: {} },
+    { id: pb, workItemId: b, version: 1, body: {} },
+  ]);
+  const task = {
+    title: 'task',
+    roleId: 'backend',
+    roleVersion: 1,
+    harness: 'codex' as const,
+    acceptance: [],
+  };
+  await db.insert(tasks).values([
+    { ...task, id: newId(), workItemId: a, planId: pa, key: 'start', state: 'checking' },
+    { ...task, id: newId(), workItemId: a, planId: pa, key: 'next', dependsOn: ['start'] },
+    { ...task, id: newId(), workItemId: b, planId: pb, key: 'start' },
+  ]);
+  const promote = vi.spyOn(app.ctx.engine, 'promoteReady').mockResolvedValue(0);
+  try {
+    await tickJob(app.ctx);
+    expect(promote.mock.calls.map(([id]) => id)).toEqual([pb]);
+  } finally {
+    promote.mockRestore();
+  }
+  const board = (await app.request('GET', `/api/projects/${projectId}/work-items?view=board`)).json as Array<{
+    board: { stage: string };
+  }>;
+  expect(board.map((x) => x.board.stage).sort()).toEqual(['Check', 'Do']);
+  expect(board[0]).not.toHaveProperty('body');
+  const history = `/api/projects/${projectId}/work-items?view=history&limit=2`;
+  const first = (await app.request('GET', history)).json as {
+    items: Array<{ id: string }>;
+    hasMore: boolean;
+  };
+  const second = (await app.request('GET', history + '&offset=2')).json as typeof first;
+  expect(first.hasMore).toBe(true);
+  expect(second.hasMore).toBe(false);
+  expect([...first.items, ...second.items].map((x) => x.id).sort()).toEqual([a, b, c].sort());
+  expect((await app.request('GET', history + '&q=DONE')).json).toMatchObject({ items: [{ id: c }] });
+  expect((await app.request('GET', history + '&q=%25')).json).toMatchObject({ items: [] });
+  expect((await app.request('GET', `/api/metrics?project=${projectId}`)).json).toMatchObject({
+    activeItems: 2,
+    stages: 2,
+  });
+});
+
+it('bounds comment reads, uses the binding cursor and keeps it on a failed PR read', async () => {
+  const db = app.ctx.db;
+  const id = newId();
+  const bindingId = newId();
+  await db.insert(projects).values({ id, slug: 'poll', name: 'Poll', config: {} });
+  await db
+    .insert(bindings)
+    .values({ id: bindingId, projectId: id, provider: 'github', externalRef: {}, status: 'verified' });
+  const rows = Array.from({ length: 6 }, (_, n) => ({
+    id: newId(),
+    projectId: id,
+    provider: 'github' as const,
+    externalId: String(n),
+    externalKey: String(n),
+    state: 'paused' as const,
+    title: '',
+    body: '',
+    url: '',
+    author: 'alice',
+  }));
+  await db.insert(workItems).values(rows);
+  await db.insert(trackerLinks).values({
+    id: newId(),
+    projectId: id,
+    provider: 'github',
+    entityId: rows[0]!.id,
+    entityType: 'pr',
+    externalId: '99',
+    externalNumber: '99',
+  });
+  const cursor = '2026-01-01T00:00:00Z';
+  await db.insert(events).values(
+    Array.from({ length: 52 }, (_, i) => ({
+      projectId: id,
+      type: 'reconcile.cursor',
+      data: { binding: i ? 'other' : bindingId, issues: '', comments: cursor },
+    })),
+  );
+  let pending = 0;
+  let peak = 0;
+  const spy = vi.spyOn(app.tracker, 'listCommentsSince').mockImplementation(async (ref) => {
+    peak = Math.max(peak, ++pending);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    pending--;
+    if (ref === '99') throw new Error('retry');
+    return [
+      {
+        id: ref,
+        issue: ref,
+        body: 'comment',
+        createdAt: '2026-01-02T00:00:00Z',
+        author: 'alice',
+        authorIsBot: false,
+      },
+    ];
+  });
+  try {
+    await reconcileJob(app.ctx, { bindingId });
+    expect(peak).toBe(4);
+    expect(spy).toHaveBeenCalledTimes(7);
+    expect(spy.mock.calls.every(([, since]) => since === cursor)).toBe(true);
+    const result = await db.execute(
+      sql`select data->>'comments' as cursor from events where project_id=${id} and type='reconcile.cursor' order by id desc limit 1`,
+    );
+    expect(result.rows).toEqual([{ cursor }]);
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 describe('check cache (0074)', () => {

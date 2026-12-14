@@ -16,10 +16,11 @@ export async function pollPullRequests(
   ctx: AppContext,
   tracker: TrackerClient,
   items: WorkItemRow[],
+  numbers?: ReadonlyMap<string, string | null>,
 ): Promise<number> {
   let moved = 0;
   for (const w of items.filter((i) => i.state === 'awaiting_approval'))
-    if (await syncPullRequest(ctx, tracker, w)) moved += 1;
+    if (await syncPullRequest(ctx, tracker, w, numbers)) moved += 1;
   if (moved) ctx.notify();
   return moved;
 }
@@ -57,9 +58,10 @@ export async function syncPullRequest(
   ctx: AppContext,
   tracker: TrackerClient,
   w: WorkItemRow,
+  numbers?: ReadonlyMap<string, string | null>,
 ): Promise<boolean> {
   if (!tracker.getPullRequest || w.state !== 'awaiting_approval') return false;
-  const number = await prNumberOf(ctx.db, w.id);
+  const number = numbers ? numbers.get(w.id) : await prNumberOf(ctx.db, w.id);
   if (!number) return false;
   const pr = await tracker.getPullRequest(number).catch(() => null);
   if (!pr) return false;

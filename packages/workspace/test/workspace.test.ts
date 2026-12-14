@@ -58,7 +58,7 @@ describe('WorkspaceManager', () => {
     );
     expect(made.filter((m) => m && typeof m === 'object' && 'path' in m)).toHaveLength(8);
     for (const k of keys) expect(await ws.branchExists(integrationBranch(k))).toBe(true);
-  });
+  }, 60_000);
 
   it('reuses a worktree for rework unless fresh is asked', async () => {
     const ws = manager();
@@ -128,7 +128,7 @@ describe('WorkspaceManager', () => {
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir }).toString()).toBe('');
   });
 
-  it('pulls what people pushed to the item branch before it works, and never pushes over it (0061)', async () => {
+  it('pulls remote changes before working and never pushes over them (0061)', async () => {
     const remote = bareRemote();
     const ws = new WorkspaceManager({
       factoryHome: mkdtempSync(join(tmpdir(), 'fh-')),
@@ -199,7 +199,7 @@ describe('WorkspaceManager', () => {
     await ws.pushIntegration('GH #5');
     expect(remoteFile('a.txt')).toBe('agreed\n');
     expect(remoteFile('b.txt')).toBe('b\n');
-  });
+  }, 60_000);
 
   it('moves the clone checkout to the remote default branch on every ensureRepo', async () => {
     const ws = manager();

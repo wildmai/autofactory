@@ -327,10 +327,30 @@ export const useHealth = () =>
     queryKey: ['health'],
     queryFn: () => api<{ ok: boolean; harnesses: Record<string, string> }>('GET', '/health'),
   });
-export const useWorkItems = (projectId: string | undefined) =>
+export type BoardItem = Pick<
+  WorkItem,
+  'id' | 'provider' | 'externalKey' | 'title' | 'kind' | 'createdAt' | 'spentUsd' | 'board'
+>;
+export const useBoard = (projectId: string | undefined, connected: boolean) =>
   useQuery({
-    queryKey: ['work-items', projectId],
-    queryFn: () => api<WorkItem[]>('GET', `/api/projects/${projectId}/work-items`),
+    queryKey: ['work-items', projectId, 'board'],
+    refetchInterval: connected ? 120_000 : 30_000,
+    queryFn: () => api<BoardItem[]>('GET', `/api/projects/${projectId}/work-items?view=board`),
+    enabled: !!projectId,
+  });
+export const HISTORY_PAGE_SIZE = 50;
+type HistoryItem = Pick<
+  WorkItem,
+  'id' | 'externalKey' | 'title' | 'kind' | 'state' | 'spentUsd' | 'updatedAt'
+>;
+export const useHistoryPage = (projectId: string | undefined, offset: number, search: string) =>
+  useQuery({
+    queryKey: ['work-items', projectId, 'history', offset, search],
+    queryFn: () =>
+      api<{ items: HistoryItem[]; hasMore: boolean }>(
+        'GET',
+        `/api/projects/${projectId}/work-items?view=history&limit=${HISTORY_PAGE_SIZE}&offset=${offset}&q=${encodeURIComponent(search)}`,
+      ),
     enabled: !!projectId,
   });
 export const useWorkItem = (id: string) =>
@@ -338,9 +358,10 @@ export const useWorkItem = (id: string) =>
     queryKey: ['work-item', id],
     queryFn: () => api<WorkItemDetail>('GET', `/api/work-items/${id}`),
   });
-export const useMetrics = (projectId: string | undefined) =>
+export const useMetrics = (projectId: string | undefined, connected: boolean) =>
   useQuery({
     queryKey: ['metrics', projectId],
+    refetchInterval: connected ? 120_000 : 30_000,
     queryFn: () => api<Metrics>('GET', `/api/metrics?project=${projectId}`),
     enabled: !!projectId,
   });

@@ -387,7 +387,7 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
       turns: [
         { report: { status: 'done' } },
         {
-          when: { resume: true, prompt_includes: '"required":["status","summary"' },
+          when: { resume: true, prompt_includes: '"required":["next_step","status","summary"' },
           report_raw: JSON.stringify(validReport),
         },
       ],
@@ -412,7 +412,7 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
   });
 
   it('accepts the empty wait object sent by StructuredOutput and preserves canonical report validation', async () => {
-    const wire = { ...validReport, wait: {} };
+    const wire = { ...validReport, next_step: null, wait: {} };
     const req = request(gitRepo(), { env: { FAKE_SCENARIO: scenario({ turns: [{ report: wire }] }) } });
     const argv = buildClaudeArgv(req, paths, null);
     const schema = JSON.parse(argv[argv.indexOf('--json-schema') + 1]!);
@@ -420,7 +420,7 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     expect(validateAgainst(schema, { ...wire, wait: { minutes: 1 } }).ok).toBe(false);
     const result = await adapter().run(req, () => {}, new AbortController().signal);
     expect(result.status).toBe('succeeded');
-    expect(result.output).toEqual(validReport);
+    expect(result.output).toEqual({ ...validReport, next_step: null });
     expect(result.argv).not.toContain('--resume');
   });
 
@@ -441,7 +441,7 @@ describe('ClaudeCodeAdapter with the fake harness', () => {
     const sc = scenario({
       turns: [
         {
-          when: { resume: false, prompt_includes: '"required":["status","summary"' },
+          when: { resume: false, prompt_includes: '"required":["next_step","status","summary"' },
           report_raw: `Here you go:\n\`\`\`json\n${JSON.stringify(validReport)}\n\`\`\``,
         },
       ],

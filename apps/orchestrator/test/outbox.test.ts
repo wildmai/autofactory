@@ -3,7 +3,7 @@ import { eq } from '@factory/db';
 import { resetTestDb, truncateAll } from '@factory/db/testing';
 import { FakeTracker, TrackerHttpError } from '@factory/trackers';
 import { pino } from 'pino';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MAX_ATTEMPTS,
   OUTAGE_ATTEMPTS,
@@ -46,6 +46,41 @@ async function drain(s: OutboxSender, passes = 20) {
 }
 
 describe('outbox', () => {
+  it('sends independent targets concurrently and excludes another sender', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const seen: string[] = [];
+    const issue = tracker.openIssue({ title: 'item' });
+    for (const provider of ['github', 'linear'] as const)
+      await enqueueOutbox(database.db, {
+        projectId,
+        provider,
+        idempotencyKey: provider,
+        op: { op: 'comment.upsert', issue: issue.externalId, body: provider },
+      });
+    const s = new OutboxSender(
+      database.db,
+      async (_, provider) => {
+        seen.push(provider);
+        await gate;
+        return tracker;
+      },
+      pino({ level: 'silent' }),
+      { now: () => clock },
+    );
+    const first = s.pass();
+    try {
+      await vi.waitFor(() => expect(seen.sort()).toEqual(['github', 'linear']));
+      expect(await sender().pass()).toBe(0);
+    } finally {
+      release();
+      await first;
+    }
+    expect(tracker.ops).toHaveLength(2);
+  });
+
   it('drops a duplicate idempotency key', async () => {
     const op = { op: 'comment.upsert' as const, issue: '1', body: 'x' };
     await enqueueOutbox(database.db, { projectId, provider: 'github', op, idempotencyKey: 'k' });

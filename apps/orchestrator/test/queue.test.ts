@@ -29,6 +29,29 @@ const waitFor = async (fn: () => boolean, ms = 8000) => {
 };
 
 describe('PgBossQueue', () => {
+  it('leaves a saturated project queued while another project starts', async () => {
+    const seen: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await queue.work<{ id: string }>('checker', { concurrency: 2 }, async ({ id }) => {
+      seen.push(id);
+      await gate;
+    });
+    try {
+      await queue.send('checker', { id: 'first' }, { singletonKey: 'first', projectId: 'a' });
+      await waitFor(() => seen.length === 1);
+      await queue.send('checker', { id: 'blocked' }, { singletonKey: 'blocked', projectId: 'a' });
+      await queue.send('checker', { id: 'other' }, { singletonKey: 'other', projectId: 'b' });
+      await waitFor(() => seen.length === 2);
+      expect(seen).toEqual(['first', 'other']);
+    } finally {
+      release();
+    }
+    await waitFor(() => seen.length === 3);
+  });
+
   it('drops a duplicate singleton key while the first job is queued', async () => {
     await queue.send('kill', { n: 1 }, { singletonKey: 'k1' });
     await queue.send('kill', { n: 2 }, { singletonKey: 'k1' });

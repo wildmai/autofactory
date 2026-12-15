@@ -54,7 +54,7 @@ import { assertNotLimited } from '../usage-limit';
 import { bisectCheck } from './bisect';
 import { type ItemFinding, checkerRecheckFor, recordItemFindings, unrouteRound } from './findings';
 import { markReady } from './pr';
-import { agentEnv, briefingOf, checkEnv, handoffOf, headCommit } from './work';
+import { agentEnv, briefingOf, changePatch, checkEnv, handoffOf, headCommit } from './work';
 
 /** Items of these kinds have no PR, so they skip the checker. */
 const SKIPS_CHECKER = new Set(['question', 'idea']);
@@ -419,8 +419,15 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
         task: { id: null, key: `${item.externalKey}/check`, title: item.title, acceptance: criteria },
         cycle: round,
         report,
-        checks: [],
+        // The full checks that passed on this commit (0066) and the merged change: without them Jev, or its
+        // fallback, judged a criterion the checker proved from the checker's word alone, found the evidence
+        // missing, and the PR listed every criterion as uncertain (docs/decisions/0123).
+        checks: (verified?.checks ?? []).map((c) => {
+          const at = c.indexOf(': ');
+          return { name: c.slice(0, at), ok: true, summary: c.slice(at + 2), tail: null };
+        }),
         diffStat: merged.text,
+        patch: await changePatch(cwd, `origin/${config.project.default_branch}`, report),
       })
     : [];
   const { routed, unrouted } = report

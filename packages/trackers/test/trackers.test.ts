@@ -89,7 +89,7 @@ describe('labels and renderers', () => {
     expect(
       renderPrBody({ ...base, uncertain: [{ id: 'ISSUE', text: 'Does what the issue asks' }] }),
     ).toContain(
-      '**Judged uncertain** (a person should check these before merging)\n- ISSUE: Does what the issue asks',
+      '**Judged uncertain** (the checker reported these met, but the independent judgment was not sure: a person should check them before merging)\n- ISSUE: Does what the issue asks',
     );
   });
   it('keeps human labels when setting factory labels', () => {

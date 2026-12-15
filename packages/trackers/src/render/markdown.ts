@@ -300,7 +300,8 @@ export function renderPrBody(p: {
       : []),
     ...(uncertain.length
       ? [
-          '**Judged uncertain** (a person should check these before merging)',
+          // The checker reported these met and the checks passed; only the second judgment was unsure (0123).
+          '**Judged uncertain** (the checker reported these met, but the independent judgment was not sure: a person should check them before merging)',
           ...uncertain.map((c) => `- ${c.id}: ${c.text}`),
           '',
         ]

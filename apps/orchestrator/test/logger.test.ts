@@ -85,6 +85,31 @@ describe('runDoctor', () => {
     expect(checks.every((c) => c.status === 'ok' || c.fix)).toBe(true);
   });
 
+  it('warns when gh is installed but neither signed in nor given a project token (0127)', async () => {
+    const exec: Exec = async (bin, args) =>
+      bin === 'gh'
+        ? args[0] === 'auth'
+          ? null
+          : 'gh version 2.60.1 (2024)'
+        : bin === 'git'
+          ? 'git 2.43.0'
+          : null;
+    const none = (await runDoctor({ exec })).find((c) => c.id === 'gh')!;
+    expect(none).toMatchObject({
+      status: 'warn',
+      detail: 'gh 2.60.1, but not signed in, and no project has a GitHub token',
+    });
+    expect(none.fix).toContain('gh auth login');
+    const token = (await runDoctor({ exec, github: true })).find((c) => c.id === 'gh')!;
+    expect(token).toMatchObject({ status: 'ok', fix: null });
+    expect(token.detail).toContain('use their own token');
+    const signedIn: Exec = async (bin, args) => (bin === 'gh' && args[0] === 'auth' ? '' : exec(bin, args));
+    expect((await runDoctor({ exec: signedIn })).find((c) => c.id === 'gh')).toMatchObject({
+      status: 'ok',
+      detail: 'gh 2.60.1, signed in',
+    });
+  });
+
   it('refuses the embedded Postgres as root and reports an unreachable database', async () => {
     const root = await runDoctor({ exec: fake({}), embeddedPostgres: true, isRoot: true });
     expect(root.find((c) => c.id === 'postgres')).toMatchObject({ status: 'fail' });

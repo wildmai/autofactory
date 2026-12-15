@@ -569,6 +569,14 @@ export abstract class CliAdapter implements HarnessAdapter {
       clearTimeout(firstOutputTimer);
       signal.removeEventListener('abort', forward);
     });
+    if (res.leftovers > 0)
+      try {
+        onEvent({
+          ts: new Date().toISOString(),
+          kind: 'error',
+          text: `Ended ${res.leftovers} process(es) the agent left running after it finished (0122).`,
+        });
+      } catch {}
     // Docs/decisions/0030: a resumed session that could not split its cost reported the whole session's.
     if (modelOutput && !state.final && !state.sessionCost) state.usage.incomplete = true;
     const before = resumeSessionId ? sessionBefore : 0;

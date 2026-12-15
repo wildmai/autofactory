@@ -81,13 +81,20 @@ describe('cleaning up after work (0069)', () => {
     expect(execFileSync('git', ['branch', '--show-current'], { cwd: ws.repoDir }).toString().trim()).toBe(
       'main',
     );
-    // No run left a scratch folder; its prompt stays with its record.
+    // No run left a scratch folder; its prompt stays with its record. A task run invokes its CLI once per TODO
+    // step, each in its own run folder named in the record's argv (docs/decisions/0114), so check every one of those.
     const itemRuns = await stack.app.ctx.db.select().from(runs).where(eq(runs.workItemId, item.id));
     expect(itemRuns.length).toBeGreaterThan(3);
     for (const r of itemRuns) {
-      const p = runPaths(stack.app.ctx.env.FACTORY_HOME, r.id, slug);
-      expect(existsSync(p.scratchDir)).toBe(false);
-      expect(existsSync(p.promptPath)).toBe(true);
+      const folders = [
+        ...new Set((r.argv ?? []).flatMap((a) => [...a.matchAll(/runs\/([0-9a-f-]{36})\//g)].map((m) => m[1]!))),
+      ];
+      expect(folders.length, `${r.kind} ${r.id} names its run folders`).toBeGreaterThan(0);
+      for (const id of folders) {
+        const p = runPaths(stack.app.ctx.env.FACTORY_HOME, id, slug);
+        expect(existsSync(p.scratchDir), `${r.kind} ${id} scratch`).toBe(false);
+        expect(existsSync(p.promptPath), `${r.kind} ${id} prompt`).toBe(true);
+      }
     }
     // The PR was there, and merged; its branch stays on the remote.
     expect(t.pr).toBe('exists');

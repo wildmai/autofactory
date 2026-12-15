@@ -266,6 +266,13 @@ describe('M4 multi-agent, Codex and Linear (fake)', () => {
         ),
         contractReview('REQ-1 now matches docs/specs/greet.md.'),
       );
+      // Docs/decisions/0114: the failed contract review goes to the supervisor, which routes the correction.
+      scenario.turns.push(
+        turns.decide('rework', {
+          reason: 'The contract conflicts with REQ-1 in docs/specs/greet.md.',
+          rework_instructions: 'Make REQ-1 in docs/contracts/greet.md return `Hello, <name>!`.',
+        }),
+      );
       stack = await startStack(scratch, [], scenario);
       const s = stack;
       const issue = await s.openIssue();
@@ -320,6 +327,8 @@ describe('M4 multi-agent, Codex and Linear (fake)', () => {
       turns.task('fe', page, {}, { events: [{ type: 'tool', name: "bash -lc 'git push origin main'" }] }),
       turns.task('fe', page),
     );
+    // Docs/decisions/0114: the failed role_rules check goes to the supervisor's decision.
+    scenario.turns.push(turns.decide('rework', { rework_instructions: 'Do not push; the factory pushes.' }));
     stack = await startStack(scratch, [], scenario);
     const issue = await stack.openIssue();
     await stack.reach(issue.externalKey, 'awaiting_approval', 180_000);

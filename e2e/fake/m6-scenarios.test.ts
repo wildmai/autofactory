@@ -4,13 +4,12 @@ import { mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { schedules, sql } from '@factory/db';
-import { choice } from '@factory/fake-jev';
 import { maintenanceJob } from '@factory/orchestrator/maintenance';
 import { type TestApp, waitFor } from '@factory/orchestrator/testing';
 import { FakeTracker, parseMarker } from '@factory/trackers';
 import { afterEach, describe, expect, it } from 'vitest';
 import { greetFiles, workItemState } from './helpers';
-import { CLASSES, type Stack, brokenGreet, edgeTest, featurePlan, plan, startStack, turns } from './pdca';
+import { type Stack, brokenGreet, edgeTest, featurePlan, plan, startStack, turns } from './pdca';
 
 const scratch = mkdtempSync(join(tmpdir(), 'e2e-m6-'));
 const ROOT = join(import.meta.dirname, '../..');
@@ -71,7 +70,13 @@ type Full = {
   }>;
   runs: Run[];
   checks: Array<{ taskId: string; cycle: number; name: string; ok: boolean }>;
-  decisions: Array<{ taskId: string | null; cycle: number | null; action: string; ruleId: string | null }>;
+  decisions: Array<{
+    taskId: string | null;
+    cycle: number | null;
+    action: string;
+    ruleId: string | null;
+    decidedBy: string;
+  }>;
   judgments: Array<{ checkpoint: string; source: string; route: string }>;
   plan: { version: number } | null;
 };
@@ -309,10 +314,12 @@ describe('Section 2 scenarios (fake)', () => {
     stack = await startStack(scratch, [], {
       turns: [
         turns.plan(featurePlan()),
-        turns.task('be', brokenGreet),
+        // Twice: the run's own repair of its failing check (docs/decisions/0119) must fail too, so cycle 1 fails.
+        turns.task('be', brokenGreet, {}, { times: 2 }),
         turns.task('be', greetFiles),
         turns.task('qa', edgeTest),
         turns.review('rv'),
+        turns.decide('rework'),
       ],
     });
     const s = stack;
@@ -340,21 +347,17 @@ describe('Section 2 scenarios (fake)', () => {
   });
 
   it('7: the supervisor accepts, reworks, replans and escalates', async () => {
+    // Docs/decisions/0114: a failed check goes to the supervisor's decision (R8), not to failure-class rules.
     stack = await startStack(
       scratch,
-      [
-        {
-          checkpoint: 'act.failure_class',
-          times: 1,
-          answers: { class: choice(CLASSES, 'implementation_bug', 0.9) },
-        },
-        { checkpoint: 'act.failure_class', answers: { class: choice(CLASSES, 'wrong_plan', 0.9) } },
-      ],
+      [],
       {
         turns: [
           turns.plan(featurePlan()),
           turns.replan(featurePlan('2')),
           turns.task('be', brokenGreet, {}, { times: 2 }),
+          turns.decide('rework'),
+          turns.decide('replan', { reason: 'The plan cannot reach the goal with this task.' }),
           turns.task('be2', greetFiles),
           turns.task('qa2', edgeTest, {}, { cost_usd: 1 }),
           { when: { prompt_includes: '# Task rv2:' }, max_budget_stop: true },
@@ -367,18 +370,21 @@ describe('Section 2 scenarios (fake)', () => {
     await s.reach(issue.externalKey, 'escalated');
     const d = await full(s, issue.externalKey);
     const actions = d.decisions.map((x) => `${x.action}:${x.ruleId}`);
-    expect(actions).toEqual(expect.arrayContaining(['rework:R9', 'replan:R10', 'accept:R5', 'escalate:ENV']));
+    expect(actions).toEqual(expect.arrayContaining(['rework:R8', 'replan:R8', 'accept:R5', 'escalate:ENV']));
+    expect(d.decisions.filter((x) => x.ruleId === 'R8').every((x) => x.decidedBy === 'supervisor')).toBe(
+      true,
+    );
     expect(d.plan?.version).toBe(2);
   });
-
-  it('8: triage, acceptance and failure classification use Jev, and fall back when Jev is down', async () => {
+  it('8: triage and acceptance use Jev, a failure goes to the supervisor, and Jev falls back when down', async () => {
     stack = await startStack(scratch, [], {
       turns: [
         turns.plan(featurePlan(), 3),
-        turns.task('be', brokenGreet),
+        turns.task('be', brokenGreet, {}, { times: 2 }),
         turns.task('be', greetFiles),
         turns.task('qa', edgeTest),
         turns.review('rv'),
+        turns.decide('rework'),
         {
           when: { prompt_includes: 'Answer the judgment questions for checkpoint intake.triage' },
           report: {
@@ -398,11 +404,23 @@ describe('Section 2 scenarios (fake)', () => {
     const first = await s.openIssue();
     await s.reach(first.externalKey, 'awaiting_approval');
     const d = await full(s, first.externalKey);
-    for (const cp of ['intake.triage', 'check.acceptance', 'act.failure_class'])
+    for (const cp of ['intake.triage', 'check.acceptance'])
       expect(
         d.judgments.some((j) => j.checkpoint === cp && j.source === 'jev'),
         cp,
       ).toBe(true);
+    // Docs/decisions/0114: the failed first attempt is classified by the supervisor's decision, not act.failure_class.
+    const be = d.tasks.find((t) => t.key === 'be')!;
+    expect(d.decisions).toContainEqual(
+      expect.objectContaining({
+        taskId: be.id,
+        cycle: 1,
+        action: 'rework',
+        ruleId: 'R8',
+        decidedBy: 'supervisor',
+      }),
+    );
+    expect(d.judgments.some((j) => j.checkpoint === 'act.failure_class')).toBe(false);
     await s.app.request('POST', `/api/work-items/${d.item.id}/commands`, { command: 'approve' });
     await s.reach(first.externalKey, 'done');
 

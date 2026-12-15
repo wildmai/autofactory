@@ -456,6 +456,41 @@ describe('GithubClient with a scripted gh', () => {
     expect(calls).toHaveLength(1);
   });
 
+  describe('the sub-issues check (docs/decisions/0126)', () => {
+    const verifyWith = async (issues: unknown[]) => {
+      const calls: string[][] = [];
+      const gh: GhExec = async (args) => {
+        calls.push(args);
+        const line = args.join(' ');
+        if (line === '--version') return 'gh version 2.103.0 (2026-10-21)';
+        if (line === 'api user --jq .login') return 'factory-bot';
+        if (line.startsWith('repo view')) return 'WRITE';
+        if (line === 'api repos/o/r/issues?state=all&per_page=20') return JSON.stringify(issues);
+        if (line === 'api repos/o/r/issues/12/sub_issues') return '[]';
+        if (line.startsWith('api repos/o/r/issues -f title=factory: sub-issue check (child)'))
+          return JSON.stringify({ number: 2, id: 202 });
+        if (line.startsWith('api repos/o/r/issues -f title=factory: sub-issue check'))
+          return JSON.stringify({ number: 1, id: 101 });
+        if (line.includes('sub_issue') || line.startsWith('issue close')) return '';
+        throw new Error(`unexpected gh ${line}`);
+      };
+      const res = await new GithubClient({ ref: { owner: 'o', repo: 'r' }, gh }).verify();
+      return { sub: res.find((r) => r.check === 'Sub-issues API')!, calls: calls.map((c) => c.join(' ')) };
+    };
+
+    it('lists an existing issue’s sub-issues and creates nothing', async () => {
+      const { sub, calls } = await verifyWith([{ number: 15, pull_request: {} }, { number: 12 }]);
+      expect(sub).toMatchObject({ ok: true, detail: 'listing works (#12)' });
+      expect(calls.filter((c) => c.includes('title=') || c.startsWith('issue close'))).toEqual([]);
+    });
+
+    it('creates, links and closes scratch issues only in a repository with no issue', async () => {
+      const { sub, calls } = await verifyWith([{ number: 15, pull_request: {} }]);
+      expect(sub).toMatchObject({ ok: true, detail: 'create, link and unlink work' });
+      expect(calls.filter((c) => c.startsWith('issue close'))).toHaveLength(2);
+    });
+  });
+
   it('reports a failed token check with its fix and stops', async () => {
     const gh: GhExec = async (args) => {
       if (args[0] === '--version') return 'gh version 2.103.0 (2026-10-21)';

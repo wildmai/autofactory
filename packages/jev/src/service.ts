@@ -3,7 +3,15 @@ import { type Db, and, appendEvent, eq, judgments, newId } from '@factory/db';
 import { type Answers, type Route, type Thresholds, route as routeOf, topProbability } from './answers';
 import type { Catalog, Question } from './catalog';
 import type { JevClient } from './client';
-import { type Level, fallbackAnswers, fallbackPrompt, fallbackSchema } from './fallback';
+import {
+  type Level,
+  batchPart,
+  fallbackAnswers,
+  fallbackBatchPrompt,
+  fallbackBatchSchema,
+  fallbackPrompt,
+  fallbackSchema,
+} from './fallback';
 import { canonicalJson, sha256 } from './state';
 
 /** Runs the supervisor read-only with a JSON schema; returns its output (section 10.4 fallback). */
@@ -72,6 +80,72 @@ export class JudgmentService {
   }
 
   async ask(i: AskInput): Promise<AskResult> {
+    return (await this.askAll([i]))[0]!;
+  }
+
+  /**
+   * Several judgments at once. Each is answered from the cache or by Jev on its own, as `ask` does; the ones left
+   * for the fallback share one supervisor call (docs/decisions/0125), since every fallback call pays the CLI's
+   * whole context again. One left over is asked exactly as `ask` asks it.
+   */
+  async askAll(inputs: AskInput[]): Promise<AskResult[]> {
+    const prepared = inputs.map((i) => this.prepare(i));
+    const results: Array<AskResult | undefined> = [];
+    const left: number[] = [];
+    for (const [n, p] of prepared.entries()) {
+      const r = await this.cachedOrJev(p);
+      if (r) results[n] = r;
+      else left.push(n);
+    }
+    if (!left.length) return results as AskResult[];
+    if (!this.o.fallback) {
+      const cps = [...new Set(left.map((n) => prepared[n]!.input.checkpoint))].join(', ');
+      throw new Error(`Jev failed for ${cps} and no fallback is configured`);
+    }
+    const started = Date.now();
+    if (left.length === 1) {
+      const p = prepared[left[0]!]!;
+      const out = await this.o.fallback({
+        projectId: p.input.projectId,
+        workItemId: p.input.workItemId ?? null,
+        checkpoint: p.input.checkpoint,
+        schema: fallbackSchema(p.questions),
+        prompt: fallbackPrompt(p.input.checkpoint, p.input.state, p.questions),
+      });
+      results[left[0]!] = await p.finish(fallbackAnswers(p.questions, out.output), 'llm_fallback', {
+        modelResolved: 'supervisor',
+        latencyMs: Date.now() - started,
+        costUsd: '0',
+      });
+      return results as AskResult[];
+    }
+    const batch = left.map((n) => ({
+      checkpoint: prepared[n]!.input.checkpoint,
+      state: prepared[n]!.input.state,
+      questions: prepared[n]!.questions,
+    }));
+    const first = prepared[left[0]!]!.input;
+    const out = await this.o.fallback({
+      projectId: first.projectId,
+      workItemId: first.workItemId ?? null,
+      checkpoint: [...new Set(batch.map((b) => b.checkpoint))].join('+'),
+      schema: fallbackBatchSchema(batch),
+      prompt: fallbackBatchPrompt(batch),
+    });
+    // The call's latency is shared; its cost is on its jev_fallback run row, as for one judgment.
+    const latencyMs = Date.now() - started;
+    for (const [k, n] of left.entries()) {
+      const p = prepared[n]!;
+      results[n] = await p.finish(fallbackAnswers(p.questions, batchPart(out.output, k)), 'llm_fallback', {
+        modelResolved: 'supervisor',
+        latencyMs,
+        costUsd: '0',
+      });
+    }
+    return results as AskResult[];
+  }
+
+  private prepare(i: AskInput) {
     const cp = this.o.catalog.get(i.checkpoint);
     if (!cp) throw new Error(`unknown checkpoint ${i.checkpoint}`);
     const questions = this.questionsFor(i.checkpoint, i.only, i.extra);
@@ -130,7 +204,12 @@ export class JudgmentService {
         costUsd: Number(extra.costUsd ?? 0),
       };
     };
+    return { input: i, cp, questions, model, stateHash, request, finish };
+  }
 
+  /** The cached Jev answer for this exact state, or Jev's answer now; undefined when Jev is off or failed. */
+  private async cachedOrJev(p: ReturnType<JudgmentService['prepare']>): Promise<AskResult | undefined> {
+    const { input: i, cp, model, stateHash, request, finish } = p;
     const [hit] = await this.o.db
       .select()
       .from(judgments)
@@ -150,37 +229,20 @@ export class JudgmentService {
         latencyMs: 0,
         costUsd: '0',
       });
-
-    if (this.o.client) {
-      try {
-        const res = await this.o.client.judge(request);
-        const price = (await this.o.pricePerMillion?.(i.projectId)) ?? null;
-        const cost = price !== null && res.inputTokens !== null ? (res.inputTokens * price) / 1_000_000 : 0;
-        return await finish(res.answers, 'jev', {
-          modelResolved: res.model,
-          latencyMs: res.latencyMs,
-          inputTokens: res.inputTokens,
-          costUsd: cost.toFixed(4),
-        });
-      } catch (err) {
-        this.o.onError?.(err, i.checkpoint);
-      }
+    if (!this.o.client) return undefined;
+    try {
+      const res = await this.o.client.judge(request);
+      const price = (await this.o.pricePerMillion?.(i.projectId)) ?? null;
+      const cost = price !== null && res.inputTokens !== null ? (res.inputTokens * price) / 1_000_000 : 0;
+      return await finish(res.answers, 'jev', {
+        modelResolved: res.model,
+        latencyMs: res.latencyMs,
+        inputTokens: res.inputTokens,
+        costUsd: cost.toFixed(4),
+      });
+    } catch (err) {
+      this.o.onError?.(err, i.checkpoint);
+      return undefined;
     }
-    if (!this.o.fallback) throw new Error(`Jev failed for ${i.checkpoint} and no fallback is configured`);
-    const started = Date.now();
-    const out = await this.o.fallback({
-      projectId: i.projectId,
-      workItemId: i.workItemId ?? null,
-      checkpoint: i.checkpoint,
-      schema: fallbackSchema(questions),
-      prompt: fallbackPrompt(i.checkpoint, i.state, questions),
-    });
-    // The fallback's cost is on its jev_fallback run row; storing it here too would count it twice in spent_usd.
-    void out.costUsd;
-    return finish(fallbackAnswers(questions, out.output), 'llm_fallback', {
-      modelResolved: 'supervisor',
-      latencyMs: Date.now() - started,
-      costUsd: '0',
-    });
   }
 }

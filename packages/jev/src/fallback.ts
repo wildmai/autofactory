@@ -87,3 +87,53 @@ export function fallbackAnswers(
   }
   return out;
 }
+
+/** One judgment of a batched fallback call (docs/decisions/0125). */
+export type BatchItem = { checkpoint: string; state: unknown; questions: Record<string, Question> };
+
+const batchKey = (k: number) => `judgment_${k + 1}`;
+
+/** A strict-mode schema with one object per judgment, each holding that judgment's questions. */
+export function fallbackBatchSchema(batch: BatchItem[]): Record<string, unknown> {
+  const properties: Record<string, unknown> = {};
+  for (const [k, b] of batch.entries()) {
+    const one = fallbackSchema(b.questions);
+    properties[batchKey(k)] = {
+      type: 'object',
+      additionalProperties: false,
+      required: one.required,
+      properties: one.properties,
+    };
+  }
+  return {
+    title: 'Judgments',
+    type: 'object',
+    additionalProperties: false,
+    required: batch.map((_, k) => batchKey(k)),
+    properties,
+  };
+}
+
+/** Several judgments in one prompt: each judged only from its own state, answered under its own key. */
+export function fallbackBatchPrompt(batch: BatchItem[]): string {
+  const lines = [
+    `Answer ${batch.length} independent judgments. Judge each one only from its own state; do not let one judgment's`,
+    'state decide another. For each question give a value and how sure you are: high, medium or low.',
+    `Put each judgment's answers under its key (${batchKey(0)}, ${batchKey(1)}, ...).`,
+  ];
+  for (const [k, b] of batch.entries()) {
+    lines.push('', `# ${batchKey(k)} (checkpoint ${b.checkpoint})`, '');
+    // The single prompt's text, minus its first two lines, which the header above replaces.
+    lines.push(...fallbackPrompt(b.checkpoint, b.state, b.questions).split('\n').slice(2));
+  }
+  return lines.join('\n');
+}
+
+/** The answers of the k-th judgment of a batched call; a missing part answers nothing (each judgment then routes low). */
+export function batchPart(
+  output: Record<string, unknown>,
+  k: number,
+): Record<string, { value: unknown; level: Level }> {
+  const part = output[batchKey(k)];
+  return part && typeof part === 'object' ? (part as Record<string, { value: unknown; level: Level }>) : {};
+}

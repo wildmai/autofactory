@@ -1,5 +1,10 @@
 # Software Factory
 
+Read MISSION.md first: the factory's purpose (unattended, self-organizing, self-evolving; 1+1>2 over a single
+agent) and its principles (models decide the next step, code keeps facts and boundaries). Where plan.md's
+rule-driven control flow conflicts with it, MISSION.md and docs/decisions/0130 apply.
+@MISSION.md
+
 The spec is plan.md (repo root); the console designs are docs/design/*.html (unpacked from design.html).
 Sections 5 (schema), 6 (state machines and Act rules) and 12 (JSON contracts) of the spec are normative:
 match names and rules exactly.

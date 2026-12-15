@@ -1,8 +1,20 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { isRemote, listTaskIds, loadTask, loadTasks, selectTasks, selfCheck, taskRepo } from '../src/tasks';
+import {
+  allTaskIds,
+  fetchRepo,
+  isRemote,
+  listTaskIds,
+  loadTask,
+  loadTasks,
+  retiredReason,
+  selectTasks,
+  selfCheck,
+  taskRepo,
+} from '../src/tasks';
 
 // Tasks on a local repository; tasks that start from a git repository need the network (`pnpm bench --check`).
 const localIds = listTaskIds().filter((id) => !isRemote(taskRepo(id)));
@@ -22,6 +34,55 @@ describe('benchmark tasks (docs/decisions/0043)', () => {
   // Each task without a model: hidden tests fail before and pass with the reference solution.
   it.each(localIds)('%s is well-formed', (id) => {
     expect(selfCheck(loadTask(id)).problems).toEqual([]);
+  });
+
+  it('lists a retired task nowhere it could run, and says why when it is asked for (0129)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'bench-retired-'));
+    const tasks = join(root, 'tasks');
+    for (const [id, extra] of [
+      ['live', ''],
+      ['gone', 'retired: its commit is gone\n'],
+    ]) {
+      mkdirSync(join(tasks, id), { recursive: true });
+      writeFileSync(
+        join(tasks, id, 'task.yaml'),
+        `${extra}title: T\nbody: b\nkind: feature\nexpect: change\n`,
+      );
+    }
+    expect(listTaskIds(tasks)).toEqual(['live']);
+    expect(allTaskIds(tasks)).toEqual(['gone', 'live']);
+    expect(retiredReason('gone', tasks)).toBe('its commit is gone');
+    expect(() => loadTask('gone', { tasksDir: tasks })).toThrow(
+      'bench task gone is retired: its commit is gone',
+    );
+    expect(() => selectTasks('gone', listTaskIds(tasks), (id) => retiredReason(id, tasks))).toThrow(
+      'bench task gone is retired: its commit is gone',
+    );
+    expect(selectTasks('l*', listTaskIds(tasks), (id) => retiredReason(id, tasks))).toEqual(['live']);
+  });
+
+  it('says when a pinned commit is gone from its remote (0129)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'bench-gone-'));
+    const remote = join(root, 'remote');
+    mkdirSync(remote);
+    execFileSync('git', ['init', '-q'], { cwd: remote });
+    execFileSync(
+      'git',
+      ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x'],
+      {
+        cwd: remote,
+      },
+    );
+    expect(() => fetchRepo({ git: `file://${remote}`, ref: 'f'.repeat(40) }, join(root, 'cache'))).toThrow(
+      /no longer on the remote: pin the task to a commit that exists, or retire it/,
+    );
+  });
+
+  it('retires the wildcode tasks, whose starting commit is gone', () => {
+    const wildcode = allTaskIds().filter((id) => id.startsWith('wildcode-'));
+    expect(wildcode.length).toBe(7);
+    for (const id of wildcode) expect(retiredReason(id)).toContain('5c9e8a63');
+    expect(listTaskIds().some((id) => id.startsWith('wildcode-'))).toBe(false);
   });
 
   it('refuses a malformed task', () => {

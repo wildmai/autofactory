@@ -109,8 +109,10 @@ describe('startFactory', () => {
         FACTORY_DATABASE_URL: TEST_DATABASE_URL,
         FACTORY_FAKE_HARNESS: FAKE_HARNESS_DIR,
         LOG_LEVEL: 'info',
-        // Docs/decisions/0072: the agent files go to this Claude config, never the developer's own.
+        // Docs/decisions/0072: the agent files go to this Claude config, never the developer's own. 0128: a home other
+        // than ~/.factory writes them only when asked to.
         CLAUDE_CONFIG_DIR: join(home, 'claude'),
+        FACTORY_CLAUDE_AGENT_FILES: '1',
       },
     });
     expect(readFileSync(join(home, 'claude', 'agents', 'factory-supervisor.md'), 'utf8')).toContain(

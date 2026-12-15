@@ -19,6 +19,21 @@ export function resolveHome(flag: string | undefined, env: NodeJS.ProcessEnv = p
   return resolve(raw.replace(/^~(?=$|\/)/, homedir()));
 }
 
+/**
+ * Docs/decisions/0128: whether `factory start` writes the roles' agent files to the operator's Claude config. `0`
+ * turns them off and `1` on; unset, only the default home (~/.factory) writes them, so a second home (a test, a
+ * second instance) does not overwrite the files of the one the operator uses.
+ */
+export function agentFilesOn(
+  setting: string | undefined,
+  home: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (setting === '0') return false;
+  if (setting === '1') return true;
+  return resolve(home) === resolveHome(undefined, { ...env, FACTORY_HOME: undefined });
+}
+
 export function readEnvFile(file: string): Record<string, string> {
   if (!existsSync(file)) return {};
   return parseEnv(readFileSync(file, 'utf8')) as Record<string, string>;

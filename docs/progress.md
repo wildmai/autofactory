@@ -1591,3 +1591,28 @@ Both CLI aliases report 0.11.33, and the local service reports a healthy databas
 The installed Console JavaScript matches the staged asset by SHA-256.
 Live desktop and narrow-screen checks confirmed the new layout and attention priority.
 GH #63 was already done before the upgrade and retained all five accepted tasks afterward.
+
+## Fixes from the wildcode live run (GH #78)
+
+A live run on wildcode turned a real bug (GH #78, the reader keeping the scroll position between chapters) into
+PR #80 in 23 minutes for $1.94, which a person approved and merged. Watching it, and a clean checkout of 0.11.34,
+showed these problems, now fixed:
+
+- A clean checkout did not build: `execa` was not declared for apps/orchestrator. 17 of 117 fake e2e tests were
+  red, written for rules the supervisor decisions (0114), pre-plan probes (0115) and in-run repair (0119) replaced.
+  Both pass again. A CI workflow (lint, typecheck, build, unit and fake e2e against Postgres 16) is in the pull
+  request's description: pushing a workflow file needs a token with the `workflow` scope, which this host lacks.
+- Agents left headless browsers running after their runs (five on that host, about 1 GB). The harness marks each
+  CLI's processes and ends what is left when it exits ([ADR 0122](decisions/0122-end-processes-agents-leave-running.md)).
+- The checker's criteria were judged without the checks or the patch, so the PR listed every criterion, `npm test`
+  included, as uncertain ([ADR 0123](decisions/0123-judge-checker-criteria-with-the-merged-evidence.md)).
+- `/factory approve` posted "done" while the PR was still open; the comment now says who merges it, and
+  `merge_on_approve`, parsed but unused, now merges on approval ([ADR 0124](decisions/0124-say-what-done-means-for-the-pull-request.md)).
+- Without Jev every criterion was its own supervisor run, 46% of the run's cost; a task's fallback judgments now
+  share one call ([ADR 0125](decisions/0125-batch-fallback-judgments.md)).
+- Binding verification no longer creates two scratch issues each time ([ADR 0126](decisions/0126-verify-sub-issues-without-creating-issues.md)).
+- The doctor and setup wizard check that gh is signed in or has a project token ([ADR 0127](decisions/0127-doctor-checks-gh-login.md)).
+- Only the default home writes `~/.claude/agents` unless told to ([ADR 0128](decisions/0128-agent-files-only-from-the-default-home.md)).
+- The console says live updates start once a project exists, instead of reconnecting forever.
+- The seven `wildcode-*` bench tasks are retired: their starting commit is gone from GitHub ([ADR 0129](decisions/0129-retire-bench-tasks-whose-start-is-gone.md)).
+

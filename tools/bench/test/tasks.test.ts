@@ -39,10 +39,11 @@ describe('benchmark tasks (docs/decisions/0043)', () => {
   it('lists a retired task nowhere it could run, and says why when it is asked for (0129)', () => {
     const root = mkdtempSync(join(tmpdir(), 'bench-retired-'));
     const tasks = join(root, 'tasks');
-    for (const [id, extra] of [
+    const folders: Array<[string, string]> = [
       ['live', ''],
       ['gone', 'retired: its commit is gone\n'],
-    ]) {
+    ];
+    for (const [id, extra] of folders) {
       mkdirSync(join(tasks, id), { recursive: true });
       writeFileSync(
         join(tasks, id, 'task.yaml'),

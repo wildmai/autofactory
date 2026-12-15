@@ -175,7 +175,7 @@ export function fetchRepo(repo: { git: string; ref: string }, cacheDir = CACHE_D
     const detail = e.stderr?.toString().trim() ?? String(err);
     // Docs/decisions/0129: a force-push or a history rewrite removed the pinned commit; refetching cannot help.
     const gone = /not our ref|couldn't find remote ref|no such remote ref/i.test(detail)
-      ? ` The commit is no longer on the remote: pin the task to a commit that exists, or retire it (retired: <why>).`
+      ? ' The commit is no longer on the remote: pin the task to a commit that exists, or retire it (retired: <why>).'
       : '';
     throw new Error(`bench: cannot fetch ${repo.git}@${repo.ref}: ${detail}${gone}`);
   }

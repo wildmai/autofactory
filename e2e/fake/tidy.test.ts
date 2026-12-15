@@ -87,7 +87,9 @@ describe('cleaning up after work (0069)', () => {
     expect(itemRuns.length).toBeGreaterThan(3);
     for (const r of itemRuns) {
       const folders = [
-        ...new Set((r.argv ?? []).flatMap((a) => [...a.matchAll(/runs\/([0-9a-f-]{36})\//g)].map((m) => m[1]!))),
+        ...new Set(
+          (r.argv ?? []).flatMap((a) => [...a.matchAll(/runs\/([0-9a-f-]{36})\//g)].map((m) => m[1]!)),
+        ),
       ];
       expect(folders.length, `${r.kind} ${r.id} names its run folders`).toBeGreaterThan(0);
       for (const id of folders) {

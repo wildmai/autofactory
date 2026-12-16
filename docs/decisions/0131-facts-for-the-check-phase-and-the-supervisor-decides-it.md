@@ -49,10 +49,26 @@ Code gathers complete, attributable facts and keeps the boundaries; models decid
    are not copied). This executes no new command and changes no code; a check that still lacks something is a fact for
    C5's prepare.
 5. **The fallback judges from its prompt only.** It runs in the `briefing` scope, with no tools.
-6. **Stage value.** When an item is ready for review, the ledger gets `item.value`: per stage (triage, plan, work, task
+6. **Shared evidence once.** A judgment's state keeps the report's claim (`untrusted`) apart from the evidence the
+   task's criteria share (`evidence`: observations, test tail, patch). A batched fallback prompt writes a field that
+   several states hold identically once, as shared state: on #84 the seven judgments of one task had repeated a 21 KB
+   state seven times (92k input tokens, $0.38–0.65 a call).
+7. **Planning rule.** A task that changes a shared interface owns every file that must change for the checks to pass
+   with it (typed fixtures, mocks, call sites); on #84 the first plan left the web fixtures to the dependent task, so
+   the first task could not pass typecheck and the supervisor had to replan (it did, without a person).
+8. **Stage value.** When an item is ready for review, the ledger gets `item.value`: per stage (triage, plan, work, task
    judgments and decisions, investigate, prepare, check, item judgments and decisions) the runs, cost, agent time and
    what it changed (decisions, findings, commands it ran, judgments not confident enough to decide alone), and the work's
    share of the total. The planner sees the averages of the project's last ten items.
+
+## The first live run (wildcode #84, two tasks)
+
+The backend task's environment moved to the merge checkout and was copied into the frontend task's checkout and the
+checker's: the frontend agent never installed dependencies, and the checker built the app, ran the server and drove
+it in headless Chrome at two widths (#81's checker had run nothing). The item judgments doubted the criteria the
+checker took from the tasks' evidence, so C5 asked the supervisor, which passed it citing what the harness observed.
+The PR (#89) was correct: 177 tests, typecheck, build and the API checked by hand. Cost $5.31; the work was 38% of it.
+The judgment fallback (before item 6) was $2.43 of it and the replan about $1.70: both are addressed above.
 
 ## Consequences
 

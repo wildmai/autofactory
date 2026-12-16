@@ -1631,3 +1631,6 @@ one agent working alone, and models decide the next step from facts while code k
   pass, recheck, prepare the checkout, reopen, replan or escalate, inside code-kept boundaries.
 - The environment a task prepared moves to the merge checkout and is copied into later checkouts.
 - The judgment fallback runs without tools; each item records its stage value (`item.value`) and the planner sees it.
+- Batched fallback judgments write the evidence a task's criteria share once; a task that changes a shared interface
+  owns the files that must change with it. On wildcode #84 (two tasks) the changes held: the environment carried
+  over, the checker verified in a browser, C5 passed the item on observed evidence, and PR #89 was correct.

@@ -166,6 +166,7 @@ export const GOAL_RULES = [
   'Write each goal for an agent that has never seen this repository, in four parts: the files to read first (the spec, the code it changes), the files to create or change, what to do in them, and what done looks like. Name files by path; do not say "the spec" or "the page" without one.',
   'Use as few tasks as the issue needs. Honor explicitly required roles and gates. Keep design decisions, implementation and focused tests in the same task when they concern one area and can be verified together. Add an architect or separate spec when an interface, unresolved requirement or explicit deliverable needs one.',
   'Acceptance criteria are checks on the result (a test passes, a file has this), each one sentence. Restate the spec criteria a task must meet rather than pointing at them by number alone.',
+  "Every task must be able to pass the project's checks on its own. A task that changes a shared interface (a type, a schema, an API contract) owns, in its allowed paths, every file that must change for typecheck and tests to pass with it: typed fixtures, mocks, call sites. Leave a dependent task the new behaviour, not the repair of what the interface change broke.",
 ].join('\n');
 
 /**

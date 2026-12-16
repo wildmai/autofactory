@@ -393,7 +393,7 @@ describe('JudgmentService', () => {
 });
 
 describe('acceptance state with the patch (docs/decisions/0078)', () => {
-  it('fences the patch with the claim, as untrusted', async () => {
+  it('fences the claim and, apart from it, the patch and observations, as untrusted (0131)', async () => {
     const { acceptanceState } = await import('../src/state-builders');
     const s = acceptanceState({
       task: { key: 'fe', title: 'Page' },
@@ -403,7 +403,29 @@ describe('acceptance state with the patch (docs/decisions/0078)', () => {
       diffStat: '1 file',
       testTail: '',
       patch: '+<div class="card">',
+      observed: '- `npm test` → ok',
     });
-    expect(s.untrusted.fenced).toContain('The change (patch):\n+<div class="card">');
+    expect(s.untrusted.fenced).toContain('Report claim for AC1: met — index.html:40');
+    expect(s.untrusted.fenced).not.toContain('patch');
+    expect(s.evidence.fenced).toContain('The change (patch):\n+<div class="card">');
+    expect(s.evidence.fenced).toContain('Observed by the harness');
+    expect(s.evidence.fenced).toContain('`npm test` → ok');
+  });
+
+  it('writes evidence the criteria share once in a batched fallback prompt (0131)', async () => {
+    const { fallbackBatchPrompt, shareFields } = await import('../src/fallback');
+    const evidence = { fenced: `<<<x\n${'patch line\n'.repeat(100)}x>>>` };
+    const states = ['AC1', 'AC2', 'AC3'].map((id) => ({ criterion: { id }, evidence, small: 'same' }));
+    const { shared, states: out } = shareFields(states);
+    expect(Object.keys(shared)).toEqual(['evidence']);
+    expect(out[1]).toEqual({ criterion: { id: 'AC2' }, evidence: { shared: 'evidence' }, small: 'same' });
+    // The callers' states are not changed.
+    expect(states[0]!.evidence).toBe(evidence);
+    const q = { met: { type: 'noul' as const, instructions: 'met?', criteria: { true: 'y', false: 'n' } } };
+    const prompt = fallbackBatchPrompt(
+      states.map((state) => ({ checkpoint: 'check.acceptance', state, questions: q })),
+    );
+    expect(prompt.split('patch line').length - 1).toBe(100);
+    expect(prompt).toContain('# Shared state');
   });
 });

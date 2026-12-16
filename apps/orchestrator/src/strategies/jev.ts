@@ -109,7 +109,9 @@ export function createJevJudgments(
               schema: f.schema,
               prompt: f.prompt,
               label: `fallback ${f.checkpoint}`,
-              scope: 'judge',
+              // Docs/decisions/0131: the fallback judges only from the state in its prompt, so it gets no tools; their
+              // definitions were most of its input, and a fallback costs as much as the work it judged.
+              scope: 'briefing',
               profile: RUN_PROFILES.jev_fallback,
             });
             if (!r.ok || !r.output) throw new Error(`supervisor fallback failed: ${r.error}`);
@@ -206,6 +208,7 @@ export function createJevJudgments(
           diffStat: i.diffStat,
           testTail: testTail ?? '',
           ...(i.patch ? { patch: i.patch } : {}),
+          ...(i.observed !== undefined ? { observed: i.observed } : {}),
         }),
         thresholds,
         only: ['met'],
@@ -224,6 +227,7 @@ export function createJevJudgments(
         diffStat: i.diffStat,
         changedFiles: i.changedFiles ?? report?.files_changed ?? [],
         ...(i.patch ? { patch: i.patch } : {}),
+        ...(i.observed !== undefined ? { observed: i.observed } : {}),
       }),
       thresholds,
       only: ['report_consistent'],

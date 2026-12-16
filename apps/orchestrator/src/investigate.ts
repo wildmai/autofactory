@@ -75,6 +75,13 @@ export async function investigate(
     /** Only repeated attempts to decide the same task cycle can reuse the probe. */
     decisionKey?: string;
     maxMinutes?: number;
+    /**
+     * Docs/decisions/0131: work in this existing checkout (the integration checkout, to prepare it) instead of a
+     * throwaway worktree at `ref`; it is kept afterwards.
+     */
+    checkout?: string;
+    /** The run's label in the ledger (default investigate). */
+    label?: string;
   },
 ): Promise<Investigation> {
   const { project, item } = a;
@@ -131,7 +138,8 @@ export async function investigate(
   // Docs/decisions/0076: the supervisor's job waits for the reset instead of an investigation that cannot run.
   assertNotLimited(ctx, role.harness);
   const runId = newId();
-  const cwd = await ws.investigationWorktree(item.externalKey, runId.slice(-12), ref);
+  const cwd = a.checkout ?? (await ws.investigationWorktree(item.externalKey, runId.slice(-12), ref));
+  const label = a.label ?? 'investigate';
   const tracker = await ctx.trackers.forProject(project.id, item.provider as 'github' | 'linear');
   const comments = tracker
     ? ((await tracker.getIssue(item.externalId).catch(() => null))?.comments ?? [])
@@ -168,7 +176,7 @@ export async function investigate(
     data: {
       role: role.id,
       kind: 'worker',
-      label: 'investigate',
+      label,
       request: a.request,
       ...(evidenceKey ? { evidence_key: evidenceKey, commit: ref } : {}),
     },
@@ -250,7 +258,7 @@ export async function investigate(
         status,
         cost_usd: r.usage.costUsd,
         error: r.error,
-        label: 'investigate',
+        label,
         wrap_up: r.wrapUp ?? null,
       },
     });
@@ -268,7 +276,7 @@ export async function investigate(
     };
   } finally {
     ctx.runs.release(runId);
-    await ws.removeWorktree(cwd).catch(() => {});
+    if (!a.checkout) await ws.removeWorktree(cwd).catch(() => {});
   }
 }
 

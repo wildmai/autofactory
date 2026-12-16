@@ -63,6 +63,7 @@ import {
   namedEnv,
   refusalText,
   roleDenies,
+  secretValues,
   throttleEvents,
 } from '@factory/harness';
 import {
@@ -96,6 +97,7 @@ import { costObservationFields, refreshSpent, runCostObservation, sessionCostBef
 import { taskEvidence } from '../task-evidence';
 import { markResumed, waitOf, waitOnTimer, wakeNote } from '../timers';
 import { checkerOn } from './checker';
+import { observedActions, observedText } from './command-evidence';
 import { CONTRACT_ALIGNMENT, checkContractAlignment, contractGate } from './contract-alignment';
 import { findingsFor, markFixed, needsBranchSync, recheckFor, recordFindings, unrouteRun } from './findings';
 import { type FactoryCriterion, runTaskTodos, taskTodoCheck } from './task-todos';
@@ -285,6 +287,9 @@ async function runHarnessJob(ctx: AppContext, data: { taskId: string; cycle: num
 
   const ws = await ctx.workspace(project);
   const { path, branch } = await ws.ensureTaskWorktree(item.externalKey, task.key);
+  // Docs/decisions/0131: the environment an earlier task of this item prepared, so this one does not install it again.
+  const carried = await ws.carryEnvironment(ws.integrationCheckoutPath(item.externalKey), path, 'copy');
+  if (carried.length) log.info({ carried }, 'prepared environment carried into the task worktree');
   await ctx.db.update(tasks).set({ worktreePath: path, branch }).where(eq(tasks.id, task.id));
   // Docs/decisions/0028: a reopened owner or a rechecking reporter works on top of everything accepted since.
   if (await needsBranchSync(ctx.db, task)) {
@@ -931,6 +936,14 @@ export async function checksJob(ctx: AppContext, data: { taskId: string; cycle: 
   // check.acceptance (section 10.3): stored by the Judgments implementation, read back by the act job.
   await ctx.judgments.acceptance({
     patch,
+    // Docs/decisions/0131: what the worker actually ran, so its claims are judged against observations.
+    ...(run?.transcriptPath
+      ? {
+          observed: observedText(
+            await observedActions(run.transcriptPath, secretValues(agentEnv(ctx, config))),
+          ),
+        }
+      : {}),
     project,
     item,
     task,
@@ -1268,6 +1281,10 @@ export async function actJob(ctx: AppContext, data: { taskId: string; cycle: num
     // files in it go now. A task reopened later gets it back at the same path, from the integration head.
     if (task.worktreePath) {
       const ws = await ctx.workspace(project);
+      // Docs/decisions/0131: what the task prepared (installed dependencies) stays for the item's later checkouts.
+      await ws
+        .carryEnvironment(task.worktreePath, await ws.integrationCheckout(item.externalKey), 'move')
+        .catch((err) => ctx.logger.warn({ err: String(err) }, 'task environment not carried'));
       await ws
         .removeWorktree(task.worktreePath)
         .catch((err) =>

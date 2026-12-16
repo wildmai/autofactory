@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { commandChecks } from '@factory/checks';
 import {
   type Decision,
+  type ItemDecision,
   type Plan,
   type PreferenceReview,
   type Preferences,
@@ -35,6 +36,7 @@ import { preferencesBriefing } from '../preferences';
 import { projectMap } from '../project-map';
 import { CONVERGE_RULE, decisionsSection, oldPlanSection, taskReportsSection } from '../replan-briefing';
 import { limitText } from '../spend';
+import { projectValueSection } from '../stage-value';
 import { taskEvidence } from '../task-evidence';
 import { RUN_PROFILES, type RoleRunResult, runRole } from './role-run';
 
@@ -310,6 +312,9 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     ];
     const prefs = await preferencesBriefing(ctx.db, project.id);
     if (prefs) sections.push(prefs);
+    // Docs/decisions/0131: what each stage has cost here, so the plan is no heavier than the issue needs.
+    const value = await projectValueSection(ctx.db, project.id);
+    if (value) sections.push({ name: 'value', full: value });
     if (mode === 'replan') {
       const [old] = await ctx.db
         .select()
@@ -606,8 +611,67 @@ export function createAgentSupervisor(ctx: AppContext): Supervisor {
     return { changes: (r.output as PreferenceReview | null)?.changes ?? [], runId: null };
   }
 
-  return { followsPlaybooks: true, plan, decide, triage, learn, reviewPreferences };
+  /** Docs/decisions/0131: what happens to a work item after its Check phase, decided from the observed facts. */
+  async function decideItem(
+    project: ProjectRow,
+    item: WorkItemRow,
+    facts: string,
+    cwd: string | undefined,
+  ): Promise<{ decision: ItemDecision | null; runId: string | null; error: string | null }> {
+    const prefs = await preferencesBriefing(ctx.db, project.id);
+    const prompt = capBriefing([
+      {
+        name: 'header',
+        full: `# Supervisor briefing\n\nMode: decide the work item after its Check phase\nWork item: ${item.externalKey} — ${item.title}`,
+      },
+      { ...(await issueSection(ctx, project, item)), keep: true },
+      { name: 'facts', keep: true, full: facts },
+      ...(prefs ? [prefs] : []),
+      { name: 'rules', keep: true, full: ITEM_DECIDE_RULES },
+    ]);
+    const r = await runRole(ctx, {
+      project,
+      item,
+      roleId: 'supervisor',
+      kind: 'supervisor',
+      schema: getSchema('item_decision'),
+      prompt,
+      label: 'decide item',
+      ...(cwd ? { cwd } : {}),
+      scope: 'judge',
+      profile: RUN_PROFILES.decide,
+    });
+    return {
+      decision: r.ok && r.output ? (r.output as ItemDecision) : null,
+      runId: r.runId,
+      error: r.ok ? null : (r.error ?? 'no output'),
+    };
+  }
+
+  return { followsPlaybooks: true, plan, decide, decideItem, triage, learn, reviewPreferences };
 }
+
+/**
+ * Docs/decisions/0131: the rules for the work item's decision after its Check phase. They describe what each action
+ * is for; which one fits is the supervisor's judgment from the facts.
+ */
+export const ITEM_DECIDE_RULES = [
+  '## Rules',
+  '',
+  'The factory merged the accepted tasks, ran the full checks on the merged branch and, when they passed, had an independent checker verify the result against the issue. The facts above say why this needs your decision. Decide from them; read files in the checkout only for what the facts do not show. You do not run commands.',
+  '',
+  "Tell facts from claims. What the harness observed (checks the factory ran, commands an agent was seen to run, their output) is evidence; what a report says it did is a claim. The independent verification is the factory's reason to exist: a pass needs evidence that the behaviour the issue asks for was exercised on this merged change, or an explicit reason it cannot be and is not needed.",
+  '',
+  'Actions:',
+  '- pass: the merged change does what the issue asks and the evidence shows it. Not allowed while a required check fails. List any doubt that remains in the reason, for the reviewer.',
+  '- recheck: the verification is missing, unobserved or does not cover a criterion. Say in instructions exactly what the checker must run or exercise and what result proves it.',
+  '- prepare: a check failed because the fresh checkout lacks what it needs (dependencies not installed, a tool or generated file missing), not because of the change. Output such as "command not found", "Cannot find module" or a missing package, a check that passed in a task\'s own worktree, or one that fails the same way at the base, points there. Say in instructions what to prepare; an agent does it in the integration checkout without changing tracked files, then the full checks run again.',
+  '- reopen: the defect is in the work of specific tasks. Put their keys in owners and what to fix, with the evidence, in instructions.',
+  '- replan: the plan cannot reach the goal (a missing task, a wrong split or role). Put what the new plan must change in instructions.',
+  '- escalate: only a person can give what is missing: information only the issue author has, a permission or setting, or a decision the project reserves for people, or the default branch itself is broken in a way this issue must not fix. Ask it in question_for_human.',
+  '',
+  'Look at the earlier decisions in the facts: do not repeat an action that did not change the outcome; choose a different method or escalate with the precise blocker. Fill assessment with the goal gap, what changed since the last decision, the next action and the evidence you expect from it.',
+].join('\n');
 
 /**
  * Docs/decisions/0048: the learn briefing. Most replies only answer the issue in front of them and give nothing to

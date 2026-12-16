@@ -1616,3 +1616,18 @@ showed these problems, now fixed:
 - The console says live updates start once a project exists, instead of reconnecting forever.
 - The seven `wildcode-*` bench tasks are retired: their starting commit is gone from GitHub ([ADR 0129](decisions/0129-retire-bench-tasks-whose-start-is-gone.md)).
 
+
+## Facts for the Check phase; the supervisor decides what the rules cannot (GH #81)
+
+MISSION.md and [ADR 0130](decisions/0130-models-decide-code-keeps-boundaries.md) set the bar: the factory must beat
+one agent working alone, and models decide the next step from facts while code keeps the boundaries. On wildcode
+#78 and #81 the work itself was 22–29% of the item's cost, the #81 checker passed the item after running only
+`git log` and `grep`, and a fresh merge checkout could not run `npm test` (`vitest: not found`).
+[ADR 0131](decisions/0131-facts-for-the-check-phase-and-the-supervisor-decides-it.md):
+
+- Acceptance judgments see what the agent was observed to run (from its transcript), apart from its report;
+  `check.acceptance` v4 asks for evidence that behaviour was exercised.
+- What rules C3, C4 and a doubted C1 decided is now the supervisor's decision from the facts (C5, `item_decision`):
+  pass, recheck, prepare the checkout, reopen, replan or escalate, inside code-kept boundaries.
+- The environment a task prepared moves to the merge checkout and is copied into later checkouts.
+- The judgment fallback runs without tools; each item records its stage value (`item.value`) and the planner sees it.

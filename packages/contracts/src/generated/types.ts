@@ -179,3 +179,29 @@ decision: string
 reason: string
 }[]
 }
+
+/**
+ * Docs/decisions/0131: the supervisor's decision on a work item after its Check phase, made from the observed facts.
+ */
+export interface ItemDecision {
+assessment: {
+goal_gap: string
+observed_change: string
+next_action: string
+expected_evidence: string
+}
+/**
+ * pass: the merged change is ready for review. recheck: the checker runs again and verifies what instructions name. prepare: an agent prepares the integration checkout's environment as instructions say (no tracked file changes), then the full checks run again. reopen: the tasks in owners work again on what instructions say. replan: the supervisor plans again with instructions as the note. escalate: only a person can give what is missing; ask it in question_for_human.
+ */
+action: ("pass" | "recheck" | "prepare" | "reopen" | "replan" | "escalate")
+reason: string
+/**
+ * Task keys to reopen; empty for every other action.
+ */
+owners: string[]
+/**
+ * What the checker must verify (recheck), what to prepare (prepare), what to fix (reopen) or the replan note (replan); null for pass and escalate.
+ */
+instructions: (string | null)
+question_for_human: (string | null)
+}

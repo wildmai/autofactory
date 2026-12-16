@@ -49,6 +49,11 @@ export function duplicateQuestion(
   };
 }
 
+const observedPart = (observed: string | undefined) =>
+  observed === undefined
+    ? ''
+    : `\n\nObserved by the harness (what the reporting agent actually ran, not what it says):\n${observed}`;
+
 export type CheckSummary = { name: string; ok: boolean; summary: string; tail?: string | null };
 
 export function acceptanceState(i: {
@@ -62,6 +67,8 @@ export function acceptanceState(i: {
   testTail: string;
   /** Docs/decisions/0078: the change itself, so a claim can be checked against it. */
   patch?: string;
+  /** Docs/decisions/0131: what the reporting agent actually ran, recorded by the harness, apart from its claims. */
+  observed?: string;
 }) {
   return capState({
     checkpoint: 'check.acceptance',
@@ -71,7 +78,7 @@ export function acceptanceState(i: {
     checks: i.checks.map((c) => ({ name: c.name, ok: c.ok, summary: c.summary })),
     diff_stat: i.diffStat,
     untrusted: untrusted(
-      `Report claim for ${i.criterion.id}: ${i.claim ? `${i.claim.met ? 'met' : 'not met'} — ${i.claim.evidence}` : 'no claim'}${i.answer ? `\n\nAnswer:\n${i.answer}` : ''}\n\nTest output (tail):\n${i.testTail}${i.patch ? `\n\nThe change (patch):\n${i.patch}` : ''}`,
+      `Report claim for ${i.criterion.id}: ${i.claim ? `${i.claim.met ? 'met' : 'not met'} — ${i.claim.evidence}` : 'no claim'}${i.answer ? `\n\nAnswer:\n${i.answer}` : ''}${observedPart(i.observed)}\n\nTest output (tail):\n${i.testTail}${i.patch ? `\n\nThe change (patch):\n${i.patch}` : ''}`,
     ),
   });
 }
@@ -84,6 +91,7 @@ export function consistencyState(i: {
   diffStat: string;
   changedFiles: string[];
   patch?: string;
+  observed?: string;
 }) {
   return capState({
     checkpoint: 'check.acceptance',
@@ -93,7 +101,7 @@ export function consistencyState(i: {
     checks: i.checks.map((c) => ({ name: c.name, ok: c.ok, summary: c.summary })),
     diff: { stat: i.diffStat, files: i.changedFiles },
     untrusted: untrusted(
-      `Report:\n${JSON.stringify(i.report ?? null)}${i.patch ? `\n\nThe change (patch):\n${i.patch}` : ''}`,
+      `Report:\n${JSON.stringify(i.report ?? null)}${observedPart(i.observed)}${i.patch ? `\n\nThe change (patch):\n${i.patch}` : ''}`,
     ),
   });
 }

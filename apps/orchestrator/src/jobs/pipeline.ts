@@ -8,6 +8,8 @@ import { integrationBranch } from '@factory/workspace';
 import { checkCacheFor } from '../check-cache';
 import { type AppContext, configOf, loadProject } from '../context';
 import { latestRun } from '../effects';
+import { investigate } from '../investigate';
+import { pendingItemAction } from '../item-decision';
 import { requestKill } from '../leases';
 import { enqueueOutbox, linkRef, linkText } from '../outbox';
 import { projectPath } from '../project-dir';
@@ -27,6 +29,9 @@ export async function integrateJob(ctx: AppContext, data: { workItemId: string }
   const { project, config } = await loadProject(ctx.db, item.projectId);
   const ws = await ctx.workspace(project);
   const checkout = await ws.integrationCheckout(item.externalKey);
+  // Docs/decisions/0131: the supervisor decided the checkout must be prepared before the checks run again.
+  const prepare = await pendingItemAction(ctx.db, item.id, 'prepare');
+  if (prepare) await prepareCheckout(ctx, item, checkout, prepare.instructions);
   const results = await runChecks({
     cwd: checkout,
     baseRef: `origin/${config.project.default_branch}`,
@@ -65,6 +70,45 @@ export async function integrateJob(ctx: AppContext, data: { workItemId: string }
 }
 
 export { linkRef, linkText };
+
+/**
+ * Docs/decisions/0131: an agent prepares the integration checkout as the supervisor asked (installs what the checks
+ * need), then any change to tracked files is undone: preparing a checkout never changes the work.
+ */
+export async function prepareCheckout(
+  ctx: AppContext,
+  item: typeof workItems.$inferSelect,
+  checkout: string,
+  instructions: string,
+): Promise<void> {
+  const { project, config } = await loadProject(ctx.db, item.projectId);
+  const before = await headCommit(checkout);
+  const r = await investigate(ctx, {
+    project,
+    item,
+    role: null,
+    request: [
+      "Prepare this checkout so that the project's checks can run in it. The supervisor asks:",
+      instructions,
+      '',
+      'Install or generate only what the checks need (dependencies, tools, generated files that are not committed). Do not change, add or delete tracked files: the work itself is finished. Then run the checks that failed and report their outcome, and list in commands_run the exact commands that prepared the checkout.',
+    ].join('\n'),
+    ref: integrationBranch(item.externalKey),
+    purpose: `preparing the integration checkout of ${item.externalKey} for its full checks`,
+    checkout,
+    label: 'prepare',
+    maxMinutes: Math.min(15, config.budgets.task_wall_clock_minutes),
+  });
+  const ws = await ctx.workspace(project);
+  const undone = before ? await ws.discardTrackedChanges(checkout, before) : [];
+  await appendEvent(ctx.db, {
+    projectId: project.id,
+    workItemId: item.id,
+    ...(r.runId ? { runId: r.runId } : {}),
+    type: 'workspace.prepared',
+    data: { prepared: r.status === 'succeeded', status: r.status, undone, answer: r.answer.slice(0, 2000) },
+  });
+}
 
 /** Question playbook (docs/decisions/0005): the accepted reports' summaries are the answer; no branch or PR. */
 async function postAnswer(ctx: AppContext, item: typeof workItems.$inferSelect): Promise<void> {

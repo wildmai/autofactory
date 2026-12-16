@@ -18,6 +18,7 @@ import { earnedAutonomy } from '../autonomy';
 import type { AppContext } from '../context';
 import { loadProject } from '../context';
 import { enqueueOutbox, linkRef, linkText } from '../outbox';
+import { itemValue, valueText } from '../stage-value';
 import { taskIssues } from '../sync';
 
 type WorkItemRow = typeof workItems.$inferSelect;
@@ -140,6 +141,18 @@ export async function markReady(
   const published = await publishPr(ctx, item, { draft: false, uncertain });
   if (!published) return;
   const { project, config, plan, host, head, title } = published;
+  // Docs/decisions/0131: what each stage cost and changed, kept in the ledger when the factory's part is done.
+  const value = await itemValue(ctx.db, item.id);
+  await appendEvent(ctx.db, { projectId: project.id, workItemId: item.id, type: 'item.value', data: value });
+  ctx.logger.info(
+    {
+      work_item: item.id,
+      cost_usd: value.costUsd,
+      agent_seconds: value.seconds,
+      work_share: value.workShare,
+    },
+    `stage value\n${valueText(value)}`,
+  );
   const needsPerson = (plan?.body as { needs_human_approval?: boolean } | undefined)?.needs_human_approval;
   const mayMerge = host && !needsPerson && uncertain.length === 0;
   // Docs/decisions/0050: without the project-wide auto_merge, a kind of work merges once it earned it.

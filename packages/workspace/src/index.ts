@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { execa } from 'execa';
 
 export type GitResult = { stdout: string; stderr: string; exitCode: number };
@@ -541,6 +541,72 @@ export class WorkspaceManager {
     return path;
   }
 
+  /**
+   * Docs/decisions/0131: undoes changes to tracked files in `path` (a prepared checkout) and any commit made on top of
+   * `head`, keeping untracked and ignored files such as installed dependencies. Returns the tracked files that changed.
+   */
+  async discardTrackedChanges(path: string, head: string): Promise<string[]> {
+    // Against `head`, the commit before the agent ran: a commit it made is undone too.
+    const changed = (await this.g(path, ['diff', '--name-only', head], true)).stdout
+      .split('\n')
+      .filter(Boolean);
+    const now = (await this.g(path, ['rev-parse', 'HEAD'], true)).stdout;
+    if (changed.length || now !== head) await this.g(path, ['reset', '--quiet', '--hard', head]);
+    return changed;
+  }
+
+  /**
+   * Docs/decisions/0131: the prepared environment in a checkout, the ignored files a project's tools put there
+   * (installed dependencies, tool caches), as git lists them. The factory's own skill folders and harness folders are
+   * not part of it.
+   */
+  async environmentEntries(path: string): Promise<string[]> {
+    if (!existsSync(join(path, '.git'))) return [];
+    const r = await this.g(
+      path,
+      ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '--no-empty-directory'],
+      true,
+    );
+    return r.stdout
+      .split('\n')
+      .map((x) => x.replace(/\/$/, ''))
+      .filter(
+        (x) =>
+          x && !HARNESS_DIRS.has(x.split('/')[0]!) && !x.split('/').some((p) => p.startsWith('factory-')),
+      );
+  }
+
+  /**
+   * Docs/decisions/0131: carries the environment prepared in `from` into the checkout `to`, entry by entry, where `to`
+   * lacks it: moved from a checkout about to be removed, else copied (entries over ENV_COPY_LIMIT_KB are left). Code
+   * that is checked never moves: only ignored files do. A check that still lacks something is a fact for the supervisor.
+   */
+  async carryEnvironment(from: string, to: string, mode: 'move' | 'copy'): Promise<string[]> {
+    if (!existsSync(join(to, '.git'))) return [];
+    const carried: string[] = [];
+    for (const entry of await this.environmentEntries(from)) {
+      const target = join(to, entry);
+      if (existsSync(target) || !existsSync(dirname(target))) continue;
+      const source = join(from, entry);
+      try {
+        if (mode === 'move') renameSync(source, target);
+        else {
+          const du = await execa('du', ['-sk', source], { reject: false });
+          if (Number(String(du.stdout).split('\t')[0]) > ENV_COPY_LIMIT_KB) continue;
+          const cp = await execa('cp', ['-a', '--reflink=auto', source, target], { reject: false });
+          if (cp.exitCode !== 0) {
+            removeDir(target);
+            continue;
+          }
+        }
+        carried.push(entry);
+      } catch {
+        // A move across file systems or a vanished entry leaves it: preparing the checkout again is the fallback.
+      }
+    }
+    return carried;
+  }
+
   /** Docs/decisions/0029: the checker's throwaway worktree, at the integration head. */
   async checkerWorktree(externalKey: string): Promise<string> {
     return this.detachedWorktree(
@@ -588,10 +654,15 @@ export class WorkspaceManager {
       });
   }
 
+  /** Where integrationCheckout puts the integration branch, whether or not it exists yet. */
+  integrationCheckoutPath(externalKey: string): string {
+    return join(this.root, 'merge', slugKey(externalKey));
+  }
+
   /** Directory where the integration branch is checked out (for full checks before the PR). */
   async integrationCheckout(externalKey: string): Promise<string> {
     const integration = await this.ensureIntegrationBranch(externalKey);
-    const mergeDir = join(this.root, 'merge', slugKey(externalKey));
+    const mergeDir = this.integrationCheckoutPath(externalKey);
     if (!existsSync(mergeDir)) {
       await this.g(this.repoDir, ['worktree', 'prune']);
       mkdirSync(join(mergeDir, '..'), { recursive: true });
@@ -792,6 +863,11 @@ export class WorkspaceManager {
  * Removes a directory tree. On Windows a file an exited process held a moment ago can still be locked (EBUSY, EPERM):
  * rmSync retries those before it gives up.
  */
+/** Folders the harnesses write in a checkout; they are never a project's environment (docs/decisions/0131). */
+const HARNESS_DIRS = new Set(['.claude', '.codex', '.agents', '.factory']);
+/** Docs/decisions/0131: an environment entry larger than this (2 GB) is not copied into another checkout. */
+const ENV_COPY_LIMIT_KB = 2 * 1024 * 1024;
+
 export function removeDir(path: string): void {
   rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

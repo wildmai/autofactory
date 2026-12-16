@@ -36,6 +36,46 @@ describe('naming', () => {
 });
 
 describe('WorkspaceManager', () => {
+  it('carries a prepared environment between checkouts, never code or the factory skills (0131)', async () => {
+    const ws = new WorkspaceManager({
+      factoryHome: mkdtempSync(join(tmpdir(), 'fh-')),
+      projectSlug: 'demo',
+      remoteUrl: bareRemote({ '.gitignore': 'node_modules/\n.cache/\n', 'README.md': 'x\n' }),
+      defaultBranch: 'main',
+    });
+    const task = await ws.ensureTaskWorktree('GH #7', 'fe');
+    mkdirSync(join(task.path, 'node_modules', 'vitest'), { recursive: true });
+    writeFileSync(join(task.path, 'node_modules', 'vitest', 'index.js'), 'x');
+    mkdirSync(join(task.path, '.claude', 'skills', 'factory-x'), { recursive: true });
+    writeFileSync(join(task.path, '.claude', 'skills', 'factory-x', 'SKILL.md'), 'x');
+    writeFileSync(join(task.path, 'draft.ts'), 'untracked, not ignored');
+    expect(await ws.environmentEntries(task.path)).toEqual(['node_modules']);
+
+    const merge = await ws.integrationCheckout('GH #7');
+    expect(await ws.carryEnvironment(task.path, merge, 'move')).toEqual(['node_modules']);
+    expect(existsSync(join(merge, 'node_modules', 'vitest', 'index.js'))).toBe(true);
+    expect(existsSync(join(task.path, 'node_modules'))).toBe(false);
+    expect(existsSync(join(merge, 'draft.ts'))).toBe(false);
+
+    const checker = await ws.checkerWorktree('GH #7');
+    expect(await ws.carryEnvironment(merge, checker, 'copy')).toEqual(['node_modules']);
+    expect(existsSync(join(merge, 'node_modules', 'vitest', 'index.js'))).toBe(true);
+    expect(existsSync(join(checker, 'node_modules', 'vitest', 'index.js'))).toBe(true);
+    // An entry the target already has is left as it is.
+    expect(await ws.carryEnvironment(merge, checker, 'copy')).toEqual([]);
+  });
+
+  it('undoes tracked changes and commits made while preparing a checkout (0131)', async () => {
+    const ws = manager();
+    const merge = await ws.integrationCheckout('GH #8');
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: merge, encoding: 'utf8' }).trim();
+    writeFileSync(join(merge, 'README.md'), 'changed\n');
+    mkdirSync(join(merge, 'node_modules'));
+    expect(await ws.discardTrackedChanges(merge, head)).toEqual(['README.md']);
+    expect(readFileSync(join(merge, 'README.md'), 'utf8')).toBe('hello\n');
+    expect(existsSync(join(merge, 'node_modules'))).toBe(true);
+  });
+
   it('creates task worktrees from the integration head and merges them with --no-ff', async () => {
     const ws = manager();
     const a = await ws.ensureTaskWorktree('GH #1', 'be');

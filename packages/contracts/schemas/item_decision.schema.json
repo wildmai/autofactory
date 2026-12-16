@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ItemDecision",
+  "description": "Docs/decisions/0131: the supervisor's decision on a work item after its Check phase, made from the observed facts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["assessment", "action", "reason", "owners", "instructions", "question_for_human"],
+  "properties": {
+    "assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["goal_gap", "observed_change", "next_action", "expected_evidence"],
+      "properties": {
+        "goal_gap": { "type": "string" },
+        "observed_change": { "type": "string" },
+        "next_action": { "type": "string" },
+        "expected_evidence": { "type": "string" }
+      }
+    },
+    "action": {
+      "type": "string",
+      "enum": ["pass", "recheck", "prepare", "reopen", "replan", "escalate"],
+      "description": "pass: the merged change is ready for review. recheck: the checker runs again and verifies what instructions name. prepare: an agent prepares the integration checkout's environment as instructions say (no tracked file changes), then the full checks run again. reopen: the tasks in owners work again on what instructions say. replan: the supervisor plans again with instructions as the note. escalate: only a person can give what is missing; ask it in question_for_human."
+    },
+    "reason": { "type": "string" },
+    "owners": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Task keys to reopen; empty for every other action."
+    },
+    "instructions": {
+      "type": ["string", "null"],
+      "description": "What the checker must verify (recheck), what to prepare (prepare), what to fix (reopen) or the replan note (replan); null for pass and escalate."
+    },
+    "question_for_human": { "type": ["string", "null"] }
+  }
+}

@@ -7,6 +7,7 @@ import { and, asc, desc, eq, gte, judgments, runs, sql, workItems } from '@facto
 import { type TaskRow, type WorkItemRow, isRetiredCriterion } from '@factory/engine';
 import {
   type Answers,
+  type AskInput,
   type ChoiceAnswer,
   JevClient,
   JudgmentService,
@@ -108,7 +109,9 @@ export function createJevJudgments(
               schema: f.schema,
               prompt: f.prompt,
               label: `fallback ${f.checkpoint}`,
-              scope: 'judge',
+              // Docs/decisions/0131: the fallback judges only from the state in its prompt, so it gets no tools; their
+              // definitions were most of its input, and a fallback costs as much as the work it judged.
+              scope: 'briefing',
               profile: RUN_PROFILES.jev_fallback,
             });
             if (!r.ok || !r.output) throw new Error(`supervisor fallback failed: ${r.error}`);
@@ -182,14 +185,15 @@ export function createJevJudgments(
     const report = i.report as WorkReport | null;
     const answerOnly = i.item.kind === 'question';
     const testTail = i.checks.find((c) => c.name === 'test')?.tail ?? '';
-    const out: Array<{ id: string; p: number; judgmentId: string | null }> = [];
     // Docs/decisions/0068: a criterion about the retired change-size limit is not judged.
-    for (const c of (i.task.acceptance as Array<{ id: string; text: string }>).filter(
+    const judged = (i.task.acceptance as Array<{ id: string; text: string }>).filter(
       (x) => !isRetiredCriterion(x),
-    )) {
+    );
+    // Docs/decisions/0125: asked together, so the fallback answers a task's criteria in one call, not one each.
+    const asks: AskInput[] = judged.map((c) => {
       const claim =
         report?.acceptance?.find((x) => x.id === c.id) ?? reviewClaim(i.report as Review | null, c.id);
-      const r = await svc.ask({
+      return {
         checkpoint: 'check.acceptance',
         projectId: i.project.id,
         workItemId: i.item.id,
@@ -204,13 +208,13 @@ export function createJevJudgments(
           diffStat: i.diffStat,
           testTail: testTail ?? '',
           ...(i.patch ? { patch: i.patch } : {}),
+          ...(i.observed !== undefined ? { observed: i.observed } : {}),
         }),
         thresholds,
         only: ['met'],
-      });
-      out.push({ id: c.id, p: noulOf(r.answers.met), judgmentId: r.judgmentId });
-    }
-    const r = await svc.ask({
+      };
+    });
+    asks.push({
       checkpoint: 'check.acceptance',
       projectId: i.project.id,
       workItemId: i.item.id,
@@ -223,13 +227,25 @@ export function createJevJudgments(
         diffStat: i.diffStat,
         changedFiles: i.changedFiles ?? report?.files_changed ?? [],
         ...(i.patch ? { patch: i.patch } : {}),
+        ...(i.observed !== undefined ? { observed: i.observed } : {}),
       }),
       thresholds,
       only: ['report_consistent'],
       routeOn: 'report_consistent',
     });
-    out.push({ id: 'report_consistent', p: noulOf(r.answers.report_consistent), judgmentId: r.judgmentId });
-    return out;
+    const answered = await svc.askAll(asks);
+    return [
+      ...judged.map((c, n) => ({
+        id: c.id,
+        p: noulOf(answered[n]!.answers.met),
+        judgmentId: answered[n]!.judgmentId,
+      })),
+      {
+        id: 'report_consistent',
+        p: noulOf(answered.at(-1)!.answers.report_consistent),
+        judgmentId: answered.at(-1)!.judgmentId,
+      },
+    ];
   }
 
   /** Reads back the stored check.acceptance answers for the latest run of a cycle. */

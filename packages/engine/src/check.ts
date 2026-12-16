@@ -2,7 +2,9 @@
 import type { WorkReport } from '@factory/contracts';
 import { providerBudgetRefused } from './act';
 import { isRetiredCriterion } from './retired';
-// Docs/decisions/0029: the work item's Act after its Check phase (rules C1–C4, first match wins).
+// Docs/decisions/0029: the work item's Act after its Check phase (rules C0–C5, first match wins).
+// Docs/decisions/0131: code settles only what the facts settle on their own (a crash to recover, findings placed on
+// a task, a clean pass that every model agrees on); everything else is the supervisor's decision (C5).
 
 export type ItemCheckInput = {
   /** The full command checks on the integration branch passed. */
@@ -31,8 +33,14 @@ export type ItemCheckInput = {
 };
 
 export type ItemCheckOutcome = {
-  rule: 'C0' | 'C0L' | 'C1' | 'C2' | 'C3' | 'C4';
-  action: 'retry' | 'pass' | 'reopen' | 'replan' | 'escalate';
+  rule: 'C0' | 'C0L' | 'C1' | 'C2' | 'C3' | 'C4' | 'C5';
+  /**
+   * decide: the facts do not settle it; the supervisor decides (docs/decisions/0131), and its recheck (the checker
+   * again, with what to verify) or prepare (the integration checkout, then the checks again) is carried out.
+   */
+  action: 'retry' | 'pass' | 'reopen' | 'replan' | 'escalate' | 'decide' | 'recheck' | 'prepare';
+  /** recheck, prepare, reopen and replan decided by the supervisor: what to do, in its words. */
+  instructions?: string;
   reason: string;
   /** reopen: the keys of the tasks to reopen. */
   owners?: string[];
@@ -105,11 +113,13 @@ function decideItemRules(i: ItemCheckInput): ItemCheckOutcome {
     const what = `${run.status}${run.error ? ` (${run.error})` : ''}`;
     return { rule: 'C0', action: 'retry', reason: `The checker run failed: ${what}; running it again.` };
   }
+  // Docs/decisions/0131: a check that fails at the base as well is a fact, not a verdict. The default branch may be
+  // broken, or the fresh checkout may lack what the check needs; the supervisor tells them apart from the output.
   if (i.brokenBase.length)
     return {
-      rule: 'C4',
-      action: 'escalate',
-      reason: `Check ${i.brokenBase.join(', ')} already fails on the default branch, before any of this work: a person has to fix the branch first.`,
+      rule: 'C5',
+      action: 'decide',
+      reason: `Check ${i.brokenBase.join(', ')} fails on the merged branch and also at the branch's base, before any of this work.`,
     };
   // C2: problems placed on a task's work go back to that task.
   if (i.routed.length) {
@@ -143,17 +153,26 @@ function decideItemRules(i: ItemCheckInput): ItemCheckOutcome {
       ? [`criteria not met: ${unmet.map((a) => `${a.id} (${a.p.toFixed(2)})`).join(', ')}`]
       : []),
   ];
-  // C1: everything passed; low answers on what the checker proved are listed in the PR, not blocking (0046).
-  if (problems.length === 0 && i.checksOk && run)
+  // C1: the full checks passed, the checker found every criterion met and every judgment agrees.
+  if (problems.length === 0 && i.checksOk && run && !uncertain.length)
     return {
       rule: 'C1',
       action: 'pass',
       uncertain,
-      reason: `The merged work passed the full checks and the checker found every criterion met.${uncertain.length ? ` Judged uncertain, for the reviewer: ${uncertain.join(', ')}.` : ''}`,
+      reason: 'The merged work passed the full checks and the checker found every criterion met.',
+    };
+  // C5 (docs/decisions/0131): the checker and the judgments disagree, or something is wrong that no task owns. The
+  // supervisor decides from the facts whether to pass, verify again, prepare the checkout, reopen, replan or ask.
+  if (problems.length === 0 && i.checksOk && run)
+    return {
+      rule: 'C5',
+      action: 'decide',
+      uncertain,
+      reason: `The checker found every criterion met, but the judgments doubt ${uncertain.join(', ')}.`,
     };
   return {
-    rule: 'C3',
-    action: 'replan',
-    reason: `The checker found problems no single task owns: ${list(problems)}. Replan to fix them.`,
+    rule: 'C5',
+    action: 'decide',
+    reason: `The Check phase found problems no single task owns: ${list(problems)}.`,
   };
 }

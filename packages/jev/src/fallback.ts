@@ -87,3 +87,96 @@ export function fallbackAnswers(
   }
   return out;
 }
+
+/** One judgment of a batched fallback call (docs/decisions/0125). */
+export type BatchItem = { checkpoint: string; state: unknown; questions: Record<string, Question> };
+
+const batchKey = (k: number) => `judgment_${k + 1}`;
+
+/** A strict-mode schema with one object per judgment, each holding that judgment's questions. */
+export function fallbackBatchSchema(batch: BatchItem[]): Record<string, unknown> {
+  const properties: Record<string, unknown> = {};
+  for (const [k, b] of batch.entries()) {
+    const one = fallbackSchema(b.questions);
+    properties[batchKey(k)] = {
+      type: 'object',
+      additionalProperties: false,
+      required: one.required,
+      properties: one.properties,
+    };
+  }
+  return {
+    title: 'Judgments',
+    type: 'object',
+    additionalProperties: false,
+    required: batch.map((_, k) => batchKey(k)),
+    properties,
+  };
+}
+
+/** Several judgments in one prompt: each judged only from its own state, answered under its own key. */
+export function fallbackBatchPrompt(batch: BatchItem[]): string {
+  const lines = [
+    `Answer ${batch.length} independent judgments. Judge each one only from its own state; do not let one judgment's`,
+    'state decide another. For each question give a value and how sure you are: high, medium or low.',
+    `Put each judgment's answers under its key (${batchKey(0)}, ${batchKey(1)}, ...).`,
+  ];
+  // Docs/decisions/0131: the criteria of one task share their evidence (the checks, the patch, what was observed).
+  // A field that is the same in several states is written once and referred to, not repeated in every judgment.
+  const { shared, states } = shareFields(batch.map((b) => b.state));
+  if (Object.keys(shared).length)
+    lines.push(
+      '',
+      '# Shared state',
+      '',
+      'Fields that several judgments below have in common. Where a state says {"shared": "<field>"}, read that field here as part of its own state.',
+      '```json',
+      JSON.stringify(shared),
+      '```',
+    );
+  for (const [k, b] of batch.entries()) {
+    lines.push('', `# ${batchKey(k)} (checkpoint ${b.checkpoint})`, '');
+    // The single prompt's text, minus its first two lines, which the header above replaces.
+    lines.push(...fallbackPrompt(b.checkpoint, states[k], b.questions).split('\n').slice(2));
+  }
+  return lines.join('\n');
+}
+
+/** Top-level fields at least this long that two or more states hold identically are shared. */
+const SHARED_MIN_CHARS = 400;
+
+/** Splits identical long top-level fields out of the states, replacing each by a reference. */
+export function shareFields(states: unknown[]): { shared: Record<string, unknown>; states: unknown[] } {
+  const shared: Record<string, unknown> = {};
+  if (states.length < 2) return { shared, states };
+  // Copies: the callers keep the states they hashed and stored.
+  const objects = states.map((s) =>
+    s && typeof s === 'object' && !Array.isArray(s) ? (structuredClone(s) as Record<string, unknown>) : null,
+  );
+  const keys = new Set(objects.flatMap((o) => (o ? Object.keys(o) : [])));
+  for (const key of keys) {
+    const counts = new Map<string, number>();
+    for (const o of objects) {
+      if (!o || !(key in o)) continue;
+      const v = JSON.stringify(o[key]);
+      if (v.length >= SHARED_MIN_CHARS) counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+    let n = 0;
+    for (const [v, count] of counts) {
+      if (count < 2) continue;
+      const name = n++ ? `${key}_${n}` : key;
+      shared[name] = JSON.parse(v);
+      for (const o of objects) if (o && key in o && JSON.stringify(o[key]) === v) o[key] = { shared: name };
+    }
+  }
+  return { shared, states: objects.map((o, i) => o ?? states[i]) };
+}
+
+/** The answers of the k-th judgment of a batched call; a missing part answers nothing (each judgment then routes low). */
+export function batchPart(
+  output: Record<string, unknown>,
+  k: number,
+): Record<string, { value: unknown; level: Level }> {
+  const part = output[batchKey(k)];
+  return part && typeof part === 'object' ? (part as Record<string, { value: unknown; level: Level }>) : {};
+}

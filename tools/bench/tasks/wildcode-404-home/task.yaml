@@ -1,3 +1,4 @@
+retired: "its starting commit 5c9e8a63 is no longer on github.com/189-sketch/wildcode, whose history was replaced (the repository is now a Markdown reader), and no copy of it was kept (docs/decisions/0129)"
 title: 404 页面没有回首页的入口
 kind: bug
 expect: no_change

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { integrationBranch } from '@factory/workspace';
 import { afterEach, describe, expect, it } from 'vitest';
 import { greetFiles, remoteFile, report } from './helpers';
-import { type Stack, edgeTest, featurePlan, startStack, turns } from './pdca';
+import { ASSESSMENT, type Stack, edgeTest, featurePlan, startStack, turns } from './pdca';
 
 const scratch = mkdtempSync(join(tmpdir(), 'e2e-findings-'));
 let stack: Stack | null = null;
@@ -154,6 +154,7 @@ describe('findings reopen the task that owns the work (0028)', () => {
               rework_instructions: null,
               question_for_human: 'Which evidence resolves this finding?',
               investigate: null,
+              assessment: ASSESSMENT,
             },
           },
           turns.plan(featurePlan()),

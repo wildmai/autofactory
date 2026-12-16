@@ -159,6 +159,25 @@ describe('the work item Check phase (0029)', () => {
     ]);
     expect(checks[1]!.sessionId).toBe(checks[0]!.sessionId);
     expect(remoteFile(s.remote, integrationBranch(issue.externalKey), 'src/greet.js')).toContain('trim()');
+    // Docs/decisions/0123: Jev judges the checker's criteria with the full checks that passed on the merged commit
+    // and the merged change, not from the checker's word alone.
+    const checkerJudgments = s.jev.requests.filter(
+      (r) =>
+        r.checkpoint === 'check.acceptance' &&
+        String((r.state as { task?: { key?: string } }).task?.key).endsWith('/check') &&
+        'criterion' in (r.state as object),
+    );
+    expect(checkerJudgments.length).toBeGreaterThan(0);
+    for (const r of checkerJudgments) {
+      const state = r.state as {
+        checks: Array<{ name: string; ok: boolean }>;
+        untrusted: { fenced: string };
+      };
+      expect(state.checks.map((c) => c.name)).toContain('test');
+      expect(state.checks.every((c) => c.ok)).toBe(true);
+      expect(state.untrusted.fenced).toContain('The change (patch):');
+      expect(state.untrusted.fenced).toContain('src/greet.js');
+    }
   });
 
   it('merged tests that fail are placed on the merge that broke them, and that task fixes it', async () => {

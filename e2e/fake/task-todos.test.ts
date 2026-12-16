@@ -8,7 +8,7 @@ import { waitFor } from '@factory/orchestrator/testing';
 import { afterEach, expect, it } from 'vitest';
 import { taskMemory } from '../../apps/orchestrator/src/task-memory';
 import { greetFiles, report } from './helpers';
-import { KINDS, type Stack, edgeTest, featurePlan, startStack, turns } from './pdca';
+import { KINDS, type Stack, decision, edgeTest, featurePlan, startStack, turns } from './pdca';
 
 const scratch = mkdtempSync(join(tmpdir(), 'todo-e2e-'));
 let stack: Stack | null = null;
@@ -29,13 +29,10 @@ const execution = (key: string, files: Record<string, string>, extra: object = {
 });
 const stop = {
   when: { prompt_includes: 'Mode: decide' },
-  report: {
-    action: 'escalate',
+  report: decision('escalate', {
     reason: 'Review the failed TODO.',
-    rework_instructions: null,
     question_for_human: 'Resolve the reported TODO error.',
-    investigate: null,
-  },
+  }),
 };
 
 it.each(['claude_code', 'codex'] as const)(
@@ -288,16 +285,11 @@ it('compares step checkpoints on timeout and recovers an older report across an 
       },
       { ...execution('implement', {}), times: 2 },
       execution('implement', greetFiles),
-      {
-        when: { prompt_includes: 'Mode: recover' },
-        report: {
-          action: 'retry',
-          reason: 'Use the recorded probe to implement the assigned behavior.',
-          rework_instructions: null,
-          question_for_human: null,
-          investigate: null,
-        },
-      },
+      turns.decide(
+        'retry',
+        { reason: 'Use the recorded probe to implement the assigned behavior.' },
+        { mode: 'recover' },
+      ),
       turns.task('qa', edgeTest),
       turns.review('rv'),
     ],
@@ -681,9 +673,11 @@ it('corrects a completed step reported as a parent-level partial wait inside its
   stack = await startStack(scratch, [], {
     turns: [
       turns.plan(parent),
+      // Completed: the criterion is met with evidence; only the status and the wait are wrong.
       turns.task('be', greetFiles, {
         status: 'partial',
         wait: { minutes: 5, reason: 'Continue the next TODO.' },
+        acceptance: [{ id: 'AC1', met: true, evidence: 'tests/greet.test.js passes' }],
       }),
       {
         when: { prompt_includes: 'failed the required exit gate' },

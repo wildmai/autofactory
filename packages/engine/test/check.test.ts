@@ -55,7 +55,7 @@ it('C0L names when the usage limit resets', () => {
   );
 });
 
-describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
+describe('the work item Act rules C0–C5 (docs/decisions/0029, 0131)', () => {
   const rows: Array<[string, ItemCheckInput, string]> = [
     ['C1 everything passed', base(), 'C1:pass'],
     ['C0 the checker crashed', base({ checker: { status: 'failed', error: 'boom' } }), 'C0:retry'],
@@ -80,7 +80,11 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
       }),
       'C0L:retry',
     ],
-    ['C4 a broken default branch', failedChecks({ brokenBase: ['test'] }), 'C4:escalate'],
+    [
+      'C5 a check that fails at the base too is decided from the facts (0131)',
+      failedChecks({ brokenBase: ['test'] }),
+      'C5:decide',
+    ],
     [
       'C2 a failed check placed on a merge',
       failedChecks({ routed: [{ owner: 'be', file: 'check:test', title: 'test fails' }] }),
@@ -92,47 +96,47 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
       'C2:reopen',
     ],
     [
-      'C1 a low answer on a criterion the checker proved is doubt, not a replan (0046)',
+      'C5 a low answer on a criterion the checker proved is doubt for the supervisor, not a replan (0046, 0131)',
       base({ acceptance: [{ id: 'ISSUE', p: 0.2 }] }),
-      'C1:pass',
+      'C5:decide',
     ],
     [
-      'C3 a criterion the checker does not claim, judged below auto',
+      'C5 a criterion the checker does not claim, judged below auto',
       base({ report: report({ acceptance: [] }), acceptance: [{ id: 'ISSUE', p: 0.7 }] }),
-      'C3:replan',
+      'C5:decide',
     ],
     [
-      'C3 a criterion the checker says is not met, even when Jev finds it met (0046)',
+      'C5 a criterion the checker says is not met, even when Jev finds it met (0046)',
       base({
         report: report({ acceptance: [{ id: 'ISSUE', met: false, evidence: 'no' }] }),
         acceptance: [{ id: 'ISSUE', p: 0.95 }],
       }),
-      'C3:replan',
+      'C5:decide',
     ],
     [
-      'C3 a criterion the checker says is not met, in the supervisor band',
+      'C5 a criterion the checker says is not met, in the supervisor band',
       base({
         report: report({ acceptance: [{ id: 'ISSUE', met: false, evidence: 'no' }] }),
         acceptance: [{ id: 'ISSUE', p: 0.7 }],
       }),
-      'C3:replan',
+      'C5:decide',
     ],
-    ['C3 an unplaced finding', base({ unrouted: [{ file: 'README.md', title: 't' }] }), 'C3:replan'],
-    ['C3 a check bisect could not place', failedChecks({ unplacedChecks: ['lint'] }), 'C3:replan'],
-    ['C3 the checker is blocked', base({ report: report({ status: 'blocked' }) }), 'C3:replan'],
+    ['C5 an unplaced finding', base({ unrouted: [{ file: 'README.md', title: 't' }] }), 'C5:decide'],
+    ['C5 a check bisect could not place', failedChecks({ unplacedChecks: ['lint'] }), 'C5:decide'],
+    ['C5 the checker is blocked', base({ report: report({ status: 'blocked' }) }), 'C5:decide'],
     [
       'C2 reopens with evidence regardless of zero cost',
       base({ routed: [{ owner: 'be', file: 'src/a.js', title: 't' }], freeRound: true }),
       'C2:reopen',
     ],
     [
-      'C3 replans with evidence regardless of zero cost',
+      'C5 decides with evidence regardless of zero cost',
       base({
         report: report({ acceptance: [{ id: 'ISSUE', met: false, evidence: 'no' }] }),
         acceptance: [{ id: 'ISSUE', p: 0.1 }],
         freeRound: true,
       }),
-      'C3:replan',
+      'C5:decide',
     ],
     ['C1 passes after a free round', base({ freeRound: true }), 'C1:pass'],
     [
@@ -146,16 +150,16 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
       'C1:pass',
     ],
     [
-      'report_consistent below the supervisor threshold is doubt, not a replan (0046)',
+      'report_consistent below the supervisor threshold is doubt for the supervisor (0046, 0131)',
       base({ acceptance: [{ id: 'report_consistent', p: 0.3 }] }),
-      'C1:pass',
+      'C5:decide',
     ],
   ];
   it.each(rows)('%s', (_n, input, expected) => {
     expect(rule(input)).toBe(expected);
   });
 
-  it('passes uncertain answers the checker proved, and lists them', () => {
+  it('asks the supervisor about uncertain answers the checker proved, and lists them', () => {
     const o = decideItemCheck(
       base({
         acceptance: [
@@ -164,10 +168,10 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
         ],
       }),
     );
-    expect(o).toMatchObject({ rule: 'C1', uncertain: ['ISSUE'] });
+    expect(o).toMatchObject({ rule: 'C5', action: 'decide', uncertain: ['ISSUE'] });
   });
 
-  it('lists every doubted criterion and a doubted report for the reviewer (0046)', () => {
+  it('lists every doubted criterion and a doubted report for the supervisor (0046, 0131)', () => {
     const o = decideItemCheck(
       base({
         acceptance: [
@@ -177,8 +181,8 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
         ],
       }),
     );
-    expect(o).toMatchObject({ rule: 'C1', uncertain: ['be/AC1', 'ISSUE', 'report_consistent'] });
-    expect(o.reason).toContain('Judged uncertain, for the reviewer: be/AC1, ISSUE, report_consistent.');
+    expect(o).toMatchObject({ rule: 'C5', uncertain: ['be/AC1', 'ISSUE', 'report_consistent'] });
+    expect(o.reason).toContain('the judgments doubt be/AC1, ISSUE, report_consistent');
   });
 
   it('reopens each owner once and names the problems', () => {
@@ -195,9 +199,9 @@ describe('the work item Act rules C1–C4 (docs/decisions/0029)', () => {
     expect(o.reason).toContain('A (be: src/a.js)');
   });
 
-  it('says the default branch is broken', () => {
+  it('says the check fails at the base as well, as a fact', () => {
     expect(decideItemCheck(failedChecks({ brokenBase: ['test'] })).reason).toContain(
-      'already fails on the default branch',
+      "also at the branch's base",
     );
   });
 });

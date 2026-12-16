@@ -94,6 +94,8 @@ export type WorkItemEvent =
   /** Docs/decisions/0029: the work item's Check phase (the checker) and its Act (rules C1–C4). */
   | { type: 'integration.passed' }
   | { type: 'check.retry' }
+  /** Docs/decisions/0131: an agent prepares the integration checkout, then the full checks run again. */
+  | { type: 'check.prepare' }
   | { type: 'check.reopen'; reason: string }
   | { type: 'check.replan'; note: string }
   | { type: 'pr.merged'; hasWriteAccess: boolean }
@@ -400,6 +402,8 @@ export function transitionWorkItem(ctx: WorkItemContext, event: WorkItemEvent): 
       // Docs/decisions/0029: the full checks passed; the checker checks the merged work against the issue.
       if (event.type === 'integration.passed' || event.type === 'check.retry')
         return { next: 'accepting', effects: [{ type: 'checker.run' }] };
+      // Docs/decisions/0131: the integrate job carries out the supervisor's prepare decision before it checks again.
+      if (event.type === 'check.prepare') return { next: 'accepting', effects: [{ type: 'integrate' }] };
       // C2: the owners of the findings were reopened; the item works again and comes back to its Check phase.
       if (event.type === 'check.reopen')
         return { next: 'in_progress', effects: [comment('check', event.reason), { type: 'status.sync' }] };

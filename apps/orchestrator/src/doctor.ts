@@ -25,7 +25,7 @@ export type DoctorOptions = {
   /** The CLI will start the embedded Postgres, which refuses to run as root. */
   embeddedPostgres?: boolean;
   isRoot?: boolean;
-  /** A GitHub binding exists or is planned: gh becomes required. */
+  /** A GitHub binding exists or is planned, and brings its own token: gh becomes required, its login does not. */
   github?: boolean;
   /** A project uses the Docker sandbox: docker becomes required. */
   docker?: boolean;
@@ -90,14 +90,24 @@ export async function runDoctor(o: DoctorOptions = {}): Promise<EnvCheck[]> {
     detail: git ? `git ${versionOf(git)}` : 'git not found',
     fix: git ? null : 'Install git; every task runs in a git worktree.',
   });
+  // Docs/decisions/0127: an installed gh is not enough; it needs a login of its own or a project's token.
+  const ghSignedIn = gh ? (await exec('gh', ['auth', 'status'])) !== null : false;
   add({
     id: 'gh',
     label: 'GitHub CLI',
-    status: gh ? 'ok' : o.github ? 'fail' : 'warn',
-    detail: gh ? `gh ${versionOf(gh)}` : 'gh not found',
-    fix: gh
-      ? null
-      : 'Install the GitHub CLI (https://cli.github.com); the factory talks to GitHub through it.',
+    status: !gh ? (o.github ? 'fail' : 'warn') : ghSignedIn || o.github ? 'ok' : 'warn',
+    detail: !gh
+      ? 'gh not found'
+      : ghSignedIn
+        ? `gh ${versionOf(gh)}, signed in`
+        : o.github
+          ? `gh ${versionOf(gh)}; not signed in itself, so GitHub projects use their own token (FACTORY_GITHUB_TOKEN)`
+          : `gh ${versionOf(gh)}, but not signed in, and no project has a GitHub token`,
+    fix: !gh
+      ? 'Install the GitHub CLI (https://cli.github.com); the factory talks to GitHub through it.'
+      : ghSignedIn || o.github
+        ? null
+        : "Run `gh auth login`, or put FACTORY_GITHUB_TOKEN in the project's project.env.",
   });
   add({
     id: 'claude',

@@ -11,6 +11,7 @@ import { type TestApp, waitFor } from '@factory/orchestrator/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { greetFiles, remoteFile, report, workItemState } from './helpers';
 import {
+  ASSESSMENT,
   CLASSES,
   KINDS,
   type Stack,
@@ -51,7 +52,13 @@ const recover = (d: {
   question_for_human?: string;
 }) => ({
   when: { prompt_includes: 'Mode: recover' },
-  report: { rework_instructions: null, question_for_human: null, investigate: null, ...d },
+  report: {
+    rework_instructions: null,
+    question_for_human: null,
+    investigate: null,
+    assessment: ASSESSMENT,
+    ...d,
+  },
 });
 /** Escalations wait for a person, as before 0022. */
 
@@ -208,6 +215,7 @@ describe('M2 triage, supervisor and PDCA (fake)', () => {
               question_for_human: 'Is Hello the requested greeting?',
               rework_instructions: null,
               investigate: null,
+              assessment: ASSESSMENT,
             },
           },
           turns.task('qa', edgeTest),

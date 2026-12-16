@@ -13,8 +13,10 @@ it('finishes meaningful work and checking with zero cost references, then schedu
       turns: [
         { when: { prompt_includes: '## Investigations you asked for' }, times: 2, report: featurePlan() },
         {
+          // Docs/decisions/0115: a pre-plan investigation is an output with no tasks and no no-change conclusion.
           ...turns.plan({
             ...featurePlan(),
+            tasks: [],
             investigate: { role: 'tester', request: 'Check the existing node tests before planning.' },
           }),
           times: 2,

@@ -1,3 +1,4 @@
+retired: "its starting commit 5c9e8a63 is no longer on github.com/189-sketch/wildcode, whose history was replaced (the repository is now a Markdown reader), and no copy of it was kept (docs/decisions/0129)"
 title: 这个仓库的测试怎么跑？
 kind: question
 expect: answer

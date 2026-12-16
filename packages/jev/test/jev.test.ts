@@ -295,10 +295,105 @@ describe('JudgmentService', () => {
     });
     expect(Object.keys(jev.requests.at(-1)!.questions)).toContain('duplicate');
   });
+
+  describe('askAll (docs/decisions/0125)', () => {
+    const criterion = (id: string) => ({
+      checkpoint: 'check.acceptance',
+      projectId,
+      state: { checkpoint: 'check.acceptance', criterion: id },
+      thresholds: t,
+      only: ['met'],
+    });
+    const consistency = {
+      checkpoint: 'check.acceptance',
+      projectId,
+      state: { checkpoint: 'check.acceptance', report: 'r' },
+      thresholds: t,
+      only: ['report_consistent'],
+      routeOn: 'report_consistent',
+    };
+    type Call = { checkpoint: string; schema: Record<string, unknown>; prompt: string };
+
+    it('answers every judgment the fallback is left with in one supervisor call', async () => {
+      const calls: Call[] = [];
+      const s = service({
+        client: null,
+        fallback: async (f) => {
+          calls.push(f);
+          return {
+            output: {
+              judgment_1: { met: { value: true, level: 'high' } },
+              judgment_2: { met: { value: false, level: 'medium' } },
+              judgment_3: { report_consistent: { value: true, level: 'low' } },
+            } as never,
+            costUsd: 0.05,
+            runId: null,
+          };
+        },
+      });
+      const r = await s.askAll([criterion('AC1'), criterion('AC2'), consistency]);
+      expect(calls).toHaveLength(1);
+      expect((calls[0]!.schema as { required: string[] }).required).toEqual([
+        'judgment_1',
+        'judgment_2',
+        'judgment_3',
+      ]);
+      expect(calls[0]!.prompt).toContain('# judgment_2 (checkpoint check.acceptance)');
+      expect(calls[0]!.prompt).toContain('"criterion":"AC2"');
+      expect(r.map((x) => [x.source, x.p])).toEqual([
+        ['llm_fallback', 0.85],
+        ['llm_fallback', 0.65],
+        ['llm_fallback', 0.6],
+      ]);
+      expect(r[1]!.answers.met).toEqual({ noul: 1 - 0.65 });
+      // One judgment row per question, as before.
+      const rows = await database.db.select().from(judgments);
+      expect(rows.map((x) => x.source)).toEqual(['llm_fallback', 'llm_fallback', 'llm_fallback']);
+    });
+
+    it('asks a single leftover exactly as ask does, and leaves what Jev answered to Jev', async () => {
+      const calls: Call[] = [];
+      jev.table.rules = [
+        { checkpoint: 'check.acceptance', answers: { met: { noul: 0.9 } }, times: 1 },
+        { status: 500 },
+      ];
+      const s = service({
+        fallback: async (f) => {
+          calls.push(f);
+          return { output: { report_consistent: { value: true, level: 'high' } }, costUsd: 0, runId: null };
+        },
+      });
+      const r = await s.askAll([criterion('AC1'), consistency]);
+      expect(r.map((x) => x.source)).toEqual(['jev', 'llm_fallback']);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.checkpoint).toBe('check.acceptance');
+      expect(
+        calls[0]!.prompt.startsWith('Answer the judgment questions for checkpoint check.acceptance.'),
+      ).toBe(true);
+      expect(Object.keys((calls[0]!.schema as { properties: object }).properties)).toEqual([
+        'report_consistent',
+      ]);
+    });
+
+    it('routes a judgment the batched answer left out as unsure, not as met', async () => {
+      const s = service({
+        client: null,
+        fallback: async () => ({
+          output: { judgment_1: { met: { value: true, level: 'high' } } } as never,
+          costUsd: 0,
+          runId: null,
+        }),
+      });
+      const r = await s.askAll([criterion('AC1'), criterion('AC2')]);
+      expect(r[0]!.route).toBe('auto');
+      expect(r[1]!.answers.met).toBeUndefined();
+      expect(r[1]!.route).not.toBe('auto');
+    });
+  });
 });
 
 describe('acceptance state with the patch (docs/decisions/0078)', () => {
-  it('fences the patch with the claim, as untrusted', async () => {
+  it('fences the claim and, apart from it, the patch and observations, as untrusted (0131)', async () => {
     const { acceptanceState } = await import('../src/state-builders');
     const s = acceptanceState({
       task: { key: 'fe', title: 'Page' },
@@ -308,7 +403,29 @@ describe('acceptance state with the patch (docs/decisions/0078)', () => {
       diffStat: '1 file',
       testTail: '',
       patch: '+<div class="card">',
+      observed: '- `npm test` → ok',
     });
-    expect(s.untrusted.fenced).toContain('The change (patch):\n+<div class="card">');
+    expect(s.untrusted.fenced).toContain('Report claim for AC1: met — index.html:40');
+    expect(s.untrusted.fenced).not.toContain('patch');
+    expect(s.evidence.fenced).toContain('The change (patch):\n+<div class="card">');
+    expect(s.evidence.fenced).toContain('Observed by the harness');
+    expect(s.evidence.fenced).toContain('`npm test` → ok');
+  });
+
+  it('writes evidence the criteria share once in a batched fallback prompt (0131)', async () => {
+    const { fallbackBatchPrompt, shareFields } = await import('../src/fallback');
+    const evidence = { fenced: `<<<x\n${'patch line\n'.repeat(100)}x>>>` };
+    const states = ['AC1', 'AC2', 'AC3'].map((id) => ({ criterion: { id }, evidence, small: 'same' }));
+    const { shared, states: out } = shareFields(states);
+    expect(Object.keys(shared)).toEqual(['evidence']);
+    expect(out[1]).toEqual({ criterion: { id: 'AC2' }, evidence: { shared: 'evidence' }, small: 'same' });
+    // The callers' states are not changed.
+    expect(states[0]!.evidence).toBe(evidence);
+    const q = { met: { type: 'noul' as const, instructions: 'met?', criteria: { true: 'y', false: 'n' } } };
+    const prompt = fallbackBatchPrompt(
+      states.map((state) => ({ checkpoint: 'check.acceptance', state, questions: q })),
+    );
+    expect(prompt.split('patch line').length - 1).toBe(100);
+    expect(prompt).toContain('# Shared state');
   });
 });

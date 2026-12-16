@@ -42,6 +42,17 @@ function Logo() {
   );
 }
 
+/** The live-updates line: a stream exists only for a project, so without one there is nothing to reconnect to. */
+export function liveText(projectId: string | undefined, connected: boolean): string {
+  if (!projectId) return 'Live updates start once a project is added';
+  return connected ? 'Updates in real time' : 'Reconnecting to live updates…';
+}
+
+function liveTitle(projectId: string | undefined, connected: boolean): string {
+  if (!projectId) return 'No project yet';
+  return connected ? 'Live updates on' : 'Live updates reconnecting';
+}
+
 export function Layout() {
   const projects = useProjects();
   const health = useHealth();
@@ -126,16 +137,11 @@ export function Layout() {
             </Link>
           </nav>
           <div className="header-right">
-            <span
-              className={`health ${healthy ? 'ok' : 'down'}`}
-              title={connected ? 'Live updates on' : 'Live updates reconnecting'}
-            >
+            <span className={`health ${healthy ? 'ok' : 'down'}`} title={liveTitle(project?.id, connected)}>
               <span className="dot" aria-hidden="true" />
               {healthy ? 'Factory is online' : 'Factory is offline'}
             </span>
-            <span className="small muted">
-              {connected ? 'Updates in real time' : 'Reconnecting to live updates…'}
-            </span>
+            <span className="small muted">{liveText(project?.id, connected)}</span>
           </div>
         </div>
       </header>

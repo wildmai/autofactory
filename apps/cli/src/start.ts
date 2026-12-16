@@ -14,6 +14,7 @@ import {
   DEFAULT_PG_PORT,
   DEFAULT_PORT,
   ENV_FILE,
+  agentFilesOn,
   databaseUrlFrom,
   ensureEnvFile,
   hasGithubToken,
@@ -147,9 +148,11 @@ export async function startFactory(o: StartOptions = {}): Promise<RunningFactory
     app = await createApp(appEnv, {
       migrationsFolder: assets.migrationsDir,
       version: assets.version,
-      // Docs/decisions/0072: each role as an agent file in the operator's Claude config, unless turned off.
-      claudeAgentsDir:
-        settings.FACTORY_CLAUDE_AGENT_FILES === '0' ? null : join(operatorClaudeDir(env), 'agents'),
+      // Docs/decisions/0072: each role as an agent file in the operator's Claude config, unless turned off; 0128: only
+      // the default home writes them unless FACTORY_CLAUDE_AGENT_FILES=1, so a second home does not overwrite them.
+      claudeAgentsDir: agentFilesOn(settings.FACTORY_CLAUDE_AGENT_FILES, home, env)
+        ? join(operatorClaudeDir(env), 'agents')
+        : null,
       // Docs/decisions/0059: the embedded Postgres is this process's to bring back; it starts it again when it stops
       // answering (a server already running is left alone). An external database is its operator's.
       watchdog: pgOptions

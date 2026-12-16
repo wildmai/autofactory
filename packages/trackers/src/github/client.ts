@@ -103,6 +103,48 @@ export class GithubClient implements TrackerClient {
     return (out.trim() ? JSON.parse(out) : null) as T;
   }
 
+  /** The sub-issue probe for a repository without issues: create, link, unlink and close two scratch issues. */
+  private async probeSubIssuesByWriting(): Promise<string> {
+    const parent = await this.ghJson<{ number: number }>([
+      'api',
+      `repos/${this.repo}/issues`,
+      '-f',
+      'title=factory: sub-issue check',
+      '-f',
+      'body=Created by binding verification; closed automatically.',
+    ]);
+    const child = await this.ghJson<{ number: number; id: number }>([
+      'api',
+      `repos/${this.repo}/issues`,
+      '-f',
+      'title=factory: sub-issue check (child)',
+      '-f',
+      'body=Created by binding verification.',
+    ]);
+    try {
+      await this.gh([
+        'api',
+        '-X',
+        'POST',
+        `repos/${this.repo}/issues/${parent.number}/sub_issues`,
+        '-F',
+        `sub_issue_id=${child.id}`,
+      ]);
+      await this.gh([
+        'api',
+        '-X',
+        'DELETE',
+        `repos/${this.repo}/issues/${parent.number}/sub_issue`,
+        '-F',
+        `sub_issue_id=${child.id}`,
+      ]);
+    } finally {
+      for (const n of [child.number, parent.number])
+        await this.gh(['issue', 'close', String(n), '-R', this.repo, '--reason', 'not planned']);
+    }
+    return 'create, link and unlink work';
+  }
+
   static normalize(i: GhIssue, repoUrl: string): NormalizedIssue {
     const author = i.author?.login ?? i.user?.login ?? 'unknown';
     const isBot = i.author?.is_bot === true || i.user?.type === 'Bot' || isBotLogin(author);
@@ -208,44 +250,18 @@ export class GithubClient implements TrackerClient {
       true,
     );
     await check('Sub-issues API', 'Repository or plan lacks sub-issues', async () => {
-      const parent = await this.ghJson<{ number: number }>([
+      // Docs/decisions/0126: read an existing issue's sub-issues (404 when the API is missing) instead of creating
+      // two scratch issues on every verification. Only a repository with no issue yet gets the write probe.
+      const recent = await this.ghJson<Array<{ number: number; pull_request?: unknown }>>([
         'api',
-        `repos/${this.repo}/issues`,
-        '-f',
-        'title=factory: sub-issue check',
-        '-f',
-        'body=Created by binding verification; closed automatically.',
+        `repos/${this.repo}/issues?state=all&per_page=20`,
       ]);
-      const child = await this.ghJson<{ number: number; id: number }>([
-        'api',
-        `repos/${this.repo}/issues`,
-        '-f',
-        'title=factory: sub-issue check (child)',
-        '-f',
-        'body=Created by binding verification.',
-      ]);
-      try {
-        await this.gh([
-          'api',
-          '-X',
-          'POST',
-          `repos/${this.repo}/issues/${parent.number}/sub_issues`,
-          '-F',
-          `sub_issue_id=${child.id}`,
-        ]);
-        await this.gh([
-          'api',
-          '-X',
-          'DELETE',
-          `repos/${this.repo}/issues/${parent.number}/sub_issue`,
-          '-F',
-          `sub_issue_id=${child.id}`,
-        ]);
-      } finally {
-        for (const n of [child.number, parent.number])
-          await this.gh(['issue', 'close', String(n), '-R', this.repo, '--reason', 'not planned']);
+      const issue = (recent ?? []).find((i) => !i.pull_request);
+      if (issue) {
+        await this.gh(['api', `repos/${this.repo}/issues/${issue.number}/sub_issues`]);
+        return `listing works (#${issue.number})`;
       }
-      return 'create, link and unlink work';
+      return this.probeSubIssuesByWriting();
     });
     if (this.opts.ref.projectNumber) {
       await check('Project board', 'Add a Status field or unlink the board', async () => {

@@ -1,5 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, existsSync, openSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { execa } from 'execa';
@@ -15,9 +16,104 @@ export type SpawnOptions = {
   onLine: (line: string) => void;
 };
 
-export type SpawnResult = { exitCode: number | null; timedOut: boolean; aborted: boolean; stderr: string };
+export type SpawnResult = {
+  exitCode: number | null;
+  timedOut: boolean;
+  aborted: boolean;
+  stderr: string;
+  /** Processes the CLI left running when it exited (a browser, a dev server), which were then ended (0122). */
+  leftovers: number;
+};
 
 const STDERR_LIMIT = 64_000;
+
+/** Every process a CLI starts inherits this variable, so its leftovers can be found after it exits (0122). */
+export const PROCESS_MARK = 'FACTORY_RUN_PROCESS_MARK';
+/** How long leftovers get to stop after SIGTERM once their CLI has exited normally. */
+const LEFTOVER_GRACE_MS = 2_000;
+/** How long after the CLI exits its output may stay open, held by a process it started, before that is ended. */
+const PIPE_HOLD_MS = 1_500;
+
+/**
+ * Process ids, other than this one, whose environment holds `name=value`. Linux reads /proc, macOS reads `ps -E`;
+ * elsewhere (Windows) none are found. Processes of other users cannot be read and are skipped.
+ */
+export function processesWithEnv(
+  name: string,
+  value: string,
+  o: { platform?: NodeJS.Platform; procRoot?: string } = {},
+): number[] {
+  const platform = o.platform ?? process.platform;
+  const needle = `${name}=${value}`;
+  const found: number[] = [];
+  if (platform === 'linux') {
+    const root = o.procRoot ?? '/proc';
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(root);
+    } catch {
+      return [];
+    }
+    for (const entry of entries) {
+      if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue;
+      try {
+        if (
+          readFileSync(join(root, entry, 'environ'), 'latin1')
+            .split('\0')
+            .includes(needle)
+        )
+          found.push(Number(entry));
+      } catch {
+        // gone, or another user's
+      }
+    }
+    return found;
+  }
+  if (platform === 'darwin') {
+    const r = spawnSync('ps', ['-axEww', '-o', 'pid=,command='], { encoding: 'utf8' });
+    for (const line of (r.stdout ?? '').split('\n')) {
+      const m = /^\s*(\d+)\s(.*)$/.exec(line);
+      if (m && Number(m[1]) !== process.pid && m[2]!.split(/\s/).includes(needle)) found.push(Number(m[1]));
+    }
+  }
+  return found;
+}
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Ends what a CLI left running after it exited: every process that carries its mark. That finds processes that left
+ * its process group too (Playwright starts each browser in a group of its own). The group itself is not signalled
+ * here: once its leader has exited and the group is empty, its id can belong to another process. SIGTERM first,
+ * SIGKILL for whatever is still there after the grace period. Returns how many marked processes it found.
+ */
+export async function endLeftovers(mark: string, graceMs: number): Promise<number> {
+  const marked = processesWithEnv(PROCESS_MARK, mark);
+  for (const pid of marked) {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {}
+  }
+  const until = Date.now() + graceMs;
+  let left = marked.filter(alive);
+  while (left.length && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 100));
+    left = left.filter(alive);
+  }
+  for (const pid of [...left, ...processesWithEnv(PROCESS_MARK, mark)]) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {}
+  }
+  return marked.length;
+}
 
 // Resolve Claude's npm wrapper to its native binary: raw Windows spawn skips .cmd, unlike the version probe.
 // Otherwise a newer npm CLI can be probed while an older standalone installation actually runs.
@@ -55,9 +151,10 @@ export function spawnStreaming(bin: string, argv: string[], opts: SpawnOptions):
   return new Promise((resolve, reject) => {
     const stdinFd = opts.stdinFile ? openSync(opts.stdinFile, 'r') : null;
     const [command, args] = cliCommand(bin, argv, opts.env);
+    const mark = randomBytes(12).toString('hex');
     const child = spawn(command, args, {
       cwd: opts.cwd,
-      env: opts.env,
+      env: { ...opts.env, [PROCESS_MARK]: mark },
       detached: true,
       windowsHide: true,
       stdio: [stdinFd ?? 'ignore', 'pipe', 'pipe'],
@@ -104,15 +201,28 @@ export function spawnStreaming(bin: string, argv: string[], opts: SpawnOptions):
       clearTimeout(timer);
       reject(err);
     });
+    // A process the CLI started can hold its stdout open after the CLI exits ('close' would then wait for the run's
+    // timeout): end the leftovers if the output is still open shortly after the exit (0122).
+    let holdTimer: NodeJS.Timeout | undefined;
+    let ending: Promise<number> | undefined;
+    const end = () => {
+      ending ??= endLeftovers(mark, LEFTOVER_GRACE_MS);
+      return ending;
+    };
     child.on('exit', () => {
       exited = true;
+      holdTimer = setTimeout(() => void end(), PIPE_HOLD_MS);
     });
     // 'close' fires after stdout is drained, so every line has been delivered.
     child.on('close', (code) => {
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
+      if (holdTimer) clearTimeout(holdTimer);
       opts.signal.removeEventListener('abort', onAbort);
-      resolve({ exitCode: code, timedOut, aborted, stderr });
+      end().then(
+        (leftovers) => resolve({ exitCode: code, timedOut, aborted, stderr, leftovers }),
+        () => resolve({ exitCode: code, timedOut, aborted, stderr, leftovers: 0 }),
+      );
     });
   });
 }

@@ -92,7 +92,44 @@ export const turns = {
     ...extra,
   }),
   review: (key: string) => ({ when: { prompt_includes: `# Task ${key}:` }, report: approve }),
+  /**
+   * The supervisor's Act decision (R8; R14 when `mode` is recover). Since docs/decisions/0114 semantic failures go to
+   * this agent decision instead of failure-class rules, and its schema requires the assessment.
+   */
+  decide: (
+    action: 'accept' | 'rework' | 'retry' | 'replan' | 'escalate',
+    over: Partial<Record<'reason' | 'rework_instructions' | 'question_for_human', string | null>> = {},
+    o: { times?: number; mode?: 'decide' | 'recover' } = {},
+  ) => ({
+    when: { prompt_includes: `Mode: ${o.mode ?? 'decide'}` },
+    times: o.times ?? 1,
+    report: decision(action, over),
+  }),
 };
+
+/** The assessment every supervisor decision carries (docs/decisions/0114; required by its decide schema). */
+export const ASSESSMENT = {
+  goal_gap: 'The latest attempt does not yet meet every criterion.',
+  observed_change: 'The task produced a new candidate.',
+  next_action: 'Decide the next step from the recorded evidence.',
+  expected_evidence: 'The configured checks on the next candidate.',
+};
+
+/** A Decision report in the current schema, with its assessment. */
+export function decision(
+  action: 'accept' | 'rework' | 'retry' | 'replan' | 'escalate',
+  over: Partial<Record<'reason' | 'rework_instructions' | 'question_for_human', string | null>> = {},
+) {
+  return {
+    action,
+    reason: `The supervisor decides to ${action}.`,
+    rework_instructions: action === 'rework' ? 'Fix the failing check and rerun it.' : null,
+    question_for_human: null,
+    investigate: null,
+    assessment: { ...ASSESSMENT, next_action: `Decide ${action}.` },
+    ...over,
+  };
+}
 
 export type Detail = {
   item: { id: string; state: string; kind: string | null; budgetUsd: string | null };

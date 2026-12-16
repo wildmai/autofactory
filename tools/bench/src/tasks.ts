@@ -94,6 +94,8 @@ const TaskFile = z
     preferences: z
       .array(z.object({ title: z.string().min(1), decision: z.string().min(1) }).strict())
       .default([]),
+    /** Docs/decisions/0129: why the task can no longer run (its starting commit is gone); it is listed, not run. */
+    retired: z.string().min(1).optional(),
   })
   .strict();
 
@@ -170,7 +172,12 @@ export function fetchRepo(repo: { git: string; ref: string }, cacheDir = CACHE_D
   } catch (err) {
     rmSync(tmp, { recursive: true, force: true });
     const e = err as { stderr?: Buffer };
-    throw new Error(`bench: cannot fetch ${repo.git}@${repo.ref}: ${e.stderr?.toString().trim() ?? err}`);
+    const detail = e.stderr?.toString().trim() ?? String(err);
+    // Docs/decisions/0129: a force-push or a history rewrite removed the pinned commit; refetching cannot help.
+    const gone = /not our ref|couldn't find remote ref|no such remote ref/i.test(detail)
+      ? ' The commit is no longer on the remote: pin the task to a commit that exists, or retire it (retired: <why>).'
+      : '';
+    throw new Error(`bench: cannot fetch ${repo.git}@${repo.ref}: ${detail}${gone}`);
   }
   rmSync(join(tmp, '.git'), { recursive: true, force: true });
   writeFileSync(join(tmp, '.done'), `${repo.git} ${repo.ref}\n`);
@@ -190,6 +197,7 @@ export function loadTask(id: string, o: LoadOptions = {}): BenchTask {
       `bench task ${id}: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
     );
   const t = parsed.data;
+  if (t.retired) throw new Error(`bench task ${id} is retired: ${t.retired}`);
   if (t.expect === 'answer' && !t.answer_contains.length)
     throw new Error(`bench task ${id}: expect answer needs answer_contains`);
   if (t.trigger === 'red_branch' && !t.starts_red)
@@ -223,14 +231,31 @@ export function taskRepo(id: string, tasksDir = TASKS_DIR): RepoRef {
   return RepoRef.parse(raw.repo ?? 'textkit');
 }
 
+/** The tasks that can run; retired ones (docs/decisions/0129) are left out. */
 export function listTaskIds(tasksDir = TASKS_DIR): string[] {
+  return allTaskIds(tasksDir).filter((id) => !retiredReason(id, tasksDir));
+}
+
+/** Every task folder, retired or not. */
+export function allTaskIds(tasksDir = TASKS_DIR): string[] {
   return readdirSync(tasksDir)
     .filter((n) => existsSync(join(tasksDir, n, 'task.yaml')))
     .sort();
 }
 
-/** Task ids from `--tasks a,b,prefix-*`; every task when absent. */
-export function selectTasks(arg: string | undefined, all = listTaskIds()): string[] {
+/** Why a task is retired, read from task.yaml without loading it; null when it can run. */
+export function retiredReason(id: string, tasksDir = TASKS_DIR): string | null {
+  const raw = parseYaml(readFileSync(join(tasksDir, id, 'task.yaml'), 'utf8')) as { retired?: unknown };
+  return typeof raw.retired === 'string' && raw.retired ? raw.retired : null;
+}
+
+/** Task ids from `--tasks a,b,prefix-*`; every task that can run when absent. */
+export function selectTasks(
+  arg: string | undefined,
+  all = listTaskIds(),
+  retired: (id: string) => string | null = (id) =>
+    existsSync(join(TASKS_DIR, id, 'task.yaml')) ? retiredReason(id) : null,
+): string[] {
   if (!arg) return all;
   const out: string[] = [];
   for (const pattern of arg
@@ -238,8 +263,10 @@ export function selectTasks(arg: string | undefined, all = listTaskIds()): strin
     .map((x) => x.trim())
     .filter(Boolean)) {
     const hits = pattern.endsWith('*') ? all.filter((id) => id.startsWith(pattern.slice(0, -1))) : [pattern];
+    const why = hits.length === 1 && !all.includes(hits[0]!) ? retired(hits[0]!) : null;
+    if (why) throw new Error(`bench task ${hits[0]} is retired: ${why}`);
     if (!hits.length || hits.some((h) => !all.includes(h)))
-      throw new Error(`no bench task matches ${pattern}`);
+      throw new Error(`no bench task matches ${pattern}${pattern.endsWith('*') ? ' that can run' : ''}`);
     for (const h of hits) if (!out.includes(h)) out.push(h);
   }
   return out;

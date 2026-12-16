@@ -1,4 +1,4 @@
-import type { Decision, Plan } from '@factory/contracts';
+import type { Decision, ItemDecision, Plan } from '@factory/contracts';
 import {
   type Database,
   type Db,
@@ -56,6 +56,11 @@ export type AcceptanceInput = {
   changedFiles?: string[];
   /** Docs/decisions/0078: the change's patch, cut to fit (diffExcerpt); the evidence's files first. */
   patch?: string;
+  /**
+   * Docs/decisions/0131: what the reporting agent actually ran, from its transcript (observedText), so a judgment can
+   * tell verification that happened from verification that is only claimed.
+   */
+  observed?: string;
 };
 
 /** Typed judgments at named checkpoints (section 10). M1 uses SkeletonJudgments; M2 uses Jev. */
@@ -98,6 +103,16 @@ export interface Supervisor {
     mode?: 'decide' | 'recover',
   ): Promise<{ decision: Decision; runId: string | null }>;
   triage(project: ProjectRow, item: WorkItemRow): Promise<TriageResult>;
+  /**
+   * Docs/decisions/0131: the work item's decision after its Check phase (rule C5), from the observed facts. Absent on
+   * strategies without an agent (the fixed M1 planner); then the item keeps the earlier rules' outcome.
+   */
+  decideItem?(
+    project: ProjectRow,
+    item: WorkItemRow,
+    facts: string,
+    cwd: string | undefined,
+  ): Promise<{ decision: ItemDecision | null; runId: string | null; error: string | null }>;
   /**
    * Docs/decisions/0048: what a person's reply decides for later work in the project, if anything. Absent on
    * strategies that do not learn (the fixed M1 planner).

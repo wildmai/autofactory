@@ -11,7 +11,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadProject } from '../../apps/orchestrator/src/context';
 import { investigate } from '../../apps/orchestrator/src/investigate';
 import { greetFiles, report } from './helpers';
-import { KINDS, type Stack, brokenGreet, edgeTest, featurePlan, plan, startStack, turns } from './pdca';
+import {
+  ASSESSMENT,
+  KINDS,
+  type Stack,
+  brokenGreet,
+  edgeTest,
+  featurePlan,
+  plan,
+  startStack,
+  turns,
+} from './pdca';
 
 const scratch = mkdtempSync(join(tmpdir(), 'e2e-team-'));
 let stack: Stack | null = null;
@@ -126,6 +136,7 @@ describe('a team toward one objective (0066)', () => {
               rework_instructions: 'Write greet() and its test before investigating anything else.',
               question_for_human: null,
               investigate: null,
+              assessment: ASSESSMENT,
             },
           },
           turns.task('be', greetFiles, {}, { sleep_ms: 2700 }),
@@ -234,6 +245,7 @@ describe('a team toward one objective (0066)', () => {
       rework_instructions: null,
       question_for_human: null,
       investigate: null,
+      assessment: ASSESSMENT,
       ...over,
     });
     stack = await startStack(scratch, [], {

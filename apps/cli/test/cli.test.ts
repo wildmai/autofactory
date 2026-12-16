@@ -13,6 +13,7 @@ import { dirname, join, parse, resolve } from 'node:path';
 import { parseFactoryConfig } from '@factory/registry';
 import { describe, expect, it } from 'vitest';
 import {
+  agentFilesOn,
   databaseUrlFrom,
   ensureEnvFile,
   hasGithubToken,
@@ -280,6 +281,15 @@ describe('factory.env', () => {
     expect(resolveHome('/x/y', {})).toBe(resolve('/x/y'));
     expect(resolveHome(undefined, { FACTORY_HOME: '/srv/f' })).toBe(resolve('/srv/f'));
     expect(resolveHome(undefined, {})).toMatch(/\.factory$/);
+  });
+
+  it('writes agent files only from the default home unless told to (0128)', () => {
+    const def = resolveHome(undefined, {});
+    expect(agentFilesOn(undefined, def, {})).toBe(true);
+    expect(agentFilesOn(undefined, def, { FACTORY_HOME: '/srv/f' })).toBe(true);
+    expect(agentFilesOn(undefined, '/srv/f', { FACTORY_HOME: '/srv/f' })).toBe(false);
+    expect(agentFilesOn('1', '/srv/f', {})).toBe(true);
+    expect(agentFilesOn('0', def, {})).toBe(false);
   });
 });
 

@@ -23,7 +23,7 @@ import { askForApproval, cancelApprovals } from './approvals';
 import { factoryInstance } from './claims';
 import { type AppContext, configOf, loadProject } from './context';
 import type { QueueName } from './jobs/queue';
-import { enqueueOutbox, linkText } from './outbox';
+import { enqueueOutbox, linkRef, linkText } from './outbox';
 import { TrackerSync } from './sync';
 import { announceTimer, cancelTimers } from './timers';
 
@@ -98,10 +98,12 @@ export class FactorySink implements EffectSink {
 
   async workItem(
     tx: TxContext,
-    a: { item: WorkItemRow; from: string; effects: WorkItemEffect[] },
+    a: { item: WorkItemRow; from: string; event?: { type: string }; effects: WorkItemEffect[] },
   ): Promise<void> {
     const { item } = a;
     const stamp = item.updatedAt.getTime();
+    // Section 9: `/factory approve` merges the pull request when the project sets merge_on_approve (0124).
+    if (item.state === 'done' && a.event?.type === 'command.approve') await this.mergeOnApprove(tx, item);
     await this.send(tx, 'memory', { workItemId: item.id }, `memory:item:${item.id}:${stamp}:${item.state}`);
     for (const e of a.effects) {
       switch (e.type) {
@@ -131,7 +133,7 @@ export class FactorySink implements EffectSink {
           );
           break;
         case 'comment':
-          await this.renderComment(tx, item, e.template, e.reason ?? null, stamp);
+          await this.renderComment(tx, item, e.template, e.reason ?? null, stamp, a.event?.type);
           break;
         case 'attention':
           await this.attention(tx, item, true, e.reason);
@@ -379,8 +381,16 @@ export class FactorySink implements EffectSink {
     template: string,
     reason: string | null,
     stamp: number,
+    cause?: string,
   ): Promise<void> {
     switch (template) {
+      case 'done':
+        return this.comment(
+          tx,
+          item,
+          `done:${stamp}`,
+          `${marker('status', { item: item.externalKey, step: 'done' })}\n**Factory** ${await this.doneText(tx, item, cause)}`,
+        );
       case 'picked_up':
         return this.comment(
           tx,
@@ -447,7 +457,6 @@ export class FactorySink implements EffectSink {
           pr_closed:
             'saw the pull request closed without merging, so this item is rejected. Reply with `/factory replan <what to change>` to plan it again.',
           ask_type: `is not sure what kind of work this is (${reason ?? 'low confidence'}). Reply with \`/factory type <feature|bug|refactor|docs|ops|idea|question>\`.`,
-          done: 'is done with this item. Thanks!',
           paused: 'paused this item. Resume with `/factory resume`.',
           resumed: 'resumed this item.',
           cancelled: 'stopped work on this item.',
@@ -461,6 +470,46 @@ export class FactorySink implements EffectSink {
         );
       }
     }
+  }
+
+  /** The outbox rows of one op linked to this item's PR or to the item itself. */
+  private async queued(tx: TxContext, item: WorkItemRow, op: string, entityType: 'pr' | 'work_item') {
+    const r = await tx.db.execute<{ n: number }>(sql`
+      select count(*)::int as n from outbox where op = ${op}
+        and payload->'link'->>'entityType' = ${entityType} and payload->'link'->>'entityId' = ${item.id}`);
+    return (r.rows[0]?.n ?? 0) > 0;
+  }
+
+  /** Docs/decisions/0124: an approved item's pull request is merged by the factory only with merge_on_approve. */
+  private async mergeOnApprove(tx: TxContext, item: WorkItemRow): Promise<void> {
+    const { config } = await loadProject(tx.db, item.projectId);
+    if (!config.policies.merge_on_approve) return;
+    if (!(await this.queued(tx, item, 'pr.upsert', 'pr'))) return;
+    if (await this.queued(tx, item, 'pr.merge', 'work_item')) return;
+    await enqueueOutbox(tx.db, {
+      projectId: item.projectId,
+      provider: 'github',
+      op: {
+        op: 'pr.merge',
+        pr: linkRef('pr', item.id, 'external_number'),
+        title: `${item.externalKey}: ${item.title}`,
+      },
+      idempotencyKey: `${item.id}:pr:merge:approve`,
+      link: { entityType: 'work_item', entityId: item.id },
+    });
+  }
+
+  /**
+   * Docs/decisions/0124: what done means for the pull request. Section 6 moves an approved item to done before
+   * anything is merged; the comment says so, instead of reading as if the work had landed.
+   */
+  private async doneText(tx: TxContext, item: WorkItemRow, cause: string | undefined): Promise<string> {
+    if (cause === 'pr.merged') return 'is done with this item: the pull request was merged. Thanks!';
+    if (!(await this.queued(tx, item, 'pr.upsert', 'pr')))
+      return `is done with this item. The work is on branch \`${integrationBranch(item.externalKey)}\`.`;
+    if (await this.queued(tx, item, 'pr.merge', 'work_item'))
+      return 'is done with this item; the factory is merging the pull request. If GitHub refuses the merge, merge it yourself.';
+    return 'is done with this item. The pull request is approved but still open: a person merges it (`policies.merge_on_approve` is off).';
   }
 
   /** How the active plan's tasks were accepted, from the ledger (docs/decisions/0021), not assumed. */

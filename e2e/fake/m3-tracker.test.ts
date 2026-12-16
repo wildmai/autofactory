@@ -140,10 +140,31 @@ describe('M3 tracker as project management (fake)', () => {
       'needs-design',
     ]);
 
-    // /factory approve finishes it.
+    // /factory approve finishes it. The pull request stays open for a person to merge, and the done comment says so
+    // instead of reading as if the work had landed (docs/decisions/0124).
     await say(s, issue.externalId, '/factory approve');
     await s.reach(issue.externalKey, 'done');
     await commented(s, issue.externalId, 'ran `/factory approve` for @alice');
+    await commented(s, issue.externalId, 'approved but still open: a person merges it');
+    await drained(s);
+    expect([...t.prs.values()].map((p) => p.merged ?? false)).toEqual([false]);
+  });
+
+  it('merges the pull request on /factory approve when the project sets merge_on_approve (0124)', async () => {
+    stack = await startStack(scratch, [], fullRun(), { ...BOARD, policies: { merge_on_approve: true } });
+    const s = stack;
+    const t = s.app.tracker;
+    const issue = await s.openIssue();
+    await s.reach(issue.externalKey, 'awaiting_approval');
+    await drained(s);
+    expect([...t.prs.values()].map((p) => p.merged ?? false)).toEqual([false]);
+    await say(s, issue.externalId, '/factory approve');
+    await s.reach(issue.externalKey, 'done');
+    await commented(s, issue.externalId, 'the factory is merging the pull request');
+    await waitFor(async () => [...t.prs.values()].every((p) => p.merged), {
+      what: 'the merged pull request',
+    });
+    expect(t.ops.filter((o) => o.op === 'pr.merge')).toHaveLength(1);
   });
 
   it('pauses, resumes, replans and stops from comments', async () => {

@@ -31,7 +31,7 @@ import {
   resumeBriefing,
   sectionHashes,
 } from '@factory/engine';
-import { throttleEvents } from '@factory/harness';
+import { secretValues, throttleEvents } from '@factory/harness';
 import { currentRoleVersion, resolveRole, thresholdsFor, tierModel } from '@factory/registry';
 import { type WorkspaceManager, diffStat } from '@factory/workspace';
 import { checkCacheFor } from '../check-cache';
@@ -47,14 +47,21 @@ import {
 } from '../context';
 import { peopleComments } from '../conversation';
 import { latestRun } from '../effects';
+import {
+  type FailedCheckFact,
+  type ItemFactsInput,
+  pendingItemAction,
+  superviseItem,
+} from '../item-decision';
 import { activePreferences } from '../preferences';
 import { projectPath } from '../project-dir';
 import { costObservationFields, refreshSpent, runCostObservation, sessionCostBefore } from '../spend';
 import { assertNotLimited } from '../usage-limit';
 import { bisectCheck } from './bisect';
+import { type ObservedActions, observedActions, observedText } from './command-evidence';
 import { type ItemFinding, checkerRecheckFor, recordItemFindings, unrouteRound } from './findings';
 import { markReady } from './pr';
-import { agentEnv, briefingOf, checkEnv, handoffOf, headCommit } from './work';
+import { agentEnv, briefingOf, changePatch, checkEnv, handoffOf, headCommit } from './work';
 
 /** Items of these kinds have no PR, so they skip the checker. */
 const SKIPS_CHECKER = new Set(['question', 'idea']);
@@ -100,11 +107,20 @@ export async function placeFailedChecks(
   const brokenBase: string[] = [];
   const unplaced: string[] = [];
   const found: ItemFinding[] = [];
+  // Docs/decisions/0131: what bisect observed, for the supervisor when the rules leave the failure to it.
+  const failures: FailedCheckFact[] = [];
+  const tailOf = (c: CheckOutcome) => String(c.detail?.tail ?? '');
   for (const f of failed) {
     const check = commands.get(f.name);
     // Path and size checks are not commands; they cannot be run at another commit.
     if (!check) {
       unplaced.push(f.name);
+      failures.push({
+        name: f.name,
+        summary: f.summary,
+        tail: tailOf(f),
+        bisect: 'Not a command; it cannot be run at another commit.',
+      });
       continue;
     }
     const r = await bisectCheck({
@@ -130,6 +146,12 @@ export async function placeFailedChecks(
     if (r.kind === 'flaky') continue;
     if (r.kind === 'broken_base') {
       brokenBase.push(f.name);
+      failures.push({
+        name: f.name,
+        summary: f.summary,
+        tail: tailOf(f),
+        bisect: `Run again on the merged branch: failed again. At the branch's base, before any task was merged: failed too (${r.check.summary}). The output at the base:\n\n${tailOf(r.check).slice(-1500)}`,
+      });
       continue;
     }
     // A failure bisect could not place on a task merge is stored unrouted: C3 replans it.
@@ -158,7 +180,14 @@ export async function placeFailedChecks(
     routed,
     unrouted,
   });
-  await applyItemCheck(ctx, item, outcome, { round, runId: null, judgmentId: null, routed, criteria: [] });
+  await applyItemCheck(ctx, item, outcome, {
+    round,
+    runId: null,
+    judgmentId: null,
+    routed,
+    criteria: [],
+    facts: { checksOk: false, failures, checkout },
+  });
   return true;
 }
 
@@ -197,6 +226,8 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
 
   const ws = await ctx.workspace(project);
   const cwd = await ws.checkerWorktree(item.externalKey);
+  // Docs/decisions/0131: the checker starts from the environment the integration checks ran in.
+  await ws.carryEnvironment(await ws.integrationCheckout(item.externalKey), cwd, 'copy');
   // What Jev sees of the merged change; it differs between rounds whenever the work changed.
   const merged = await diffStat(cwd, `origin/${config.project.default_branch}`);
   const roleRow = await currentRoleVersion(ctx.db, 'checker');
@@ -280,7 +311,11 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     resumeSessionId ? await briefingOf(ctx.db, null, resumeSessionId, item.id) : null,
     `# Check ${item.externalKey}: round ${round}`,
   );
-  const prompt = resumed.text;
+  // Docs/decisions/0131: the supervisor sent the checker back with what to verify.
+  const recheck = await pendingItemAction(ctx.db, item.id, 'recheck');
+  const prompt = recheck
+    ? `${resumed.text}\n\n## The supervisor asks you to verify\n\nYour last report did not settle this work item. ${recheck.reason}\n\nVerify this by running or exercising it on the merged change, and report what you observed:\n${recheck.instructions}`
+    : resumed.text;
   const adapter = ctx.harnesses[role.harness];
   const runId = newId();
   await ctx.db.insert(runs).values({
@@ -412,6 +447,15 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
 
   const ok = status === 'succeeded';
   const report = ok ? (result.output as WorkReport) : null;
+  // Docs/decisions/0131: what the checker actually ran, from its transcript, apart from what its report says.
+  const observed = await observedActions(result.transcriptPath, secretValues(agentEnv(ctx, config)));
+  await appendEvent(ctx.db, {
+    projectId: project.id,
+    workItemId: item.id,
+    runId,
+    type: 'checker.observed',
+    data: observedSummary(observed),
+  });
   const acceptance = ok
     ? await ctx.judgments.acceptance({
         project,
@@ -419,8 +463,16 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
         task: { id: null, key: `${item.externalKey}/check`, title: item.title, acceptance: criteria },
         cycle: round,
         report,
-        checks: [],
+        // The full checks that passed on this commit (0066) and the merged change: without them Jev, or its
+        // fallback, judged a criterion the checker proved from the checker's word alone, found the evidence
+        // missing, and the PR listed every criterion as uncertain (docs/decisions/0123).
+        checks: (verified?.checks ?? []).map((c) => {
+          const at = c.indexOf(': ');
+          return { name: c.slice(0, at), ok: true, summary: c.slice(at + 2), tail: null };
+        }),
         diffStat: merged.text,
+        patch: await changePatch(cwd, `origin/${config.project.default_branch}`, report),
+        observed: observedText(observed),
       })
     : [];
   const { routed, unrouted } = report
@@ -444,13 +496,33 @@ export async function checkerJob(ctx: AppContext, data: { workItemId: string }):
     routed,
     unrouted,
   };
-  await applyItemCheck(ctx, item, decideItemCheck(input), {
+  const decided = decideItemCheck(input);
+  await applyItemCheck(ctx, item, decided, {
     round,
     runId,
     judgmentId: acceptance.find((a) => a.judgmentId)?.judgmentId ?? null,
     routed,
     criteria,
+    facts: {
+      checksOk: true,
+      report,
+      checkerStatus: `${status}${result.error ? ` (${result.error})` : ''}`,
+      observed: observedText(observed),
+      acceptance,
+      ...(decided.uncertain ? { uncertain: decided.uncertain } : {}),
+      checkout: cwd,
+    },
   });
+}
+
+/** The ledger's account of a checker run's observed actions: counts and the commands, without their output. */
+export function observedSummary(o: ObservedActions) {
+  return {
+    commands: o.commands.length + o.moreCommands,
+    failed: o.commands.filter((c) => !c.ok).length,
+    tools: o.tools,
+    ran: o.commands.slice(0, 12).map((c) => ({ command: c.command.slice(0, 160), ok: c.ok })),
+  };
 }
 
 const ACTION = {
@@ -459,6 +531,10 @@ const ACTION = {
   reopen: 'recheck',
   replan: 'replan',
   escalate: 'escalate',
+  // Docs/decisions/0131: carried out as the checker or the checks again; the event says which (item_action).
+  decide: 'retry',
+  recheck: 'retry',
+  prepare: 'retry',
 } as const;
 
 /** Writes the C rule's decision (no task) and moves the work item, with the owners for C2, in one transaction. */
@@ -472,9 +548,22 @@ export async function applyItemCheck(
     judgmentId: string | null;
     routed: Array<{ owner: string; ownerId: string }>;
     criteria: Array<{ id: string; text: string }>;
+    /** Docs/decisions/0131: what the supervisor decides from when the rules leave it to the supervisor (C5). */
+    facts?: ItemFactsInput;
   },
 ): Promise<void> {
   let outcome = initialOutcome;
+  let runId = at.runId;
+  let routed = at.routed;
+  if (outcome.action === 'decide') {
+    const decided = await superviseItem(ctx, item, outcome, {
+      round: at.round,
+      facts: at.facts ?? { reason: outcome.reason, checksOk: false },
+    });
+    outcome = decided.outcome;
+    runId = decided.runId ?? runId;
+    routed = [...routed, ...decided.routed];
+  }
   const applied = await withTx(ctx.database.pool, async (tx) => {
     const [current] = await tx.db
       .select({ state: workItems.state })
@@ -506,8 +595,8 @@ export async function applyItemCheck(
       ruleId: outcome.rule,
       reason: outcome.reason,
       judgmentId: at.judgmentId,
-      runId: at.runId,
-      decidedBy: 'rule',
+      runId,
+      decidedBy: outcome.rule === 'C5' ? 'supervisor' : 'rule',
     });
     await appendEvent(tx.db, {
       projectId: item.projectId,
@@ -518,15 +607,23 @@ export async function applyItemCheck(
         rule: outcome.rule,
         reason: outcome.reason,
         owners: outcome.owners,
+        item_action: outcome.action,
+        ...(outcome.instructions ? { instructions: outcome.instructions } : {}),
       },
     });
     switch (outcome.action) {
       case 'retry':
+      case 'recheck':
         await ctx.engine.workItem(item.id, { type: 'check.retry' }, { tx });
         break;
+      case 'prepare':
+        await ctx.engine.workItem(item.id, { type: 'check.prepare' }, { tx });
+        break;
+      case 'decide':
+        throw new Error('an item decision left to the supervisor was not decided');
       case 'reopen': {
         const owners = outcome.owners ?? [];
-        const ids = [...new Set(at.routed.filter((f) => owners.includes(f.owner)).map((f) => f.ownerId))];
+        const ids = [...new Set(routed.filter((f) => owners.includes(f.owner)).map((f) => f.ownerId))];
         // The item first, so the reopened owners are scheduled in an item that is in progress.
         await ctx.engine.workItem(item.id, { type: 'check.reopen', reason: outcome.reason }, { tx });
         for (const id of ids)

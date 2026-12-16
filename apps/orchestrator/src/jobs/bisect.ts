@@ -58,11 +58,17 @@ export async function bisectCheck(i: {
   const again = await run(i.checkout, 'rerun');
   if (again.ok) return { kind: 'flaky', check: again };
   const base = await i.ws.integrationBase(i.externalKey, i.baseRef);
-  const atBase = await run(await i.ws.probeWorktree(i.externalKey, base), 'base');
+  // Docs/decisions/0131: probes run in the environment the failing checkout had, so they test the code, not it.
+  const probe = async (commit: string) => {
+    const dir = await i.ws.probeWorktree(i.externalKey, commit);
+    await i.ws.carryEnvironment(i.checkout, dir, 'copy');
+    return dir;
+  };
+  const atBase = await run(await probe(base), 'base');
   if (!atBase.ok) return { kind: 'broken_base', check: atBase };
   const merges = await i.ws.taskMerges(i.externalKey, base);
   const at = await firstBadMerge(merges.length, async (k) => {
-    const r = await run(await i.ws.probeWorktree(i.externalKey, merges[k]!.commit), `probe-${k}`);
+    const r = await run(await probe(merges[k]!.commit), `probe-${k}`);
     return !r.ok;
   });
   const merge = merges[at];

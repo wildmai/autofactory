@@ -186,6 +186,13 @@ describe('work item transitions (section 6.1)', () => {
     ],
     ['accepting + check.retry (C0)', w('accepting'), { type: 'check.retry' }, 'accepting', ['checker.run']],
     [
+      'accepting + check.prepare (C5, 0131)',
+      w('accepting'),
+      { type: 'check.prepare' },
+      'accepting',
+      ['integrate'],
+    ],
+    [
       'accepting + check.reopen (C2)',
       w('accepting'),
       { type: 'check.reopen', reason: 'r' },
